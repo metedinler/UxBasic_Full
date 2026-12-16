@@ -43,6 +43,9 @@ static void check_native(void) {
         sum = __uxb_rt_big_native_binop("BIGI", 1, sum, "1", 0);
         assert(sum);
     }
+    const void *roots[] = {saved, sum, larger, q, b, saved};
+    assert(__uxb_rt_big_collect(roots, 6) > 8000);
+    assert(__uxb_rt_big_collect(roots, 6) == 0);
     assert(!strcmp(saved, "42") && !strcmp(sum, "8234"));
     assert(__uxb_rt_big_native_cmp("BIGF", larger, "1", 0) == 1);
     assert(!strcmp(__uxb_rt_big_native_binop("BIGF", 3, q, b, 0), "1"));

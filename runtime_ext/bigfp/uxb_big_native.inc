@@ -8,6 +8,7 @@ typedef struct BigNative {
     void *handle;
     const char *kind;
     int precision;
+    int marked;
     struct BigNative *next;
     char text[];
 } BigNative;
@@ -124,6 +125,7 @@ static const char *native_publish(const char *kind, void *handle, int precision)
             size_t slot = native_index(p->text, native_capacity);
             p->kind = kind;
             p->precision = precision;
+            p->marked = 0;
             p->handle = compact ? NULL : handle;
             if (!compact) handle = NULL;
             memcpy(p->text, text, n + 1);
@@ -196,4 +198,45 @@ int __uxb_rt_big_native_cmp(const char *kind, const char *a, const char *b, int 
         result = big_compare(kind, pair.a, pair.b);
     native_pair_release(kind, &pair);
     return result;
+}
+
+/* Only used by closed, single-thread scalar programs at statement boundaries.
+   Every slot is supplied, including MIR temporaries. Non-pointer words are
+   only compared to published addresses, never dereferenced. */
+int __uxb_rt_big_collect(const void *const *roots, int count) {
+    if (!roots || count <= 0 || count > 128) return 0;
+    native_enter();
+    if (native_count < 256) {
+        native_leave();
+        return 0;
+    }
+    for (int i = 0; i < count; ++i) {
+        const char *address = roots[i];
+        size_t k = native_index(address, native_capacity);
+        for (BigNative *p = native_table[k]; p; p = p->next) {
+            if (address == p->text) p->marked = 1;
+        }
+    }
+    for (size_t i = 0; i < NATIVE_RECENT; ++i) {
+        if (recent[i] && !recent[i]->marked) recent[i] = NULL;
+    }
+    int released = 0;
+    for (size_t i = 0; i < native_capacity; ++i) {
+        BigNative **link = &native_table[i];
+        while (*link) {
+            BigNative *p = *link;
+            if (p->marked) {
+                p->marked = 0;
+                link = &p->next;
+            } else {
+                *link = p->next;
+                if (p->handle) __uxb_rt_big_free(p->kind, p->handle);
+                free(p);
+                --native_count;
+                ++released;
+            }
+        }
+    }
+    native_leave();
+    return released;
 }

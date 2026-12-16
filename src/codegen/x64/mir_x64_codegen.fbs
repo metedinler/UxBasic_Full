@@ -1266,6 +1266,51 @@ Private Sub MIRX64EmitSecStackWipe(ByRef cg As MIRX64Context)
     Next wipeIdx
 End Sub
 
+Private Function MIRX64ClosedBigLoop(ByRef fn As MIRFunction, ByRef cg As MIRX64Context) As Integer
+    If cg.modulePtr->functionCount <> 1 OrElse UCase(Trim(cg.currentFunctionName)) <> "MAIN" Then Return 0
+    Dim hasBig As Integer = 0
+    For bi As Integer = 0 To fn.blockCount - 1
+        For ii As Integer = 0 To fn.blocks(bi).instructionCount - 1
+            Dim stmt As MIRIRInstruction Ptr = @fn.blocks(bi).instructions(ii)
+            Select Case MIRX64CanonicalEmitterOpcodeId(*stmt)
+            Case UXB_OPID_LOAD_CONST, UXB_OPID_STORE_VAR, UXB_OPID_LOAD_VAR, UXB_OPID_DIM
+            Case UXB_OPID_ADD, UXB_OPID_SUB, UXB_OPID_MUL, UXB_OPID_DIV, UXB_OPID_IDIV, UXB_OPID_MOD
+            Case UXB_OPID_EQ, UXB_OPID_NE, UXB_OPID_LE, UXB_OPID_GE, UXB_OPID_LT, UXB_OPID_GT
+            Case UXB_OPID_JMP, UXB_OPID_JZ, UXB_OPID_RET
+            Case UXB_OPID_CALL
+                If stmt->operandCount < 1 Then Return 0
+                Select Case UXBOpcodeIdFromName(stmt->operands(0))
+                Case UXB_OPID_BIGINIT: hasBig = 1
+                Case UXB_OPID_PRINT, UXB_OPID_PRINTLN
+                Case Else: Return 0
+                End Select
+            Case Else: Return 0
+            End Select
+        Next
+    Next
+    Return hasBig
+End Function
+
+Private Sub MIRX64BigCheckpoint(ByRef cg As MIRX64Context)
+    Dim roots As Integer = cg.localCount + cg.globalCount
+    If roots < 1 OrElse roots > 128 Then Exit Sub
+    Dim bytes As String = LTrim(Str(32 + ((roots + 1) And Not 1) * 8))
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_big_collect"
+    MIRX64Emit cg, "    sub rsp, " & bytes
+    For i As Integer = 0 To roots - 1
+        If i < cg.globalCount Then
+            MIRX64Emit cg, "    mov rax, [rel " & cg.globals(i).labelText & "]"
+        Else
+            MIRX64Emit cg, "    mov rax, [rbp" & LTrim(Str(cg.locals(i-cg.globalCount).offset)) & "]"
+        End If
+        MIRX64Emit cg, "    mov [rsp+" & LTrim(Str(32 + 8*i)) & "], rax"
+    Next
+    MIRX64Emit cg, "    lea rcx, [rsp+32]"
+    MIRX64Emit cg, "    mov edx, " & LTrim(Str(roots))
+    MIRX64Emit cg, "    call __uxb_rt_big_collect"
+    MIRX64Emit cg, "    add rsp, " & bytes
+End Sub
+
 Private Function MIRX64EmitInstructionCore(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
     MIRX64EmitSourceComment cg, ins
     Dim op As String
@@ -1724,6 +1769,7 @@ Private Function MIRX64EmitInstructionCore(ByRef ins As MIRIRInstruction, ByRef 
         Return 1
 
     Case UXB_OPID_JMP
+        If cg.bigCheckpoint <> 0 Then MIRX64BigCheckpoint cg
         ' Failed expressions no longer need their private STRING operands.
         ' Keep declared values and snapshots used by any other statement (in
         ' particular RETURN values suspended across nested FINALLY/CATCH).
@@ -2305,6 +2351,7 @@ End Function
 Private Function MIRX64EmitFunction(ByRef fn As MIRFunction, ByVal fnIdx As Integer, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
     MIRX64BeginFunctionState cg, fn.name, fnIdx
     If MIRX64CollectLocals(fn, cg, errText) = 0 Then Return 0
+    cg.bigCheckpoint = MIRX64ClosedBigLoop(fn, cg)
     ' Collect before emitting blocks: exception passes can move the matching
     ' restore ahead of the save in physical block order. These are raw handles,
     ' never STRING owners, even in a program that only throws text.

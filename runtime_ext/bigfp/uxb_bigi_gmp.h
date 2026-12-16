@@ -35,6 +35,8 @@ UXB_BIG_EXPORT int __uxb_rt_big_cmp_text(const char* kind, const char* a, const 
 
 /* Generated x64 keeps immutable text pointers until runtime shutdown.
    These results are borrowed, unlike the caller-owned *_text results. */
+/* Exclusive safe point. Provide every live native pointer in the program. */
+UXB_BIG_EXPORT int __uxb_rt_big_collect(const void *const *roots, int count);
 UXB_BIG_EXPORT const char* __uxb_rt_big_native_init(const char* kind, const char* value, int precision);
 UXB_BIG_EXPORT const char* __uxb_rt_big_native_binop(const char* kind, int op, const char* a, const char* b, int precision);
 UXB_BIG_EXPORT int __uxb_rt_big_native_cmp(const char* kind, const char* a, const char* b, int precision);

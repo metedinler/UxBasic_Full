@@ -3,7 +3,9 @@
 KAPSAM-087 ile üretilen Windows x64 programları için derleyiciyle birlikte
 uxb_bigfp.dll ve bağlantı kitaplığını güncelleyin. Yeni girişler
 __uxb_rt_big_native_init, __uxb_rt_big_native_binop ve __uxb_rt_big_native_cmp.
-Önceki *_text girişleri eski programlar için korunur.
+KAPSAM-088 kapsamında temizleme noktaları üreten kod ayrıca
+__uxb_rt_big_collect girişini kullanır. Önceki *_text girişleri eski
+programlar için korunur.
 
 Sekiz baytlık yuvada yazdırılabilir metnin adresi bulunur. Çalışma zamanı
 bu adresten özgün GMP veya MPFR değerini bulur. Atama adresi kopyalar.
@@ -27,8 +29,19 @@ ve bağlantı dosyasını içerir.
 Aynı tür, hassasiyet ve değerdeki sonuçlar son kullanılan kayıtları paylaşabilir.
 Önbellekteki bir kaydın yerini başka bir kayıt alsa da eski adresler geçerlidir.
 En fazla 18 karakterlik BIGI sonuçlarında yalnız kesin ondalık metin tutulur.
-Bir sonraki işlemde GMP sayısı bu metinden yeniden oluşturulur. Ayrı sonuçlar
-kapanışa kadar tutulduğundan bu değişiklik sabit bellek garantisi vermez.
+Bir sonraki işlemde GMP sayısı bu metinden yeniden oluşturulur. Temizleme noktaları
+olmayan programlarda ayrı sonuçlar kapanışa kadar tutulur.
+
+Tek iş parçacıklı, yalnız ana yordamdan oluşan ve desteklenen basit komutlarla
+sınırlı x64 programlarında derleyici canlı adresleri bildirir. AST yolunda
+tamsayı FOR adımında genel değişkenler, MIR yolunda koşulsuz atlamalarda
+genel ve yerel yuvalar ile geçiciler taranır. En çok 128 yuvalı noktalarda
+256 kayda ulaşınca erişilemeyenler bırakılır. Dizi erişimi, dış çağrı,
+ek yordam ve eşzamanlı çalışma içeren programlarda bu kapsam geçerli değildir.
+
+__uxb_rt_big_collect derleyicinin özel çağrısıdır. Çağrı sırasında bütün
+canlı adreslerin sağlanması ve başka hiçbir iş parçacığının kitaplığa
+erişmemesi gerekir. Bildirilmeyen adresler çağrıdan sonra geçersiz olabilir.
 
 Linux deposunun kökünde, kitaplıklar derlendikten sonra her ölçümü ayrı süreçte yapın.
 
@@ -37,4 +50,5 @@ gcc -O2 -Iruntime_ext/bigfp runtime_ext/bigfp/tests/native_memory.c \
     -Llinux/out/lib -luxb_bigfp -o /tmp/uxb_big_memory
 LD_LIBRARY_PATH=linux/out/lib /tmp/uxb_big_memory repeated
 LD_LIBRARY_PATH=linux/out/lib /tmp/uxb_big_memory distinct
+LD_LIBRARY_PATH=linux/out/lib /tmp/uxb_big_memory distinct collect
 ```
