@@ -93,10 +93,26 @@ AST, MIR, JS, WASM ve Wine altında AST-x64 ve MIR-x64 yollarında sınandı.
 Linux deposundaki linux/test_slot_contract.sh on beş hata örneğini AST ve
 MIR ile kontrol eder. linux/test_event_win64.sh Windows çıktılarını denetler.
 
-KAPSAM-008 açık. İki ayrı numara aynı hedefin ON/OFF durumunu paylaşıyordu.
-Açık SLOT çağrısı böyle bir hedefte artık tanı verir. Bağ başına bağımsız
-çalışma zamanı durumu, yordamlar arası çözümleme ve dinamik yuva numaraları
-henüz desteklenmiyor. Aynı numarayı tekrar kullanma kararı KAPSAM-009 içinde güncellendi.
+### KAPSAM-008 — statik EVENT bağlarında bağımsız ON/OFF düzeltildi
+
+Çözümlemede SLOT kimliği artık hedef adına dönüşürken kaybolmaz. AST'de
+slotIdPlusOne alanının sıfır değeri bağ yok anlamına gelir, 1–256 ise 0–255
+numaralı yuvaları gösterir. AST yürütmesi doğrudan tablo indeksini kullanır.
+Aynı EVENT'in ek numaraları için MIR ayrı adla yordam üretir. Böylece JS,
+WASM, MIR yorumlayıcısı ve x64 ayrı etkinlik durumu tutar. Çok sayıda
+bağda aynı gövdenin tekrar üretilmesi kod boyutunu büyütebilir.
+
+Birden fazla görünür bağ varken yalnız EVENT adı ile tetikleme veya
+açma/kapama belirsizdir. Yuva numarası ya da takma adı kullanılmalıdır.
+Aynı numaranın üstüne yazma ve UXB_SLOT_REPLACED uyarısı korunur.
+Yordam sınırı aşan çözümleme, dinamik ID, KAPSAM-010 kapsamında kaydı
+silme ve diğer görev türleri bu düzeltmenin kapsamı dışındadır.
+
+tests/r2_call_context/slot_independent ve slot_independent_replace
+AST/MIR/JS/WASM ve Wine altında AST-x64/MIR-x64 ile doğrulandı.
+Ranix QEMU üzerinde AST ve MIR aynı çıktıları verdi. Linux deposunda
+linux/test_slot_ids.py hem 256 ayrı EVENT'i hem tek EVENT'e bağlı 256
+yuvayı sınar. İkinci durumda çift ve tek yuvalar sırayla etkinleştirilir.
 S-396 içindeki görev tutamacı ve PIPE sonuçları bu değişikliğin dışında.
 
 ## S-108 ve S-037 — Hamle-3 çağrı zinciri
