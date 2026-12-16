@@ -11503,3 +11503,25 @@ Sürüm grubunun x64 ve web aşamaları bu sonuçlara dahil değildir.
 
 30 programın program_stdout.txt dosyalarında Linux AST CRLF, MIR LF
 üretiyor. Yalnızca CRLF → LF dönüşümüyle 30/30 bayt eşitliği sağlandı.
+
+### KAPSAM-016 — düzeltildi ve Linux üzerinde doğrulandı
+
+PRINT sonlandırıcısı src/common/print_newline.bi içinde Windows için CRLF,
+Linux için LF olarak tekilleştirildi. Gömülü CR, LF ve CRLF değiştirilmez.
+BOTH artık satır sonlarını dönüştürmeden çıktıları karşılaştırır. Sürüm
+grubunda 30 programın AST ve MIR çıktı dosyaları ham bayt olarak aynı.
+tests/support/check_print_bytes.py önceki derleyicide hata verdi ve yeni
+derleyicide AST, MIR ve BOTH için 610d0a620a630a640a650d660a0a67 üretti.
+
+### KAPSAM-017 — PRINT hizmetleri ve ayırıcı sınamaları (düzeltildi)
+
+src/mir/mir_print_service.bi ile PRINT, PRINTLN ve üç ayırıcıya ortak sayısal
+kimlik verildi. WASM dış çağrı numaraları korundu. CALL adı girişte çözülür.
+run_six_engine_parity.py yorumlayıcıların program çıktısını ayrı dosyadan okur.
+Önceden son satırdaki noktalı virgülden sonra bilgi iletisi çıktıya karışıyordu.
+`--suite tests/print_zones --raw-cases --engines AST MIR JS WASM` ile dört
+örnek 16/16 geçti. Node ve wat2wasm kullanıldı. tests/wasm_model grubundan
+10 örnek aynı dört motorda 40/40 geçti. Linux genel 719/719, ELF betiği
+31/31 (beklenen ret dahil), sürüm JSON ve proje paketleri motor başına
+45/45 ve 30/30. Wine altında Windows x64 EVENT 46 ve sınır 16 denetimi geçti.
+Windows ana makinesinde çalışan yorumlayıcı bu turda sınanmadı.

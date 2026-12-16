@@ -42,7 +42,7 @@ def run(args, cwd, timeout):
         stdout, stderr = p.communicate()
     return {'args': [str(a) for a in args], 'exitCode': p.returncode, 'timedOut': timed_out,
             'seconds': round(time.monotonic() - start, 3),
-            'stdout': stdout.decode('utf8', 'replace'), 'stderr': stderr.decode('utf8', 'replace')}
+            'stdout': stdout.decode('utf8', 'surrogateescape'), 'stderr': stderr.decode('utf8', 'replace')}
 
 def main():
     parser = argparse.ArgumentParser()
@@ -51,6 +51,8 @@ def main():
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--timeout', type=int, default=90)
     parser.add_argument('--engines', nargs='+', choices=ENGINES, default=ENGINES)
+    parser.add_argument('--raw-cases', action='store_true',
+                        help='Compare exact UTF-8 stdout bytes with suite/cases.json raw_stdout')
     parser.add_argument('--only', nargs='*')
     opts = parser.parse_args()
     compiler, suite, out = opts.compiler.resolve(), opts.suite.resolve(), opts.out.resolve()
@@ -75,13 +77,20 @@ def main():
         report['nativeRuntime'] = {'directory': str(runtime_dll.parent),
                                   'dllSha256': digest(runtime_dll),
                                   'importLibrarySha256': digest(implib)}
+    raw_cases = None
+    if opts.raw_cases:
+        raw_cases = json.loads((suite / 'cases.json').read_text(encoding='utf-8-sig'))
+        report['comparison'] = 'raw_stdout'
     for source in sorted(suite.glob('*.uxb')):
         if opts.only and source.stem not in opts.only:
             continue
         expected_file = suite / 'expected' / (source.stem + '.txt')
-        if not expected_file.is_file():
+        if opts.raw_cases:
+            expected = raw_cases[source.stem]['raw_stdout']
+        elif not expected_file.is_file():
             raise RuntimeError(f'Positive oracle missing: {expected_file}')
-        expected = normalized(expected_file.read_text(encoding='utf-8-sig'))
+        else:
+            expected = normalized(expected_file.read_text(encoding='utf-8-sig'))
         for engine in opts.engines:
             folder = out / source.stem / engine
             folder.mkdir(parents=True)
@@ -89,8 +98,9 @@ def main():
             stages = []
             native_runtime = None
             if engine in ('AST', 'MIR'):
-                if engine == 'MIR':
-                    common += ['--interpreter-backend', 'MIR']
+                capture = folder / 'program_stdout.txt'
+                common += ['--interpreter-backend', engine, '--console-mode', 'CAPTURE',
+                           '--program-output-out', capture]
                 stages.append(run(common, folder, opts.timeout))
             else:
                 if engine in ('MIR-x64', 'AST-x64'):
@@ -126,9 +136,18 @@ def main():
                             native_runtime['sha256'] == report['nativeRuntime']['dllSha256'])
                     stages.append(run(execute, folder, opts.timeout))
             final = stages[-1]
-            actual = normalized(final['stdout'] + '\n' + final['stderr'])
+            if engine in ('AST', 'MIR'):
+                output = capture.read_bytes() if capture.is_file() else None
+            else:
+                output = final['stdout'].encode('utf-8', 'surrogateescape')
+            actual = output.decode('utf-8', 'replace') if output is not None else ''
+            if opts.raw_cases:
+                matches = output == expected.encode('utf-8')
+            else:
+                actual = normalized(actual)
+                matches = output is not None and actual == expected
             passed = (all(s['exitCode'] == 0 and not s['timedOut'] for s in stages)
-                      and (engine in ('AST', 'MIR') or len(stages) == 2) and actual == expected
+                      and (engine in ('AST', 'MIR') or len(stages) == 2) and matches
                       and (native_runtime is None or native_runtime['matchesConfigured']))
             case = {'source': str(source), 'sourceSha256': digest(source), 'engine': engine,
                     'expected': expected, 'actual': actual, 'passed': passed, 'stages': stages}
@@ -136,7 +155,7 @@ def main():
                 case['nativeRuntime'] = native_runtime
             report['cases'].append(case)
             report['passed' if passed else 'failed'] += 1
-            (out / 'results.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
+            (out / 'results.json').write_text(json.dumps(report, ensure_ascii=True, indent=2), encoding='utf8')
             print(f"{'PASS' if passed else 'FAIL'} {source.stem}/{engine}", flush=True)
             if not passed:
                 print(f'  wanted={expected!r} actual={actual[:1800]!r}', flush=True)

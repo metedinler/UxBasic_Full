@@ -1,3 +1,4 @@
+#include once "src/mir/mir_print_service.bi"
 #include once "src/parser/ast.fbs"
 #include once "src/parser/ast_node_kind_id.fbs"
 Private Sub CheckKindKeys(ByVal spelling As String)
@@ -162,4 +163,14 @@ Next
 #undef UXB_KEY
 CheckKindKeys " unregistered "
 CheckOpKeys " unregistered "
+' Host ABI and opt-in x64 aliases. Unknown user CALLs must stay unclaimed.
+If UXBMIRPrintService("PRINT") <> 1 Then End 81
+If UXBMIRPrintService("PRINTLN") <> 1000 Then End 82
+If UXBMIRPrintService("PRINT_SEP_COMMA") <> 1001 Then End 83
+If UXBMIRPrintService("PRINT_SEP_SPACE") <> 1002 Then End 84
+If UXBMIRPrintService("PRINT_SEP_SEMICOLON") <> UXB_MIR_PRINT_SEMICOLON Then End 85
+If UXBMIRPrintService("CONSOLE_PRINT") <> 0 Then End 86
+If UXBMIRPrintService("CONSOLE_PRINT", 1) <> UXB_MIR_PRINT_VALUE Then End 87
+If UXBMIRPrintService("CONSOLE_PRINTLN", 1) <> UXB_MIR_PRINT_LINE Then End 88
+If UXBMIRPrintService("PRINT_USER") <> 0 Then End 89
 Print "PASS numeric IR"
