@@ -26,6 +26,14 @@ OPS = names_in('src/mir/mir_opcode_catalog.bi') | names_in('src/mir/op_legacy_ke
 FIELD = re.compile(r'(?:\.|->)(kind|opcode|op)\)*\s*(?:=|<>)\s*"([^"]+)"', re.I)
 
 
+CHILD_LOOKUP = re.compile(
+    r'\b\w*(?:FirstChildByKind|FindChildByKind)(?:CI)?\s*\([^"\n]*?,\s*"([^"]+)"\s*\)', re.I)
+
+
+LEGACY_KIND = re.compile(
+    r'\bcase\s+ASTK_|\b\w*ChildByKind\s*\([^"\n]*?,\s*ASTK_|(?:<>|=)\s*ASTK_', re.I)
+
+
 def inspect(name, text):
     # Join FreeBASIC continuations without changing the first line number.
     pending = ''
@@ -40,6 +48,15 @@ def inspect(name, text):
         if not line or line.startswith("'"):
             continue
         branch = re.split(r'\s+then\b', line, maxsplit=1, flags=re.I)[0]
+        # Round-trip tests intentionally exercise the public spelling API.
+        if name.startswith('src/') and 'childbykind' in line.lower():
+            if any(k.strip().upper() in AST for k in CHILD_LOOKUP.findall(line)):
+                yield 'dispatch', f'{name}:{start}: {line[:180]}'
+        if name.startswith('src/') and 'astk_' in branch.lower():
+            if (BRANCH.match(branch) or re.match(r'^case\s+', branch, re.I)) and LEGACY_KIND.search(branch):
+                yield 'dispatch', f'{name}:{start}: {branch[:180]}'
+            elif 'childbykind' in branch.lower() and LEGACY_KIND.search(branch):
+                yield 'dispatch', f'{name}:{start}: {branch[:180]}'
         if CASE.match(line):
             tags = re.findall(r'"(\w+)"', branch.split(':', 1)[0])
         elif BRANCH.match(branch) or re.search(r'\bIIf\s*\(', branch, re.I):

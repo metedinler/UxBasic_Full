@@ -20,9 +20,20 @@ If ASTFirstChildByKind(pool,rootIdx,"IDENT") <> childIdx Then End 5
 pool.nodes(childIdx).kind = "NUMBER"
 If UXBAstNodeKindIdForNode(pool,childIdx) <> UXB_AST_KIND_NUMBER Then End 6
 If ASTFirstChildByKind(pool,rootIdx,"IDENT") <> AST_NULL Then End 7
+If UXBAstFirstChildByKindCI(pool,rootIdx,"number") <> childIdx Then End 50
+If UXBAstFirstChildById(pool,pool.count,UXB_AST_KIND_NUMBER) <> AST_NULL Then End 51
+pool.nodes(childIdx).nextSibling = childIdx
+If UXBAstFirstChildById(pool,rootIdx,UXB_AST_KIND_NUMBER + 1) <> AST_NULL Then End 52
+pool.nodes(childIdx).kind = "number"
+If UXBAstFirstChildById(pool,rootIdx,UXB_AST_KIND_NUMBER,1) <> AST_NULL Then End 55
+If UXBAstFirstChildById(pool,rootIdx,UXB_AST_KIND_NUMBER) <> childIdx Then End 56
+If ASTFirstChildByKind(pool,rootIdx,"other") <> AST_NULL Then End 57
+pool.nodes(childIdx).nextSibling = AST_NULL
 pool.nodes(childIdx).kind = "unregistered"
 If ASTFirstChildByKind(pool,rootIdx,"unregistered") <> childIdx Then End 8
 If ASTFirstChildByKind(pool,rootIdx,"UNREGISTERED") <> AST_NULL Then End 9
+If UXBAstFirstChildByKindCI(pool,rootIdx,"UNREGISTERED") <> childIdx Then End 53
+If UXBAstFirstChildById(pool,rootIdx,UXB_AST_KIND_UNKNOWN) <> AST_NULL Then End 54
 
 #include once "src/mir/mir_instruction_record.fbs"
 Dim raw As MIRIRInstruction, canonical As UXBMIRInstructionRecord

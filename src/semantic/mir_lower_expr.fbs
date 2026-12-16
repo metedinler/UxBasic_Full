@@ -70,18 +70,39 @@ Function MIRIsCurrentParamArray(ByRef module As MIRModule, ByVal fnIdx As Intege
     Return 0
 End Function
 
-Function MIRRefSourceArrayFromAst(ByRef ps As ParseState, ByRef refNameRaw As String, ByRef arrayNameOut As String) As Integer
+Function MIRRefSourceArrayFromAst(ByRef ps As ParseState, ByRef refNameRaw As String, ByRef arrayNameOut As String, ByVal useNode As Integer) As Integer
     arrayNameOut = ""
     Dim wanted As String = UCase(Trim(refNameRaw))
     Dim i As Integer
-    For i = 0 To ps.ast.count - 1
+    ' A copied REF must resolve to an earlier declaration in the same block.
+    ' Strictly decreasing indices also reject circular initializer chains.
+    Dim ownerBlock As Integer = -1
+    For i = useNode - 1 To 0 Step -1
         If ps.ast.nodes(i).kindId <> UXB_AST_KIND_DIM_DECL Then Continue For
         If UCase(Trim(ps.ast.nodes(i).value)) <> wanted Then Continue For
+        Dim declStmt As Integer = ps.ast.nodes(i).parent
+        If declStmt < 0 OrElse declStmt >= ps.ast.count Then Continue For
+        Dim scopeNode As Integer = ps.ast.nodes(declStmt).parent
+        If ownerBlock >= 0 AndAlso scopeNode <> ownerBlock Then Continue For
+        If scopeNode >= 0 Then
+            Dim ancestor As Integer = useNode
+            For hops As Integer = 1 To ps.ast.count
+                If ancestor = scopeNode OrElse ancestor < 0 OrElse ancestor >= ps.ast.count Then Exit For
+                ancestor = ps.ast.nodes(ancestor).parent
+            Next
+            If ancestor <> scopeNode Then Continue For
+        End If
         Dim ch As Integer = ps.ast.nodes(i).firstChild
         Do While ch <> -1
             If ps.ast.nodes(ch).kindId = UXB_AST_KIND_INIT_EXPR Then
                 Dim initNode As Integer = ps.ast.nodes(ch).left
                 If initNode = -1 Then initNode = ps.ast.nodes(ch).firstChild
+                If initNode >= 0 AndAlso ps.ast.nodes(initNode).kindId = UXB_AST_KIND_IDENTIFIER Then
+                    If scopeNode < 0 Then Return 0
+                    ownerBlock = scopeNode
+                    wanted = UCase(Trim(ps.ast.nodes(initNode).value))
+                    Continue For
+                End If
                 If initNode <> -1 AndAlso ps.ast.nodes(initNode).kindId = UXB_AST_KIND_CALL_EXPR AndAlso UCase(Trim(ps.ast.nodes(initNode).value)) = "REF" Then
                     Dim argNode As Integer = ps.ast.nodes(initNode).firstChild
                     If argNode <> -1 AndAlso (ps.ast.nodes(argNode).kindId = UXB_AST_KIND_IDENTIFIER Or ps.ast.nodes(argNode).kindId = UXB_AST_KIND_LONG_IDENTIFIER) Then
@@ -98,6 +119,7 @@ Function MIRRefSourceArrayFromAst(ByRef ps As ParseState, ByRef refNameRaw As St
             End If
             ch = ps.ast.nodes(ch).nextSibling
         Loop
+        Return 0
     Next i
     Return 0
 End Function
@@ -155,8 +177,8 @@ Private Function MIRLibraryTypeOperandTypeName(ByRef ps As ParseState, ByRef mod
         If UCase(Trim(ps.ast.nodes(ai).value)) <> key Then Continue For
 
         Dim typeNode As Integer
-        typeNode = MIRFindChildByKind(ps, ai, "RETURN_TYPE")
-        If typeNode = -1 Then typeNode = MIRFindChildByKind(ps, ai, "TYPE_REF")
+        typeNode = UXBAstFirstChildById(ps.ast, ai, UXB_AST_KIND_RETURN_TYPE)
+        If typeNode = -1 Then typeNode = UXBAstFirstChildById(ps.ast, ai, UXB_AST_KIND_TYPE_REF)
         If typeNode <> -1 Then
             typeOut = UCase(Trim(MIRCanonicalTypeName(ps.ast.nodes(typeNode).value)))
             If typeOut <> "" Then Return 1
@@ -513,7 +535,7 @@ Private Function MIRResolveMethodRoutineNameFromType(ByRef ps As ParseState, ByR
         Next pass
 
         Dim baseNode As Integer
-        baseNode = MIRFindChildByKind(ps, classNode, "CLASS_BASE_REF")
+        baseNode = UXBAstFirstChildById(ps.ast, classNode, UXB_AST_KIND_CLASS_BASE_REF)
         If baseNode = -1 Then Exit Do
         curClass = UCase(Trim(ps.ast.nodes(baseNode).value))
     Loop
@@ -568,7 +590,7 @@ Private Function MIRFindStaticMethodInHierarchy(ByRef ps As ParseState, ByRef cl
             ch = ps.ast.nodes(ch).nextSibling
         Loop
         Dim baseNode As Integer
-        baseNode = MIRFindChildByKind(ps, classNode, "CLASS_BASE_REF")
+        baseNode = UXBAstFirstChildById(ps.ast, classNode, UXB_AST_KIND_CLASS_BASE_REF)
         If baseNode = -1 Then Exit Do
         curClass = UCase(Trim(ps.ast.nodes(baseNode).value))
     Loop
@@ -605,7 +627,7 @@ Private Function MIRMethodDeclaredReturnType(ByRef ps As ParseState, ByRef recei
     If methodNode = -1 Then Return ""
 
     ' the parser stores a method's / interface method's declared return type as a RETURN_TYPE child
-    Dim retTypeNode As Integer = MIRFindChildByKind(ps, methodNode, "RETURN_TYPE")
+    Dim retTypeNode As Integer = UXBAstFirstChildById(ps.ast, methodNode, UXB_AST_KIND_RETURN_TYPE)
     If retTypeNode = -1 Then Return ""
     Return MIRCanonicalTypeName(ps.ast.nodes(retTypeNode).value)
 End Function
@@ -971,7 +993,7 @@ Private Function MIRLowerSpawnExpr(ByRef ps As ParseState, ByVal nodeIdx As Inte
         Return 0
     End If
     Dim retNode As Integer
-    retNode = MIRFindChildByKind(ps, declIdx, "RETURN_TYPE")
+    retNode = UXBAstFirstChildById(ps.ast, declIdx, UXB_AST_KIND_RETURN_TYPE)
     If retNode <> -1 Then resultType = MIRCanonicalTypeName(ps.ast.nodes(retNode).value)
 
     Dim a(1 To 16) As String
@@ -1969,7 +1991,7 @@ If callName = "CHAIN" Then Return MIRLowerChainExpr(ps, nodeIdx, module, fnIdx, 
             ' The source may be an inline TYPE field (not a named heap array),
             ' so accept it when the declaration initializer is a FIELD_EXPR REF;
             ' uninitialized/null REF remains a compile-time diagnostic.
-            If MIRRefSourceArrayFromAst(ps, callName, refBaseName) = 0 Then
+            If MIRRefSourceArrayFromAst(ps, callName, refBaseName, nodeIdx) = 0 Then
                 errText = "mir: invalid or expired REF"
                 Return 0
             End If

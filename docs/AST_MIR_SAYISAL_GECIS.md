@@ -67,3 +67,43 @@ xtestx/_runners/run_xtestx_expected_tests.py ile generated_expected_surface/_exp
 MIR, DIM için dizi adımını yalnızca DIM_BOUNDS varsa sorgular. Bu denetim BIGF(256), BIGD(80), BALL(256) gibi duyarlığı belirtilmiş skaler türleri dizi elemanı gibi işlemeyi önler. x64 çağrı hazırlığında parser ile aynı sayısal çağrı kuralı kullanılır. Windows x64 çağrı testinde beşinci argüman ilk yığın yuvasını kullanır. Altıncı argüman ile hizalanmış alan 56 bayta çıkar.
 
 uxr_runner_package dizininde özgün manifest ve tanımladığı 24 dosya bulunur. Paket içindeki araçlar ve örnekler kendi sürümlerine aittir. Tohum manifesti beş örnek yol tanımlar. Ayrı tests arşivinin tamamı bu paketle gelmez.
+
+## 16 Aralık kaynak paketiyle ikinci doğrulama
+
+AST türünü bilen çağrılar çocuk araması için `UXBAstFirstChildById` kullanır.
+Dördüncü parametre 1 olduğunda `kindExactId` aranır. Öntanımlı arama
+`kindId` kullanır. Arama en çok havuzdaki düğüm sayısı kadar adım atar.
+Bilinmeyen uzantıların adlarını sıfır kimliğiyle birbirine eşitlemeyin.
+AST yorumlayıcısının rutin, görev, kontrol akışı ve hizmet seçimleri de
+`UXB_AST_KIND_*` sabitlerini kullanır.
+
+MIR yorumlayıcısı kanonik opcode metnini her komut için saklamaz.
+Grup ve yürütme kararı sayısal kimliklerden gelir. Kayıt dışı komutların
+tanı yolu, kaynak etiketleri, dışa aktarma ve eski dosya biçimleri için
+metin desteği sürer. `python3 tools/audit_numeric_ir.py --strict` sabit adla
+çocuk aramalarını ve eski ASTK sabitleriyle seçimleri de denetler. Bu statik
+tarama dinamik metin kullanımının tümü için bir ispat değildir.
+
+## Linux üzerinde Windows x64 denemesi
+
+Full deposunda FreeBASIC 1.10.1, Clang 19, MinGW-w64 POSIX, NASM ve Wine64
+kullanıldı. FreeBASIC kaynak dizininde Windows çalışma zamanını oluşturun.
+
+```sh
+make CFLAGS="-O2 -DDISABLE_FFI" TARGET=x86_64-w64-mingw32 lib/freebasic/win64/fbrt0.o lib/freebasic/win64/libfb.a
+```
+
+Full depo kökünde bu dizini gösterip boş bir çıktı dizini seçin.
+
+```sh
+export FB_WIN64_LIB=/path/to/freebasic/lib/freebasic/win64
+FBC=fbc UXCLANG=clang-19 WINE=wine64 tools/linux_win64_smoke.sh /tmp/uxb-win64
+```
+
+Betik `uxb.exe` ve standart `uxb_runtime.dll` üretir. ADIM17 hello ve math
+örneklerini önce yorumlar, sonra MIR üzerinden NASM çıktısı alır. NASM ile
+nesne dosyalarını oluşturur, MinGW ile bağlar ve iki EXE çıktısını Wine ile
+sınar. Bu yöntem Windows üzerinde doğrudan çalıştırmayı veya FreeBASIC
+ThreadCall desteğini doğrulamaz. Linux ELF için Linux deposundaki
+`linux/build_linux.sh`, `linux/test_numeric_ir.sh`, `linux/test_elf64.sh`
+ve `linux/run_tests.sh` kullanılır.

@@ -1,5 +1,14 @@
 # uXBasic Sorun Takip Defteri
 
+## 2026-12-16 — S-778 BIGINT JS IDIV (KAPANDI, JS)
+
+Yeniden açılan örnek `tests/kv_kapanis/s760_bigint_ops.uxb` JS hedefiyle
+üretildi ve Node çıktısının 19 satırı arşivdeki beklentiyle eşleşti.
+JS artık BIGINT tamsayı bölmesini Number dönüşümü olmadan yapıyor.
+`tests/s778_regression` büyük ve karma operandlar, negatif MOD, SELECT CASE
+ve sıfır bölen tanıları için AST, MIR ve JS üzerinde 9/9 geçti.
+WASM ve diğer S-760 maddeleri bu kaydın kapsamı dışında.
+
 ## 2026-12-16 — R2-A6 recursive RESULT TypeRef (KAPANDI: parser/semantic)
 
 Nested RESULT success/error TypeRef fixture’ı başarılı; OPTION/RESULT paketi
