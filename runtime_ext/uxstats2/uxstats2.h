@@ -51,6 +51,22 @@ UXSTATS2_API double uxstats2_adf_stat(void*y);
 UXSTATS2_API double uxstats2_adf_p_approx(void*y);
 UXSTATS2_API double uxstats2_ancova_binary_p(void*y,void*x,void*g,double g1,double g2);
 UXSTATS2_API double uxstats2_hotelling_p_2d(void*x1,void*x2,void*g,double g1,double g2);
+UXSTATS2_API double uxstats2_normal_cdf(double z);
+UXSTATS2_API double uxstats2_normal_p2(double z);
+UXSTATS2_API double uxstats2_t_p2(double t,double df);
+UXSTATS2_API double uxstats2_chisq_p(double stat,double df);
+UXSTATS2_API double uxstats2_f_p(double f,double df1,double df2);
+UXSTATS2_API double uxstats2_one_sample_z_stat(void*h,double mu0,double sigma);
+UXSTATS2_API double uxstats2_two_sample_z_stat(void*xh,void*yh,double sx,double sy);
+UXSTATS2_API double uxstats2_one_prop_z_stat(int32_t succ,int32_t n,double p0);
+UXSTATS2_API double uxstats2_two_prop_z_stat(int32_t s1,int32_t n1,int32_t s2,int32_t n2);
+UXSTATS2_API double uxstats2_f_variance_stat(void*xh,void*yh);
+UXSTATS2_API double uxstats2_chisq_gof_stat(void*oh,void*eh);
+UXSTATS2_API double uxstats2_chisq_2x2_stat(double a,double b,double c,double d);
+UXSTATS2_API double uxstats2_regression_f(void*xh,void*yh);
+UXSTATS2_API double uxstats2_breusch_godfrey_lm(void*eh,int32_t lags);
+UXSTATS2_API double uxstats2_ancova_binary_f(void*yh,void*xh,void*gh,double g1,double g2);
+UXSTATS2_API double uxstats2_hotelling_t2_2d(void*x1h,void*x2h,void*gh,double g1,double g2);
 #ifdef __cplusplus
 }
 #endif

@@ -183,3 +183,5 @@ if __name__ == "__main__":
     check_uxstats(direct)
     from check_math_buffers import check_math
     check_math(direct)
+    from check_uxstats2 import check_uxstats2
+    check_uxstats2(direct)

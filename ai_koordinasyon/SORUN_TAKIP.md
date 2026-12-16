@@ -11849,3 +11849,22 @@ değeri denetleyen C testi ASan ve UBSan ile geçti.
 KAPSAM-007 açık. tests/support/check_math_buffers.py ile uxmath 42/42
 ve uxmathcore 66/66 C sembolü çağrıldı. 19 Linux kitaplığında ctypes
 çağrı kapsamı 253/846 oldu. uXBasic motor kapsamı ayrı izleniyor.
+
+### KAPSAM-041 — uxstats2 küçük olasılıklar (çözüldü)
+
+Normal dağılımda z=10, t dağılımında t=100 ve df=20, F dağılımında
+F=1000000 ve df=(5,10) için sonuç sıfıra yuvarlanıyordu. Kuyruk
+olasılığı doğrudan hesaplanıyor. SciPy referanslarıyla karşılaştırılan
+sonuçlar sırasıyla 1.52397e-23, 1.77017e-28 ve 3.75370e-28.
+
+### KAPSAM-042 — uxstats2 girdi denetimi (çözüldü)
+
+ANCOVA ve Hotelling p hesapları boş grup işaretçisini kullanmadan önce
+doğruluyor. Oran testlerinde başarı sayısı örnek sayısını aşamaz.
+Negatif gözlem sayıları ki-kare testlerinde NaN döndürür.
+
+### KAPSAM-043 — uxstats2 C bildirimleri (çözüldü)
+
+16 eksik bildirim eklendi. tests/support/check_uxstats2.py ile 56/56
+işlev çağrıldı. ADF p değeri mevcut t yaklaşımıyla sınandı.
+KAPSAM-007 açık. Linux ctypes çağrı kapsamı 305/846 oldu.
