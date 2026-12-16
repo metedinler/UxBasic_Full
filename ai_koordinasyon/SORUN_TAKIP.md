@@ -11463,3 +11463,21 @@ Ek ölçüm: OPTION/RESULT generic parser DIM/FUNCTION semantic taşıyıcısın
 CLASS field/property layout registration hâlâ `unknown type: OPTION` veriyor. Bu
 başarısızlık gizlenmedi; CLASS/TYPE layout registry entegrasyonu ayrı açık iş olarak
 korundu.
+
+## KAPSAM-013 — xtestx süreç hatalarının yanlış başarı sayılması (düzeltildi)
+
+Kaynak, beklenen çıktı, proje paketi ve sürüm çalıştırıcıları zaman aşımı,
+başlatma hatası ve çökme kodlarını olumsuz test başarısı olarak kabul etmez.
+Proje paketlerinde istenen tanı parçası yoksa FAIL_DIAGNOSTIC döner.
+Doğrulama komutu `python3 -B -m unittest discover -s xtestx/_runners -p test_runner_failures.py`.
+Linux kaynak adımları 563/563, beklenen çıktı AST ve MIR ayrı ayrı 142/142,
+R2 ayrı ayrı 36/36. Tanı belirtmeyen olumsuz örneklerde hata nedeni ayrıca doğrulanmaz.
+
+## KAPSAM-014 — Linux proje paketleri (kısmen düzeltildi)
+
+12 ve 30'da başlıkta sabit kaldı, işlev gövdesi ana kaynağa taşındı.
+14'te Linux libc.so.6 usleep(1000) kullanır, Windows Sleep(1) korunur.
+AST ve MIR ayrı ayrı 26/30'dan 29/30'a çıktı. Açık kalan pack_16_big_extfp_canonical
+BIGD için 12.50 beklerken 12.5, BALL için 7.1 beklerken uzun bir ikili
+yaklaşımın ondalık gösterimini ve +/- 0 alıyor. İki motor aynı metni üretiyor.
+Biçim sözleşmesi doğrulanmadan beklenen değerler değiştirilmedi.

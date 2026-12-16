@@ -88,13 +88,19 @@ def command_for_phase(uxb: Path, source: Path, phase: str, outdir: Path, target:
     raise ValueError(f"Bilinmeyen faz: {phase}")
 
 
+if __package__:
+    from .uxb_runner_status import output_text, process_failure
+else:
+    from uxb_runner_status import output_text, process_failure
+
+
 def run_one(cmd, cwd: Path, timeout: int):
     t0 = time.time()
     try:
         p = subprocess.run(cmd, cwd=str(cwd), text=True, capture_output=True, timeout=timeout)
         return p.returncode, p.stdout, p.stderr, time.time() - t0, ""
     except subprocess.TimeoutExpired as e:
-        return 124, e.stdout or "", e.stderr or "", time.time() - t0, "TIMEOUT"
+        return 124, output_text(e.stdout), output_text(e.stderr), time.time() - t0, "TIMEOUT"
     except Exception as e:
         return 125, "", str(e), time.time() - t0, "RUNNER_ERROR"
 
@@ -154,9 +160,10 @@ def main():
             (case_dir / "stderr.txt").write_text(err or "", encoding="utf-8", errors="replace")
             (case_dir / "command.txt").write_text(" ".join(q(x) for x in cmd), encoding="utf-8")
             polarity = rec.get("polarity", "positive")
-            if polarity == "negative":
+            status = process_failure(rc)
+            if not status and polarity == "negative":
                 status = "PASS_NEGATIVE" if rc != 0 else "FAIL_NEGATIVE_PASSED"
-            else:
+            elif not status:
                 status = "PASS" if rc == 0 else "FAIL"
             if status.startswith("PASS"):
                 passed += 1

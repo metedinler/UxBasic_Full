@@ -65,17 +65,26 @@ def command_for(uxb: Path, src: Path, spec: dict, case_dir: Path, backend: str):
         return [str(uxb), str(src), '--preprocessed-out', str(case_dir/'preprocessed.uxb')]
     return [str(uxb), str(src)]
 
+if __package__:
+    from .uxb_runner_status import output_text, process_failure
+else:
+    from uxb_runner_status import output_text, process_failure
+
+
 def run_cmd(cmd, cwd: Path, timeout: int):
     t0=time.time()
     try:
         p=subprocess.run(cmd, cwd=str(cwd), text=True, capture_output=True, timeout=timeout)
         return p.returncode, p.stdout or '', p.stderr or '', time.time()-t0, ''
     except subprocess.TimeoutExpired as e:
-        return 124, e.stdout or '', e.stderr or '', time.time()-t0, 'TIMEOUT'
+        return 124, output_text(e.stdout), output_text(e.stderr), time.time()-t0, 'TIMEOUT'
     except Exception as e:
         return 125, '', str(e), time.time()-t0, 'RUNNER_ERROR'
 
 def compare(spec, rc, stdout_lines):
+    failure = process_failure(rc)
+    if failure:
+        return failure, f'Çalıştırma başarısız (rc={rc})'
     kind=spec.get('kind','positive')
     compare=spec.get('compare','exact_lines')
     expected_rc=spec.get('expected_rc',0)

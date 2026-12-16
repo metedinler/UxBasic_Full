@@ -51,13 +51,19 @@ def cmd_for(uxb: Path, root: Path, tests: Path, spec: dict, case: Path, backend:
         return [str(uxb), str(src), '--preprocessed-out', str(case/'preprocessed.uxb')]
     return [str(uxb), str(src)]
 
+if __package__:
+    from .uxb_runner_status import output_text, process_failure
+else:
+    from uxb_runner_status import output_text, process_failure
+
+
 def run(cmd, cwd: Path, timeout: int):
     t=time.time()
     try:
         p=subprocess.run(cmd,cwd=str(cwd),text=True,capture_output=True,timeout=timeout)
         return p.returncode,p.stdout or '',p.stderr or '',time.time()-t,''
     except subprocess.TimeoutExpired as e:
-        return 124,e.stdout or '',e.stderr or '',time.time()-t,'TIMEOUT'
+        return 124,output_text(e.stdout),output_text(e.stderr),time.time()-t,'TIMEOUT'
     except Exception as e:
         return 125,'',str(e),time.time()-t,'RUNNER_ERROR'
 
@@ -67,13 +73,16 @@ def compare(spec, rc, out_lines, stderr_text):
     compare=spec.get('compare','exact_lines')
     if rc in CRASH_CODES:
         return 'CRASH', f'Kontrollu diagnostic degil, crash rc={rc}'
+    failure = process_failure(rc)
+    if failure:
+        return failure, f'rc={rc}'
     if kind == 'negative' or compare == 'rc_nonzero' or exp_rc == 'nonzero':
         if rc != 0:
             diag='\n'.join(out_lines)+'\n'+stderr_text
             need=spec.get('expected_diagnostic_contains') or []
             missing=[x for x in need if x and x.lower() not in diag.lower()]
             if missing:
-                return 'PASS_NEGATIVE_WEAK', 'Hata verdi ama beklenen diagnostic parcalari bulunamadi: '+', '.join(missing[:5])
+                return 'FAIL_DIAGNOSTIC', 'Hata verdi ama beklenen diagnostic parcalari bulunamadi: '+', '.join(missing[:5])
             return 'PASS_NEGATIVE',''
         return 'FAIL_NEGATIVE_PASSED','Negatif test rc=0 ile gecti.'
     if compare == 'rc_only':
@@ -112,6 +121,8 @@ def main():
     report=root/'reports'/'xtestx_project_packs'/stamp; report.mkdir(parents=True,exist_ok=True)
     rows=[]; total=passed=failed=0
     for spec in specs:
+        if sys.platform.startswith("linux") and spec.get("linux_entry"):
+            spec = dict(spec, entry=spec["linux_entry"])
         hay=(spec.get('id','')+' '+spec.get('package','')+' '+' '.join(spec.get('surface_tags',[]))).lower()
         if args.only and args.only.lower() not in hay: continue
         src=tests/spec['entry']
@@ -128,7 +139,7 @@ def main():
         raw=program_file.read_text(encoding='utf-8',errors='replace') if program_file.exists() else out
         lines=norm_lines(raw)
         (case/'stdout_normalized.txt').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-        st,detail=compare(spec,rc,lines,err)
+        st,detail=compare(spec,rc,lines,err+'\n'+out)
         if st.startswith('PASS'): passed+=1
         else: failed+=1
         rows.append({'id':spec.get('id'),'package':spec.get('package'),'phase':spec.get('phase'),'kind':spec.get('kind'),'status':st,'rc':rc,'duration_sec':f'{dur:.3f}','detail':detail or note,'log':str(case.relative_to(root))})

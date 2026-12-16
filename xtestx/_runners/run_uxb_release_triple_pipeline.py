@@ -36,13 +36,19 @@ def quote_cmd(cmd: list[str]) -> str:
     return " ".join('"'+c.replace('"','\\"')+'"' if any(ch.isspace() for ch in c) else c for c in cmd)
 
 
+if __package__:
+    from .uxb_runner_status import output_text, process_failure
+else:
+    from uxb_runner_status import output_text, process_failure
+
+
 def run_cmd(cmd: list[str], cwd: Path, timeout: int) -> dict[str, Any]:
     t0=time.time()
     try:
         p=subprocess.run(cmd, cwd=str(cwd), text=True, capture_output=True, timeout=timeout)
         return {"rc":p.returncode,"stdout":p.stdout or "","stderr":p.stderr or "","duration_sec":round(time.time()-t0,3),"error":""}
     except subprocess.TimeoutExpired as e:
-        return {"rc":124,"stdout":e.stdout or "","stderr":e.stderr or "","duration_sec":round(time.time()-t0,3),"error":"TIMEOUT"}
+        return {"rc":124,"stdout":output_text(e.stdout),"stderr":output_text(e.stderr),"duration_sec":round(time.time()-t0,3),"error":"TIMEOUT"}
     except Exception as e:
         return {"rc":125,"stdout":"","stderr":str(e),"duration_sec":round(time.time()-t0,3),"error":"RUNNER_ERROR"}
 
@@ -89,6 +95,9 @@ def compare_stdout(spec: dict[str, Any], rc: int, out_text: str) -> tuple[str,st
     kind=spec.get('kind','positive')
     expected_rc=spec.get('expected_rc',0)
     lines=norm_lines(out_text)
+    failure = process_failure(rc)
+    if failure:
+        return failure, f'rc={rc}', lines
     if kind == 'negative' or expected_rc == 'nonzero':
         return ('PASS_NEGATIVE' if rc != 0 else 'FAIL_NEGATIVE_PASSED', '' if rc != 0 else 'Negatif test rc=0 döndü', lines)
     if expected_rc != 'any' and rc != int(expected_rc):
@@ -152,7 +161,9 @@ def lane_x64(root: Path, uxb: Path, src: Path, spec: dict[str, Any], case_dir: P
     kind=str(spec.get('kind','positive')).lower()
     phase=str(spec.get('phase','run')).lower()
     combined_diagnostic=(r['stderr']+'\n'+r['stdout']).strip()
-    if kind == 'negative':
+    if process_failure(r['rc']):
+        status = process_failure(r['rc'])
+    elif kind == 'negative':
         expected_parts=[str(x) for x in spec.get('expected_diagnostic_contains',[]) if str(x)]
         diagnostics_ok=all(part.lower() in combined_diagnostic.lower() for part in expected_parts)
         status='PASS_EXPECTED_REJECT' if r['rc'] != 0 and diagnostics_ok else ('FAIL_NEGATIVE_ACCEPTED' if r['rc'] == 0 else 'FAIL_DIAGNOSTIC')
