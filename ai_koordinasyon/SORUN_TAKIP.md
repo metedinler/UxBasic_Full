@@ -5,8 +5,29 @@
 1. KAPSAM-001 açık. İki depoda erişilen arşivlerin tüm tests ve xtestx yolları mevcut. Ana doc ve docs arşivi eksik olduğu için tasarım koleksiyonunun tamlığı doğrulanmadı.
 2. KAPSAM-006 ayrıştırıldı. tools/audit_numeric_ir.py --strict tüm tarihsel kopyaları da denetler. --archive-baseline ile yalnızca 33 doğrulanmış tests dosyasındaki 597 eski karşılaştırma ayrı raporlanır. Dosya kaybı veya içerik değişikliği bu denetimi durdurur. Satır sonları normalleştirilir.
 3. KAPSAM-003 platform tanısı düzeltildi. Üç Win32 örneği AST-x64 ve MIR-x64 ile MinGW ve Wine altında altı koşuda geçti. Linux üzerinde linux/test_ffi_win64.sh komutuna uxb_runtime.dll ile libuxb_runtime.a dizinini verin. linux/test_ffi_platform.sh aynı üç kaynakta AST (5) ve MIR (13) için Win32 API tanısını denetler. Genel xtestx koşucusu Windows başarı beklentisini Linux yorumlayıcısına da uyguluyor. Bu üç kayıt hâlâ başarısız görünüyor.
-4. KAPSAM-004 BYTE testi düzeltildi. S-010 kararı ve S-218 gözlemi BYTE adını I8 olarak doğruluyor. byte_should_fail_yama1 artık 128 değerinin TYPE_I8 aralık hatasını sınar. byte_limits_yama1 iki sınırı (-128 ve 127) R2 üzerinden doğrular. S-218 içindeki diğer adlar ayrıca incelenmeli. KAPSAM-005 açık. İki eski test kayıt olmadan adlandırılmış EVENT çağrısının reddini bekliyor. S-396 kapsamındaki açık SLOT ile doğrudan EVENT çağrısı ayrı sınanmalı.
+4. KAPSAM-004 BYTE testi düzeltildi. S-010 kararı ve S-218 gözlemi BYTE adını I8 olarak doğruluyor. byte_should_fail_yama1 artık 128 değerinin TYPE_I8 aralık hatasını sınar. byte_limits_yama1 iki sınırı (-128 ve 127) R2 üzerinden doğrular. S-218 içindeki diğer adlar ayrıca incelenmeli. KAPSAM-005 kapandı. Aşağıdaki S-396 kaydına bakın.
 5. KAPSAM-007 açık. python3 tools/coverage_inventory.py inventory.csv ile bildirimleri çıkar. UNMAPPED, o satır için motor kanıtı bağlanmadığını gösterir. Önce dil öğelerini olumlu, sınır ve hatalı girdilerle sınayıp beklenen çıktı ve tanı ile eşleştir. WAT dönüşümünü ve WASM yürütmesini ayrı izle. Sonra 47 kitaplık ve 1131 sarmalayıcı kaydını doğrula. DLL dışa aktarımları bağımlılıkları da içerir. Linux'ta linux/check_libraries.py linux/out/lib calls.json ile 17 kitaplıkta 57 farklı sembol çağrısı kaydedildi. Bu çağrılar uXBasic sarmalayıcı kapsamını kanıtlamaz.
+
+## S-396 ve KAPSAM-005 — statik SLOT çözümleme
+
+KAPSAM-005 kapandı. S-396 kısmen uygulandı. Adı verilen EVENT doğrudan
+çağrılabilir. TRIGGER SLOT Kayitsiz ve TRIGGER SLOT 7 açık kayıt gerektirir.
+İki eski olumsuz test bu ayrımı sınar. slot_direct eski olumlu davranışı korur.
+
+Aynı blokta daha önce tanımlanmış tekil bir bağ için TRIGGER Kaydet,
+TRIGGER SLOT Kaydet ve TRIGGER SLOT 5 hedefi semantik aşamada ortak
+görev düğümüne çözümlenir. Kısa ad bir görevle çakışırsa doğrudan görev
+önce gelir. slot_alias ve slot_disabled ile veri aktarımı ve OFF durumu
+AST, MIR, JS, WASM ve Wine altında AST-x64 ve MIR-x64 yollarında sınandı.
+Linux deposundaki linux/test_slot_contract.sh beş hata örneğini AST ve
+MIR ile kontrol eder. linux/test_event_win64.sh Windows çıktılarını denetler.
+
+KAPSAM-008 açık. İki ayrı numara aynı hedefin ON/OFF durumunu paylaşıyordu.
+Açık SLOT çağrısı böyle bir hedefte artık tanı verir. Bağ başına bağımsız
+çalışma zamanı durumu, bloklar arası çözümleme ve dinamik ON/OFF SLOT
+henüz desteklenmiyor. S-239 kapsamındaki eski son kayıt önceliği ile
+çakışan numaranın bildirimde reddedilmesi kararı ayrıca ele alınmalı.
+S-396 içindeki görev tutamacı ve PIPE sonuçları bu değişikliğin dışında.
 
 ## S-108 ve S-037 — Hamle-3 çağrı zinciri
 
