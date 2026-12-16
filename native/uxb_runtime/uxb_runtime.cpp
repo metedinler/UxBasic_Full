@@ -60,7 +60,7 @@ UXB_RT_API int UXB_RT_CDECL uxb_shell_run(const char* command, const char* run_p
         std::string stdout_text, stderr_text;
         int local_exit = 0;
         int rc = uxb::run_shell_process(command ? command : "", run_path ? run_path : "", timeout_ms,
-                                        stdout_text, stderr_text, local_exit);
+                                        stdout_text, stderr_text, local_exit, out_len, err_len);
         uxb::copy_text(stdout_text, out, out_len); uxb::copy_text(stderr_text, err, err_len);
         if (exit_code) *exit_code = local_exit;
         return rc;

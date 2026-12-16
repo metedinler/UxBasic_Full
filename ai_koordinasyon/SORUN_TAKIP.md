@@ -11551,5 +11551,22 @@ AST'de hatayla biten yerel callback'in gövdesi ikinci kez çalıştırılmaz.
 tests/slot_contract/failed_event.uxb ASSERT öncesi tek satır üretir.
 
 Linux libuxb_runtime.so, Wine altında uxb_runtime.dll ve Ranix QEMU üzerinde
-0–255 yeniden bağlama testi geçti. Çalışma zamanının Linux SHELL yolu henüz
-zaman aşımı sözleşmesini karşılamadığından SHELL yorumlayıcı yolunu kullanır.
+0–255 yeniden bağlama testi geçti. Linux SHELL zaman aşımı için KAPSAM-019 kaydına bakın.
+
+## KAPSAM-019 — Linux eşzamanlı SHELL ve sayısal seçenekler (düzeltildi)
+
+Kılavuz K13.5 ve TIMEOUT tablosu uyarınca süre milisaniye, zaman aşımı
+kodu 124. AST ve MIR aynı Linux kitaplığını kullanır. Komut /bin/sh ile
+ayrı süreç grubunda başlatılır. RUNPATH doğrudan çocuk sürece uygulanır.
+İki bağımsız geçici akış komutlar arası çıktı karışmasını önler. Süre
+dolduğunda grup sonlandırılır, o ana kadarki çıktı korunur. Boş çıktıda
+OUTPATH ve ERRPATH eski dosyayı boşaltır. Normal exit 124 ile zaman aşımı
+C ABI başarı değeri üzerinden ayrılır. Yorumlayıcıda kanal başına 65535
+bayt metin sınırı sürüyor. NOWAIT ve kendi grubuna ayrılan alt süreçler
+bu zaman aşımı doğrulamasının dışındadır.
+
+SHELL ve sekiz seçenek için src/mir/mir_shell_service.bi ortak kimlikleri
+kullanılır. AST seçeneğinin kimliğini ayrıştırıcı yazar. Tekrar denetimi
+bit maskesiyle yapılır. MIR metin biçimi korunur. tests/shell_linux/check.py
+AST ve MIR için çalıştırıldı. İki Windows x64 üretim yolu Wine altında
+SHELL komutunun 23 dönüşünü doğruladı. Windows zaman aşımı sınanmadı.

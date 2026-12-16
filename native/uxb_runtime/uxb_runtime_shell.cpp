@@ -39,7 +39,7 @@ static HANDLE open_child_output(const std::string& path, const std::string& run_
 }
 
 int run_shell_process(const std::string& command, const std::string& run_path, int timeout_ms,
-                      std::string& out_text, std::string& err_text, int& exit_code) {
+                      std::string& out_text, std::string& err_text, int& exit_code, int, int) {
     if (command.empty()) { RuntimeState::instance().set_error("empty shell command"); return UXB_RT_FAILURE; }
     SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE out_read=nullptr, out_write=nullptr, err_read=nullptr, err_write=nullptr;
@@ -126,9 +126,12 @@ int start_shell_process(const std::string& command, const std::string& run_path,
 }
 } // namespace uxb
 #else
+#if defined(__linux__)
+#include "uxb_shell_linux.h"
+#else
 namespace uxb {
 int run_shell_process(const std::string& command, const std::string& run_path, int,
-                      std::string& out_text, std::string& err_text, int& exit_code) {
+                      std::string& out_text, std::string& err_text, int& exit_code, int, int) {
     std::string full = command;
     if (!run_path.empty()) full = "cd \"" + run_path + "\" && " + command;
     full += " > .uxb_shell_stdout.tmp 2> .uxb_shell_stderr.tmp";
@@ -141,6 +144,9 @@ int run_shell_process(const std::string& command, const std::string& run_path, i
     return UXB_RT_SUCCESS;
 }
 
+}
+#endif
+namespace uxb {
 int start_shell_process(const std::string& command, const std::string& run_path,
                         const std::string& out_path, const std::string& err_path,
                         int& exit_code) {
