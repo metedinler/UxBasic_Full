@@ -1,0 +1,273 @@
+#ifndef UXB_SEMANTIC_NAMING_FBS
+#define UXB_SEMANTIC_NAMING_FBS
+
+' ===========================================================================
+' TIP-P6: adlandirma ve yokluk (bolum 6). Eskiye uyum yok (Mete, 2026-11-22): eski adlar derleme hatasidir.
+'
+'   Kanonik             Ic ad (motorlar degismez)
+'   LISTNEW/DICTNEW/SETNEW   LIST_NEW/DICT_NEW/SET_NEW
+'   ISNONE(x)           x = NONE               (BOOLEAN; NONE = TYPE_NULL 0, semantic_null_literal.fbs)
+'   ISANY(x)            K-C: deger var (ne NONE ne NAN). F32/F64/TipN: ISNAN(x) = FALSE;
+'                       tamsayi/STRING/BOOLEAN: TRUE (NONE tasimaz, K-D); digerleri: x <> NONE
+'   ISTYPE(x, T)        sabit TRUE/FALSE (x'in derleme zamani tipi; TipN dahil) ya da INSTANCEOF(x, T) (sinif)
+'   IS.T(x)             ISTYPE(x, T)
+'   BOOLEAN(x)          sayi: x <> 0 (NaN -> TRUE, IEEE); BOOLEAN: x <> FALSE; metin: derleme hatasi
+'   Sabite inen sinamalarda (ISTYPE skaler, ISANY tamsayi) x degerlendirilmez.
+'
+'   Kaldirilan (ret)    Yerine
+'   LIST_NEW DICT_NEW SET_NEW   LISTNEW DICTNEW SETNEW
+'   VAL(text)           VAL(OF T, text) ya da VALI8..VALU64 / VALF32 / VALF64 (parser'da; NAN/INF ic VAL'i haric)
+'   VALINT              VALI32
+'   SQRT                SQR (parser'da reddedilir)
+'   BOOL(x)             BOOLEAN   (AS BOOL / AS VARIANT parser'da bilinmeyen tip: unknown type)
+'   NULL NOTHING NIL    NONE (semantic_null_literal.fbs)
+' Kullanici ayni adla rutin tanimladiysa (S-288) o rutin kastedilir, dokunulmaz.
+' ===========================================================================
+
+Private Function SemNmCanonical(ByRef nameUpper As String) As String
+    Select Case nameUpper
+    Case "LISTNEW": Return "LIST_NEW"
+    Case "DICTNEW": Return "DICT_NEW"
+    Case "SETNEW": Return "SET_NEW"
+    End Select
+    Return ""
+End Function
+
+Private Function SemNmRemovedCall(ByRef nameUpper As String) As String
+    Select Case nameUpper
+    Case "LIST_NEW": Return "LISTNEW"
+    Case "DICT_NEW": Return "DICTNEW"
+    Case "SET_NEW": Return "SETNEW"
+    Case "VALINT": Return "VALI32"
+    Case "BOOL": Return "BOOLEAN"
+    End Select
+    Return ""
+End Function
+
+Private Function SemNmWhere(ByRef ps As ParseState, ByVal node As Integer) As String
+    Return " (satir " & LTrim(Str(ps.ast.nodes(node).lineNo)) & ")"
+End Function
+
+' ISTYPE hedef tip adi: skaler kanonik ad ya da "" (sinif/tip adi -> INSTANCEOF)
+Private Function SemNmScalarType(ByRef t As String) As String
+    Select Case t
+    Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "F32", "F64", "STRING", "BOOLEAN", "PTR", _
+         "I8N", "U8N", "I16N", "U16N", "I32N", "U32N", "I64N", "U64N"
+        Return t
+    Case "OPTION", "TYPE_OPTION": Return "OPTION"
+    Case "RESULT", "TYPE_RESULT": Return "RESULT"
+    End Select
+    Return ""
+End Function
+
+' x'in derleme zamani skaler tipi ("" = bilinmiyor / skaler degil)
+Private Function SemNmStaticType(ByRef ps As ParseState, ByVal x As Integer) As String
+    ' Generic carriers participate in static type queries even though their
+    ' payload TypeRef is not a TipN sentinel.
+    Dim declTypeName As String
+    Dim declIdx As Integer = SemFhExprDecl(ps, x, declTypeName)
+    If declIdx >= 0 Then
+        Dim declTypeNode As Integer = SemFhDeclTypeRef(ps, declIdx)
+        If declTypeNode >= 0 Then
+            Dim declaredType As String = UCase(Trim(ps.ast.nodes(declTypeNode).value))
+            If declaredType = "OPTION" OrElse Left(declaredType, 10) = "OPTION OF " Then Return "OPTION"
+            If declaredType = "RESULT" OrElse Left(declaredType, 10) = "RESULT OF " Then Return "RESULT"
+        End If
+    End If
+    ' TipN: parser taban tipe katlar, ad TYPE_REF lexemeSnippet'te (SemTnTypeOf)
+    Dim tn As String = SemTnTypeOf(ps, x)
+    If tn <> "" Then Return tn
+    Dim b As String
+    Select Case SemTnPlainClass(ps, x, b)
+    Case "INT", "FLOAT": Return b
+    Case "STRING": Return "STRING"
+    Case "BOOL": Return "BOOLEAN"
+    End Select
+    Return ""
+End Function
+
+Private Function SemNmLowerIsType(ByRef ps As ParseState, ByVal node As Integer, ByVal x As Integer, ByRef tUpper As String, ByRef errText As String) As Integer
+    Dim scalarT As String = SemNmScalarType(tUpper)
+    If scalarT <> "" Then
+        Dim st As String = SemNmStaticType(ps, x)
+        If st = "" Then
+            errText = "semantic: ISTYPE: ifadenin tipi derleme zamaninda bilinmiyor" & SemNmWhere(ps, node)
+            Return 0
+        End If
+        ps.ast.nodes(node).kind = "BOOLEAN"
+        ps.ast.nodes(node).value = IIf(st = scalarT, "TRUE", "FALSE")
+        ps.ast.nodes(node).op = ""
+        ps.ast.nodes(node).left = -1
+        ps.ast.nodes(node).firstChild = -1
+        ps.ast.nodes(x).parent = -1
+        Return 1
+    End If
+    ' sinif / tip adi: calisma zamani INSTANCEOF(x, T)
+    ps.ast.nodes(node).kind = "CALL_EXPR"
+    ps.ast.nodes(node).value = "INSTANCEOF"
+    ps.ast.nodes(node).op = ""
+    ps.ast.nodes(node).left = -1
+    ps.ast.nodes(node).firstChild = -1
+    ps.ast.nodes(x).nextSibling = -1
+    ASTAddChild ps.ast, node, x
+    ASTAddChild ps.ast, node, SemStaticNode(ps, node, "IDENT", tUpper)
+    Return 1
+End Function
+
+' node'u BINARY (a op b) yap
+Private Sub SemNmMakeBinary(ByRef ps As ParseState, ByVal node As Integer, ByRef opText As String, ByVal a As Integer, ByVal b As Integer)
+    ps.ast.nodes(node).kind = "BINARY"
+    ps.ast.nodes(node).value = ""
+    ps.ast.nodes(node).op = opText
+    ps.ast.nodes(node).firstChild = -1
+    ps.ast.nodes(a).nextSibling = -1
+    ASTSetLeft ps.ast, node, a
+    ASTSetRight ps.ast, node, b
+End Sub
+
+Private Function SemNmNone(ByRef ps As ParseState, ByVal origin As Integer) As Integer
+    Dim n As Integer = SemStaticNode(ps, origin, "NUMBER", "0")
+    ps.ast.nodes(n).typeName = TYPE_NULL
+    Return n
+End Function
+
+Private Function SemNmOneArg(ByRef ps As ParseState, ByVal node As Integer, ByRef nm As String, ByRef errText As String) As Integer
+    Dim a As Integer = ps.ast.nodes(node).firstChild
+    If a < 0 OrElse ps.ast.nodes(a).nextSibling >= 0 Then
+        errText = "semantic: " & nm & " tek arguman alir" & SemNmWhere(ps, node)
+        Return -1
+    End If
+    Return a
+End Function
+
+Private Function SemNmLowerIsAny(ByRef ps As ParseState, ByVal node As Integer, ByVal x As Integer) As Integer
+    Dim b As String
+    Dim xClass As String = SemTnPlainClass(ps, x, b)
+    Dim xTipN As Integer = IIf(SemTnTypeOf(ps, x) <> "", 1, 0)
+    Select Case xClass
+    Case "FLOAT", "INT"
+        If xClass = "FLOAT" OrElse xTipN <> 0 Then
+            Dim nanCall As Integer = SemStaticNode(ps, node, "CALL_EXPR", "ISNAN")
+            ps.ast.nodes(x).nextSibling = -1
+            ASTAddChild ps.ast, nanCall, x
+            SemNmMakeBinary ps, node, "=", nanCall, SemStaticNode(ps, node, "BOOLEAN", "FALSE")
+            Return 1
+        End If
+        ' duz tamsayi NaN/NONE tasimaz
+    Case "STRING", "BOOL"
+    Case Else
+        ps.ast.nodes(node).firstChild = -1
+        SemNmMakeBinary ps, node, "<>", x, SemNmNone(ps, node)
+        Return 1
+    End Select
+    ps.ast.nodes(node).kind = "BOOLEAN"
+    ps.ast.nodes(node).value = "TRUE"
+    ps.ast.nodes(node).op = ""
+    ps.ast.nodes(node).left = -1
+    ps.ast.nodes(node).firstChild = -1
+    ps.ast.nodes(x).parent = -1
+    Return 1
+End Function
+
+Private Function SemNmLowerBoolean(ByRef ps As ParseState, ByVal node As Integer, ByVal x As Integer, ByRef errText As String) As Integer
+    Dim b As String
+    Select Case SemTnPlainClass(ps, x, b)
+    Case "INT", "FLOAT"
+        SemNmMakeBinary ps, node, "<>", x, SemStaticNode(ps, node, "NUMBER", "0")
+    Case "BOOL"
+        SemNmMakeBinary ps, node, "<>", x, SemStaticNode(ps, node, "BOOLEAN", "FALSE")
+    Case "STRING"
+        errText = "semantic: BOOLEAN(metin) yok; karsilastirma kullanin (s <> bos metin)" & SemNmWhere(ps, node)
+        Return 0
+    Case Else
+        errText = "semantic: BOOLEAN(x): x sayi ya da BOOLEAN olmali; isaretci icin x <> NONE" & SemNmWhere(ps, node)
+        Return 0
+    End Select
+    Return 1
+End Function
+
+Private Function SemNormalizeCanonicalNames(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim originalCount As Integer = ps.ast.count
+    For i As Integer = 0 To originalCount - 1
+        Dim k As Integer = ps.ast.nodes(i).kindId
+        If k <> UXB_AST_KIND_CALL_EXPR And k <> UXB_AST_KIND_CALL_STMT Then Continue For
+        Dim nm As String = UCase(Trim(ps.ast.nodes(i).value))
+        Dim opText As String = Trim(ps.ast.nodes(i).op)
+
+        ' IS.T(x)
+        If opText = "." AndAlso k = UXB_AST_KIND_CALL_EXPR Then
+            Dim recv As Integer = ps.ast.nodes(i).left
+            Dim recvType As String
+            If recv >= 0 AndAlso UCase(Trim(ps.ast.nodes(recv).value)) = "IS" AndAlso SemFhExprDecl(ps, recv, recvType) < 0 Then
+                Dim ax As Integer = ps.ast.nodes(i).firstChild
+                If ax < 0 OrElse ps.ast.nodes(ax).nextSibling >= 0 Then
+                    errText = "semantic: IS." & nm & " tek arguman alir" & SemNmWhere(ps, i)
+                    Return 0
+                End If
+                ps.ast.nodes(recv).parent = -1
+                ' parser degeri "IS.T" olarak tutar (op ".", left = KEYWORD_REF IS)
+                Dim isT As String = nm
+                If Left(isT, 3) = "IS." Then isT = Mid(isT, 4)
+                If SemNmLowerIsType(ps, i, ax, isT, errText) = 0 Then Return 0
+            End If
+            Continue For
+        End If
+        If opText <> "" Then Continue For
+        ' IS.T(x) noktali ad olarak gelir (CALL_EXPR value = "IS.T")
+        If Left(nm, 3) = "IS." AndAlso k = UXB_AST_KIND_CALL_EXPR AndAlso InStr(4, nm, ".") = 0 Then
+            Dim ax2 As Integer = ps.ast.nodes(i).firstChild
+            If ax2 < 0 OrElse ps.ast.nodes(ax2).nextSibling >= 0 Then
+                errText = "semantic: " & nm & " tek arguman alir" & SemNmWhere(ps, i)
+                Return 0
+            End If
+            If SemNmLowerIsType(ps, i, ax2, Mid(nm, 4), errText) = 0 Then Return 0
+            Continue For
+        End If
+        If SemTnFindRoutine(ps, nm) >= 0 Then Continue For
+
+        Dim internalName As String = SemNmCanonical(nm)
+        If internalName <> "" Then
+            ps.ast.nodes(i).value = internalName
+            Continue For
+        End If
+
+        Select Case nm
+        Case "ISNONE"
+            Dim a As Integer = SemNmOneArg(ps, i, nm, errText)
+            If a < 0 Then Return 0
+            SemNmMakeBinary ps, i, "=", a, SemNmNone(ps, i)
+            Continue For
+        Case "ISANY"
+            Dim a1 As Integer = SemNmOneArg(ps, i, nm, errText)
+            If a1 < 0 Then Return 0
+            SemNmLowerIsAny ps, i, a1
+            Continue For
+        Case "BOOLEAN"
+            If k <> UXB_AST_KIND_CALL_EXPR Then Continue For
+            Dim a2 As Integer = SemNmOneArg(ps, i, nm, errText)
+            If a2 < 0 Then Return 0
+            If SemNmLowerBoolean(ps, i, a2, errText) = 0 Then Return 0
+            Continue For
+        Case "ISTYPE"
+            Dim x As Integer = ps.ast.nodes(i).firstChild
+            Dim tn As Integer = IIf(x >= 0, ps.ast.nodes(x).nextSibling, -1)
+            If x < 0 OrElse tn < 0 OrElse ps.ast.nodes(tn).nextSibling >= 0 Then
+                errText = "semantic: ISTYPE(ifade, TIP) iki arguman alir" & SemNmWhere(ps, i)
+                Return 0
+            End If
+            Dim tUpper As String = UCase(Trim(ps.ast.nodes(tn).value))
+            If tUpper = "" Then tUpper = UCase(Trim(ps.ast.nodes(tn).lexemeSnippet))
+            ps.ast.nodes(tn).parent = -1
+            If SemNmLowerIsType(ps, i, x, tUpper, errText) = 0 Then Return 0
+            Continue For
+        End Select
+
+        Dim removed As String = SemNmRemovedCall(nm)
+        If removed = "" Then Continue For
+        errText = "semantic: " & nm & " kaldirildi; " & removed & " kullanin (TIP-P6)" & SemNmWhere(ps, i)
+        Return 0
+    Next i
+    Return 1
+End Function
+
+#endif

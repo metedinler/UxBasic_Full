@@ -1,0 +1,186 @@
+#ifndef UXB_SEMANTIC_LEGACY_BYREF_FBS
+#define UXB_SEMANTIC_LEGACY_BYREF_FBS
+
+' ===========================================================================
+' B2c (S-167-L kalan kisim): legacy AST-x64'te BYREF argumani dizi elemani / alan (a(i), p.x, pts(i).x).
+' Yalniz hedef motor AST-x64 iken (gUXBEngineName) ve yalniz deyim cagrisinda (EXPR_STMT/CALL_STMT) calisir:
+'   Foo(a(i + 1), p.x)          (Foo'nun 1. ve 2. parametresi BYREF skaler)
+' ->
+'   DIM _UXB_BRX<n>_0 AS I64 = i + 1          ' sabit/ad olmayan her indeks bir kez hesaplanir
+'   DIM _UXB_BR<n>_0 AS T0 = a(_UXB_BRX<n>_0)
+'   DIM _UXB_BR<n>_1 AS T1 = p.x
+'   Foo(_UXB_BR<n>_0, _UXB_BR<n>_1)            ' B2: duz degisken BYREF (deger-sonuc)
+'   a(_UXB_BRX<n>_0) = _UXB_BR<n>_0
+'   p.x = _UXB_BR<n>_1
+' Konum bir kez cozulur (B1 anlami); diger motorlar degismez. Ifade icindeki FUNCTION cagrisi ve metot
+' BYREF'i legacy'de acik tani olarak kalir (code_generator.fbs).
+' ===========================================================================
+
+Private Function SemLbParamType(ByRef ps As ParseState, ByVal prm As Integer) As String
+    Dim ch As Integer = ps.ast.nodes(prm).firstChild
+    Do While ch >= 0
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_TYPE_REF Then Return UCase(Trim(ps.ast.nodes(ch).value))
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return ""
+End Function
+
+Private Function SemLbScalarType(ByRef t As String) As Integer
+    Select Case t
+    Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "BOOLEAN", "F64"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function SemLbIsCompound(ByRef ps As ParseState, ByVal arg As Integer) As Integer
+    If arg < 0 Then Return 0
+    Select Case UCase(Trim(ps.ast.nodes(arg).kind))
+    Case "FIELD_EXPR": Return 1
+    Case "CALL_EXPR"
+        If Trim(ps.ast.nodes(arg).op) <> "" Then Return 0
+        Return SemParseFamilyIsArrayName(ps, ps.ast.nodes(arg).value)
+    End Select
+    Return 0
+End Function
+
+' DIM name AS t = expr  (SemMidCapture dugum bicimi); deyimler 'before' listesine eklenir
+Private Sub SemLbEmitDim(ByRef ps As ParseState, ByVal origin As Integer, ByRef nameText As String, ByRef t As String, ByVal expr As Integer, ByVal holder As Integer)
+    Dim dimNode As Integer = SemStaticNode(ps, origin, "DIM_STMT")
+    Dim declNode As Integer = SemStaticNode(ps, origin, "DIM_DECL", nameText)
+    ASTAddChild ps.ast, declNode, SemStaticNode(ps, origin, "TYPE_REF", t)
+    ASTAddChild ps.ast, dimNode, declNode
+    ASTAddChild ps.ast, holder, dimNode
+    Dim asg As Integer = SemStaticNode(ps, origin, "ASSIGN_STMT", "", "=")
+    ASTSetLeft ps.ast, asg, SemStaticNode(ps, origin, "IDENT", nameText)
+    ps.ast.nodes(expr).nextSibling = -1
+    ASTSetRight ps.ast, asg, expr
+    ASTAddChild ps.ast, holder, asg
+End Sub
+
+' Sol-degerdeki sabit/ad olmayan dizi indekslerini gecicilere alir (yerinde degistirir).
+Private Sub SemLbHoistIndexes(ByRef ps As ParseState, ByVal lv As Integer, ByVal origin As Integer, ByRef prefix As String, ByRef seq As Integer, ByVal holder As Integer)
+    If lv < 0 Then Exit Sub
+    Dim k As Integer = ps.ast.nodes(lv).kindId
+    If k = UXB_AST_KIND_FIELD_EXPR Then
+        SemLbHoistIndexes ps, ps.ast.nodes(lv).left, origin, prefix, seq, holder
+        Exit Sub
+    End If
+    If k <> UXB_AST_KIND_CALL_EXPR Then Exit Sub
+    Dim prev As Integer = -1
+    Dim ch As Integer = ps.ast.nodes(lv).firstChild
+    Do While ch >= 0
+        Dim nx As Integer = ps.ast.nodes(ch).nextSibling
+        Dim ck As Integer = ps.ast.nodes(ch).kindId
+        If ck <> UXB_AST_KIND_NUMBER And ck <> UXB_AST_KIND_IDENTIFIER And ck <> UXB_AST_KIND_LONG_IDENTIFIER Then
+            Dim tmp As String = prefix & "X_" & LTrim(Str(seq))
+            seq += 1
+            Dim ref As Integer = SemStaticNode(ps, origin, "IDENT", tmp)
+            ps.ast.nodes(ref).nextSibling = nx
+            ps.ast.nodes(ref).parent = lv
+            If prev < 0 Then ps.ast.nodes(lv).firstChild = ref Else ps.ast.nodes(prev).nextSibling = ref
+            SemLbEmitDim ps, origin, tmp, "I64", ch, holder
+            prev = ref
+        Else
+            prev = ch
+        End If
+        ch = nx
+    Loop
+End Sub
+
+' holder cocuklarini stmt'nin onune (before=1) ya da arkasina ekler; holder bosaltilir.
+Private Sub SemLbSplice(ByRef ps As ParseState, ByVal stmt As Integer, ByVal holder As Integer, ByVal before As Integer)
+    Dim first As Integer = ps.ast.nodes(holder).firstChild
+    If first < 0 Then Exit Sub
+    Dim parent As Integer = ps.ast.nodes(stmt).parent
+    Dim last As Integer = first
+    Dim c As Integer = first
+    Do While c >= 0
+        ps.ast.nodes(c).parent = parent
+        last = c
+        c = ps.ast.nodes(c).nextSibling
+    Loop
+    ps.ast.nodes(holder).firstChild = -1
+    If before = 0 Then
+        ps.ast.nodes(last).nextSibling = ps.ast.nodes(stmt).nextSibling
+        ps.ast.nodes(stmt).nextSibling = first
+        Exit Sub
+    End If
+    ps.ast.nodes(last).nextSibling = stmt
+    If ps.ast.nodes(parent).firstChild = stmt Then
+        ps.ast.nodes(parent).firstChild = first
+    Else
+        Dim p As Integer = ps.ast.nodes(parent).firstChild
+        Do While p >= 0
+            If ps.ast.nodes(p).nextSibling = stmt Then ps.ast.nodes(p).nextSibling = first: Exit Do
+            p = ps.ast.nodes(p).nextSibling
+        Loop
+    End If
+End Sub
+
+Private Function SemNormalizeLegacyByRefArgs(ByRef ps As ParseState, ByRef errText As String) As Integer
+    If gUXBEngineName <> "AST-x64" Then Return 1
+    Dim originalCount As Integer = ps.ast.count
+    For i As Integer = 0 To originalCount - 1
+        ' deyim cagrisi: EXPR_STMT(left = CALL_EXPR) ya da CALL_STMT; metot (op ".") / alici dahil degil
+        Dim stmtKind As Integer = ps.ast.nodes(i).kindId
+        Dim callNode As Integer = -1
+        If stmtKind = UXB_AST_KIND_CALL_STMT Then
+            If ps.ast.nodes(i).left >= 0 Then Continue For
+            callNode = i
+        ElseIf stmtKind = UXB_AST_KIND_EXPR_STMT Then
+            callNode = ps.ast.nodes(i).left
+            If callNode < 0 Then Continue For
+            If ps.ast.nodes(callNode).kindId <> UXB_AST_KIND_CALL_EXPR OrElse Trim(ps.ast.nodes(callNode).op) <> "" Then Continue For
+        Else
+            Continue For
+        End If
+        If ps.ast.nodes(i).parent < 0 Then Continue For
+        Dim routine As Integer = SemTnFindRoutine(ps, ps.ast.nodes(callNode).value)
+        If routine < 0 Then Continue For
+        Dim prefix As String = "_UXB_BR" & LTrim(Str(i)) & "_"
+        Dim seq As Integer = 0
+        Dim beforeHolder As Integer = -1, afterHolder As Integer = -1
+        Dim argPos As Integer = 0
+        Dim prev As Integer = -1
+        Dim arg As Integer = ps.ast.nodes(callNode).firstChild
+        Do While arg >= 0
+            Dim nx As Integer = ps.ast.nodes(arg).nextSibling
+            Dim prm As Integer = SemTnRoutineParam(ps, routine, argPos)
+            Dim t As String = ""
+            If prm >= 0 AndAlso UCase(Trim(ps.ast.nodes(prm).op)) = "BYREF" Then t = SemLbParamType(ps, prm)
+            If t <> "" AndAlso SemLbScalarType(t) <> 0 AndAlso SemLbIsCompound(ps, arg) <> 0 Then
+                If beforeHolder < 0 Then
+                    beforeHolder = SemStaticNode(ps, i, "BLOCK")
+                    afterHolder = SemStaticNode(ps, i, "BLOCK")
+                End If
+                SemLbHoistIndexes ps, arg, i, prefix, seq, beforeHolder
+                Dim tmp As String = prefix & LTrim(Str(argPos))
+                SemLbEmitDim ps, i, tmp, t, SemTnClone(ps, arg), beforeHolder
+                ' arguman -> gecici ad
+                Dim ref As Integer = SemStaticNode(ps, i, "IDENT", tmp)
+                ps.ast.nodes(ref).nextSibling = nx
+                ps.ast.nodes(ref).parent = callNode
+                If prev < 0 Then ps.ast.nodes(callNode).firstChild = ref Else ps.ast.nodes(prev).nextSibling = ref
+                ' geri yazim: <sol-deger> = gecici
+                Dim back As Integer = SemStaticNode(ps, i, "ASSIGN_STMT", "", "=")
+                ps.ast.nodes(arg).nextSibling = -1
+                ASTSetLeft ps.ast, back, arg
+                ASTSetRight ps.ast, back, SemStaticNode(ps, i, "IDENT", tmp)
+                ASTAddChild ps.ast, afterHolder, back
+                prev = ref
+            Else
+                prev = arg
+            End If
+            argPos += 1
+            arg = nx
+        Loop
+        If beforeHolder >= 0 Then
+            SemLbSplice ps, i, afterHolder, 0
+            SemLbSplice ps, i, beforeHolder, 1
+        End If
+    Next i
+    Return 1
+End Function
+
+#endif

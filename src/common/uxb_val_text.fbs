@@ -1,0 +1,188 @@
+#ifndef UXB_VAL_TEXT_FBS
+#define UXB_VAL_TEXT_FBS
+
+#include once "float_text.fbs"   ' shared, correctly rounded numeric parser
+
+' ===========================================================================
+' TIP-P0 (Claude, 2026-11-17): shared numeric text parser; acceptance is recorded under doc/tasarim.
+' Native uxb_val_parse (uxb_runtime_mir.cpp TIP-P0 yamasi) ile ayni algoritma, satir satir.
+'
+' S-737 korunur; iki fark (Mete kararlari):
+'   D1 (2026-11-06/07): hic rakam okunamazsa sonuc 0 degil NaN ("sayi degil" yoklugu).
+'       K9 korunur: "inf"/"nan" metni sayi degildir -> rakam yok -> NaN.
+'   D8 (2026-11-07): 0x/0o/0b onekleri de okunur (yalniz isaretsiz). "0x"/"0xZ" -> ondalik "0".
+' Rakam okunan her girdi S-737 ile bit-bit aynidir (oracle: tests/claude_val_ref_20261117).
+' Eski surum FreeBASIC Val()'e devrediyordu; Val() strtod gibi "inf/nan" okudugu icin ayri
+' on-kontrol gerekiyordu ve AST/MIR ile native arasinda ikinci bir kural kaynagi vardi. Bu surum
+' Val()'i hic kullanmaz: alti motor tek dilbilgisini izler.
+' Cagri basina acik heap tahsisi yok: sabit yigin tamponu; 800 anlamli basamaktan sonrasi sticky ile kisaltilir.
+' Ondalik nokta strtod'a hic verilmez (tamsayi mantis + us), bu yuzden locale'den bagimsizdir.
+' ===========================================================================
+
+Private Function UXBValHexDigit(ByVal c As Long) As Long
+    If c >= 48 AndAlso c <= 57 Then Return c - 48
+    If c >= 97 AndAlso c <= 102 Then Return c - 87
+    If c >= 65 AndAlso c <= 70 Then Return c - 55
+    Return -1
+End Function
+
+Private Function UXBValCanonNaN() As Double
+    Dim b As ULongInt = &h7FF8000000000000ull
+    Return *CPtr(Double Ptr, @b)
+End Function
+
+' s[i..n) radix govdesi; legacy gibi 64 bit sarar, ilk gecersiz rakamda durur. Okunan rakam sayisini doner.
+Private Function UXBValRadix(ByVal s As Const UByte Ptr, ByVal i As Integer, ByVal n As Integer, _
+                             ByVal base_ As Long, ByRef bits As LongInt) As Long
+    Dim acc As ULongInt = 0
+    Dim nd As Long = 0
+    While i < n
+        Dim d As Long = UXBValHexDigit(s[i])
+        If d < 0 OrElse d >= base_ Then Exit While
+        acc = acc * CULngInt(base_) + CULngInt(d)
+        nd += 1
+        i += 1
+    Wend
+    bits = CLngInt(acc)
+    Return nd
+End Function
+
+' isRadix <> 0 ise bitsOut I64 bit desenidir (I64/U64 hedefi F64'e ugramadan kullanabilir).
+Function UXBValTextEx(ByRef textValue As String, ByRef isRadix As Long, ByRef bitsOut As LongInt) As Double
+    isRadix = 0 : bitsOut = 0
+    Dim s As Const UByte Ptr = CPtr(Const UByte Ptr, StrPtr(textValue))
+    Dim n As Integer = Len(textValue)
+    If n = 0 Then Return UXBValCanonNaN()
+    Dim p As Integer = 0
+    While p < n AndAlso (s[p] = 32 OrElse (s[p] >= 9 AndAlso s[p] <= 13))
+        p += 1
+    Wend
+    If p >= n Then Return UXBValCanonNaN()
+
+    If s[p] = 38 Then                                   ' &H &O &B
+        Dim b1 As Long = 0
+        If p + 1 < n Then
+            Select Case s[p + 1]
+            Case 72, 104 : b1 = 16
+            Case 79, 111 : b1 = 8
+            Case 66, 98  : b1 = 2
+            End Select
+        End If
+        If b1 = 0 Then Return UXBValCanonNaN()
+        Dim bits1 As LongInt
+        If UXBValRadix(s, p + 2, n, b1, bits1) = 0 Then Return UXBValCanonNaN()
+        isRadix = 1 : bitsOut = bits1
+        Return CDbl(bits1)
+    End If
+    If s[p] = 48 AndAlso p + 1 < n Then                 ' D8: 0x 0o 0b
+        Dim b2 As Long = 0
+        Select Case s[p + 1]
+        Case 120, 88 : b2 = 16
+        Case 111, 79 : b2 = 8
+        Case 98, 66  : b2 = 2
+        End Select
+        If b2 <> 0 Then
+            Dim bits2 As LongInt
+            If UXBValRadix(s, p + 2, n, b2, bits2) > 0 Then
+                isRadix = 1 : bitsOut = bits2
+                Return CDbl(bits2)
+            End If
+        End If
+    End If
+
+    Const SIGMAX = 800
+    Dim buf(0 To SIGMAX + 63) As UByte
+    Dim k As Integer = 0
+    Dim q As Integer = p
+    Dim neg As Long = 0
+    If q < n AndAlso (s[q] = 43 OrElse s[q] = 45) Then
+        neg = (s[q] = 45) : q += 1
+    End If
+    Dim dexp As LongInt = 0
+    Dim nsig As Long = 0, nd As Long = 0, sticky As Long = 0, leading As Long = 1
+    While q < n AndAlso s[q] >= 48 AndAlso s[q] <= 57
+        nd += 1
+        If leading AndAlso s[q] = 48 Then
+            q += 1 : Continue While
+        End If
+        leading = 0
+        If nsig < SIGMAX Then
+            buf(k) = s[q] : k += 1 : nsig += 1
+        Else
+            dexp += 1
+            If s[q] <> 48 Then sticky = 1
+        End If
+        q += 1
+    Wend
+    If q < n AndAlso s[q] = 46 Then
+        q += 1
+        While q < n AndAlso s[q] >= 48 AndAlso s[q] <= 57
+            nd += 1
+            If leading AndAlso s[q] = 48 Then
+                dexp -= 1 : q += 1 : Continue While
+            End If
+            leading = 0
+            If nsig < SIGMAX Then
+                buf(k) = s[q] : k += 1 : nsig += 1 : dexp -= 1
+            ElseIf s[q] <> 48 Then
+                sticky = 1
+            End If
+            q += 1
+        Wend
+    End If
+    If nd = 0 Then Return UXBValCanonNaN()
+    If q < n AndAlso (s[q] = 101 OrElse s[q] = 69 OrElse s[q] = 100 OrElse s[q] = 68) Then
+        Dim x As Integer = q + 1
+        Dim eneg As Long = 0, ed As Long = 0
+        Dim ev As LongInt = 0
+        If x < n AndAlso (s[x] = 43 OrElse s[x] = 45) Then
+            eneg = (s[x] = 45) : x += 1
+        End If
+        While x < n AndAlso s[x] >= 48 AndAlso s[x] <= 57
+            If ev < 100000000 Then ev = ev * 10 + (s[x] - 48)
+            x += 1 : ed += 1
+        Wend
+        If ed > 0 Then dexp += IIf(eneg, -ev, ev)       ' rakamsiz us legacy gibi yok sayilir
+    End If
+    If nsig = 0 Then
+        Dim z As Double = 0
+        If neg Then z = -z
+        Return z
+    End If
+    If sticky Then
+        buf(k) = 49 : k += 1 : dexp -= 1
+    End If
+    If dexp > 100000000 Then dexp = 100000000
+    If dexp < -100000000 Then dexp = -100000000
+    ' Append the bounded exponent without allocating a temporary dynamic STRING.
+    buf(k) = 101 : k += 1
+    Dim exponentMagnitude As ULongInt
+    If dexp < 0 Then
+        buf(k) = 45 : k += 1
+        exponentMagnitude = CULngInt(-dexp)
+    Else
+        exponentMagnitude = CULngInt(dexp)
+    End If
+    Dim exponentDigits(0 To 9) As UByte
+    Dim exponentDigitCount As Integer = 0
+    Do
+        exponentDigits(exponentDigitCount) = 48 + (exponentMagnitude Mod 10)
+        exponentDigitCount += 1
+        exponentMagnitude \= 10
+    Loop While exponentMagnitude <> 0
+    For exponentIndex As Integer = exponentDigitCount - 1 To 0 Step -1
+        buf(k) = exponentDigits(exponentIndex) : k += 1
+    Next
+    buf(k) = 0
+    Dim v As Double = UXBCrtStrtod(CPtr(ZString Ptr, @buf(0)), 0)
+    If neg Then v = -v
+    Return v
+End Function
+
+Function UXBValText(ByRef textValue As String) As Double
+    Dim r As Long
+    Dim b As LongInt
+    Return UXBValTextEx(textValue, r, b)
+End Function
+
+#endif

@@ -1,0 +1,1112 @@
+#ifndef UXB_SEMANTIC_TIPN_FBS
+#define UXB_SEMANTIC_TIPN_FBS
+
+#include once "../common/uxb_tipn.fbs"
+
+' ===========================================================================
+' TIP-P3 (Claude, 2026-11-19): TipN (I8N..U64N) on-yuz indirgemesi. Alti motor icin tek kural kaynagi.
+'
+' Temsil: taban tamsayi (uxb_tipn.fbs). Parser yazimi taban tipe katlar, yazimi lexemeSnippet'te tutar.
+' Bu gecis TipN anlamini AST uzerinde acar; sonrasinda program yalniz taban tipler ve uretilmis
+' _UXB_TN_<ISLEM>_<TIP> yardimcilarini icerir (P2 VAL<T> yardimcilari ile ayni SemGeneratedRoutinesAppend
+' yolu; motorlarda yeni opcode/runtime yok, AST-x64 dahil).
+'
+'   Ifade                         Sonuc
+'   TN (+ - * \ MOD) TN|T         TN   (IEEE: NaN yayilir, INF-INF = NaN, 0*INF = NaN, x\0 = +-INF, 0\0 = NaN,
+'                                       tasma +-INF; isaretsizde -INF yerine NaN)
+'   TN (= <> < <= > >=) TN|T      BOOLEAN (NaN ile <> disinda hepsi FALSE)
+'   -TN                           TN
+'   TN (/ ** ^) x, TN op F32/F64  F64  (TN -> F64 ortuk: NaN/INF korunur)
+'   STR / ISNAN / ISINF / ISFINITE / ABS / CDBL / CSNG(TN)  TipN farkindalikli
+'   CINT / CLNG / FIX / INT / I8..U64 (TN)                  acik donusum; sentinel -> THROW 6104 (CONV_NAN)
+'   I8N..U64N(x)                                            acik TipN kurucusu
+'   T -> TN atama/arguman/donus    doygunluk (K-E); sabit literal araliktaysa dokunulmaz, disindaysa uyari
+'   F64 -> TN                      NaN/INF korunur, aralik disi sonlu -> +-INF, isaretsizde (-1, 0) -> 0, <= -1 -> NaN
+'   TN -> TN (farkli genislik)     sentinel korunur, aralik disi -> +-INF (isaretsizde NaN)
+'   Karisik tipte sonuc tipi       ayni isaret: genis olan; farkli isaret: isaretli, isaretsiz genislik >= isaretli
+'                                  ise 2 kati (en fazla 64)
+' TipN'in yukaridaki baglamlar disinda kullanimi (FOR sayaci, SELECT CASE, dizi indeksi, bit islemleri, metot
+' argumani, INPUT ...) acik derleme hatasidir: ham bitleri sessizce kullanmak yerine acik donusum istenir.
+' ===========================================================================
+
+Private Function SemTnUp(ByRef s As String) As String
+    Return UCase(Trim(s))
+End Function
+
+' TYPE_REF / RETURN_TYPE dugumunun TipN yazimi ("" = TipN degil)
+Private Function SemTnOfTypeNode(ByRef ps As ParseState, ByVal typeNode As Integer) As String
+    If typeNode < 0 Or typeNode >= ps.ast.count Then Return ""
+    Dim lx As String = SemTnUp(ps.ast.nodes(typeNode).lexemeSnippet)
+    If UXBTipNIsName(lx) <> 0 Then Return lx
+    Return ""
+End Function
+
+Private Function SemTnDeclIsArray(ByRef ps As ParseState, ByVal declNode As Integer) As Integer
+    If declNode < 0 Then Return 0
+    Dim ch As Integer = ps.ast.nodes(declNode).firstChild
+    Do While ch <> -1
+        Dim k As String = SemTnUp(ps.ast.nodes(ch).kind)
+        If k = "DIM_BOUNDS" Then Return 1
+        If k = "TYPE_REF" AndAlso Right(SemTnUp(ps.ast.nodes(ch).value), 2) = "[]" Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
+Private Function SemTnRoutineKind(ByRef kindRaw As String) As Integer
+    Select Case SemTnUp(kindRaw)
+    Case "FUNCTION_STMT", "SUB_STMT", "DECLARE_FUNCTION_STMT", "DECLARE_SUB_STMT"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+' Kullanici rutini (tanim oncelikli, yoksa DECLARE); -1 = yok
+Private Function SemTnFindRoutine(ByRef ps As ParseState, ByRef nameRaw As String) As Integer
+    Dim wanted As String = SemTnUp(nameRaw)
+    If wanted = "" Then Return -1
+    Dim declared As Integer = -1
+    For i As Integer = 0 To ps.ast.count - 1
+        Dim k As String = SemTnUp(ps.ast.nodes(i).kind)
+        If SemTnRoutineKind(k) = 0 Then Continue For
+        If SemTnUp(ps.ast.nodes(i).value) <> wanted Then Continue For
+        If k = "FUNCTION_STMT" Or k = "SUB_STMT" Then Return i
+        If declared = -1 Then declared = i
+    Next i
+    Return declared
+End Function
+
+Private Function SemTnRoutineReturn(ByRef ps As ParseState, ByVal routine As Integer, ByRef canonOut As String) As String
+    canonOut = ""
+    If routine < 0 Then Return ""
+    Dim ch As Integer = ps.ast.nodes(routine).firstChild
+    Do While ch <> -1
+        If SemTnUp(ps.ast.nodes(ch).kind) = "RETURN_TYPE" Then
+            canonOut = SemTnUp(ps.ast.nodes(ch).value)
+            Return SemTnOfTypeNode(ps, ch)
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return ""
+End Function
+
+' i. PARAM_DECL (0 tabanli); -1 = yok
+Private Function SemTnRoutineParam(ByRef ps As ParseState, ByVal routine As Integer, ByVal argPos As Integer) As Integer
+    Dim n As Integer = 0
+    Dim ch As Integer = ps.ast.nodes(routine).firstChild
+    Do While ch <> -1
+        If SemTnUp(ps.ast.nodes(ch).kind) = "PARAM_DECL" Then
+            If n = argPos Then Return ch
+            n += 1
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return -1
+End Function
+
+' --- uretilmis yardimci adlari: _UXB_TN_<ISLEM>_<TIP>  (CONV: _UXB_TN_CONV_<KAYNAK>_<HEDEF>)
+Private Function SemTnHelperOp(ByRef nameRaw As String) As String
+    Dim n As String = SemTnUp(nameRaw)
+    If Left(n, 8) <> "_UXB_TN_" Then Return ""
+    Dim rest As String = Mid(n, 9)
+    Dim p As Integer = InStr(rest, "_")
+    If p <= 1 Then Return ""
+    Return Left(rest, p - 1)
+End Function
+
+Private Function SemTnHelperType(ByRef nameRaw As String) As String
+    Dim n As String = SemTnUp(nameRaw)
+    Return Mid(n, InStrRev(n, "_") + 1)
+End Function
+
+Private Function SemTnHelperName(ByRef opText As String, ByRef tn As String) As String
+    Return "_UXB_TN_" & opText & "_" & tn
+End Function
+
+' yardimci cagrisinin mantiksal TipN sonucu ("" = TipN degil)
+Private Function SemTnHelperResult(ByRef nameRaw As String) As String
+    Select Case SemTnHelperOp(nameRaw)
+    Case "ADD", "SUB", "MUL", "IDIV", "MOD", "NEG", "ABS", "FROMI64", "FROMU64", "FROMF64", "CONV", "PVALUE", "RAW"
+        Return SemTnHelperType(nameRaw)
+    End Select
+    Return ""
+End Function
+
+' Bir ifadenin mantiksal TipN tipi. Dizinin tamami (IDENT) TipN deger sayilmaz: ham dizi olarak gecer.
+Private Function SemTnTypeOf(ByRef ps As ParseState, ByVal node As Integer) As String
+    If node < 0 Or node >= ps.ast.count Then Return ""
+    Dim k As String = SemTnUp(ps.ast.nodes(node).kind)
+    Select Case k
+    Case "IDENT", "IDENTIFIER", "KEYWORD_REF", "FIELD_EXPR"
+        Dim t As String
+        Dim d As Integer = SemFhExprDecl(ps, node, t)
+        If d < 0 Then Return ""
+        If k <> "FIELD_EXPR" AndAlso SemTnDeclIsArray(ps, d) <> 0 Then Return ""
+        Return SemTnOfTypeNode(ps, SemFhDeclTypeRef(ps, d))
+    Case "CALL_EXPR"
+        Dim nm As String = ps.ast.nodes(node).value
+        If Left(SemTnUp(nm), 8) = "_UXB_TN_" Then Return SemTnHelperResult(nm)
+        Dim t2 As String
+        Dim d2 As Integer = SemFhExprDecl(ps, node, t2)
+        If d2 >= 0 Then Return SemTnOfTypeNode(ps, SemFhDeclTypeRef(ps, d2))
+        Dim r As Integer = SemTnFindRoutine(ps, nm)
+        If r >= 0 Then
+            Dim canon As String
+            Return SemTnRoutineReturn(ps, r, canon)
+        End If
+    End Select
+    Return ""
+End Function
+
+' Tamsayi literal (NUMBER ya da -NUMBER). 1 = literal; negOut, magOut (mutlak deger)
+Private Function SemTnLiteral(ByRef ps As ParseState, ByVal node As Integer, ByRef negOut As Integer, ByRef magOut As ULongInt, ByRef numNode As Integer) As Integer
+    negOut = 0: numNode = -1
+    If node < 0 Then Return 0
+    Dim n As Integer = node
+    If SemTnUp(ps.ast.nodes(n).kind) = "UNARY" AndAlso ps.ast.nodes(n).op = "-" Then negOut = 1: n = ps.ast.nodes(n).left
+    If n < 0 Then Return 0
+    If SemTnUp(ps.ast.nodes(n).kind) <> "NUMBER" Then Return 0
+    Dim txt As String = SemTnUp(ps.ast.nodes(n).value)
+    If txt = "" Then Return 0
+    For i As Integer = 1 To Len(txt)
+        Dim c As String = Mid(txt, i, 1)
+        If c < "0" Or c > "9" Then Return 0
+    Next i
+    If Len(txt) > 20 Then Return 0
+    magOut = ValULng(txt)
+    numNode = n
+    Return 1
+End Function
+
+' TipN olmayan ifadenin sinifi: "INT" (baseOut = I8..U64), "FLOAT", "STRING", "BOOL", "OTHER"
+Private Function SemTnPlainClass(ByRef ps As ParseState, ByVal node As Integer, ByRef baseOut As String) As String
+    baseOut = ""
+    If node < 0 Then Return "OTHER"
+    Dim k As String = SemTnUp(ps.ast.nodes(node).kind)
+    If k = "CALL_EXPR" AndAlso Left(SemTnUp(ps.ast.nodes(node).value), 8) = "_UXB_TN_" Then
+        Dim nm As String = ps.ast.nodes(node).value
+        Select Case SemTnHelperOp(nm)
+        Case "STR": Return "STRING"
+        Case "EQ", "NE", "LT", "LE", "GT", "GE", "ISNAN", "ISINF", "ISFINITE": Return "BOOL"
+        Case "TOF64": baseOut = "F64": Return "FLOAT"
+        Case "TOINT": baseOut = UXBTipNBase(SemTnHelperType(nm)): Return "INT"
+        Case "PSTATUS", "CLS": baseOut = "I32": Return "INT"
+        End Select
+        Return "OTHER"
+    End If
+    If k = "UNARY" AndAlso (ps.ast.nodes(node).op = "-" Or ps.ast.nodes(node).op = "+") Then Return SemTnPlainClass(ps, ps.ast.nodes(node).left, baseOut)
+    If k = "BINARY" Then
+        Dim op As String = SemTnUp(ps.ast.nodes(node).op)
+        Select Case op
+        Case "=", "<>", "<", "<=", ">", ">=", "ANDALSO", "ORELSE"
+            Return "BOOL"
+        End Select
+        Dim lb As String, rb As String
+        Dim lc As String = SemTnPlainClass(ps, ps.ast.nodes(node).left, lb)
+        Dim rc As String = SemTnPlainClass(ps, ps.ast.nodes(node).right, rb)
+        If lc = "STRING" Or rc = "STRING" Then Return "STRING"
+        If op = "/" Or op = "**" Or op = "^" Or lc = "FLOAT" Or rc = "FLOAT" Then baseOut = "F64": Return "FLOAT"
+        If lc = "INT" And rc = "INT" Then
+            baseOut = IIf(UXBTipNIntWidth(lb) >= UXBTipNIntWidth(rb), lb, rb)
+            Return "INT"
+        End If
+        If lc = "BOOL" And rc = "BOOL" Then Return "BOOL"
+    End If
+    Select Case k
+    Case "NUMBER"
+        Dim numText As String = SemTnUp(ps.ast.nodes(node).value)
+        If Left(numText, 1) <> "&" AndAlso (InStr(numText, ".") > 0 Or InStr(numText, "E") > 0) Then baseOut = "F64": Return "FLOAT"
+        Dim neg0 As Integer, mag0 As ULongInt, nn0 As Integer
+        If SemTnLiteral(ps, node, neg0, mag0, nn0) <> 0 Then
+            If mag0 <= 2147483647ULL Then
+                baseOut = "I32"
+            ElseIf mag0 <= 9223372036854775807ULL Then
+                baseOut = "I64"
+            Else
+                baseOut = "U64"
+            End If
+            Return "INT"
+        End If
+        baseOut = "I32": Return "INT"
+    Case "STRING": Return "STRING"
+    Case "BOOLEAN": Return "BOOL"
+    Case "IDENT", "IDENTIFIER", "KEYWORD_REF", "FIELD_EXPR", "CALL_EXPR"
+        Dim declType As String
+        Dim d As Integer = SemFhExprDecl(ps, node, declType)
+        Dim canon As String = ""
+        If d >= 0 Then
+            Dim tr As Integer = SemFhDeclTypeRef(ps, d)
+            If tr >= 0 Then canon = SemTnUp(ps.ast.nodes(tr).value)
+            If Right(canon, 2) = "[]" Then canon = Left(canon, Len(canon) - 2)
+        ElseIf k = "CALL_EXPR" Then
+            Dim r As Integer = SemTnFindRoutine(ps, ps.ast.nodes(node).value)
+            If r >= 0 Then
+                SemTnRoutineReturn ps, r, canon
+            Else
+                Select Case SemTnUp(ps.ast.nodes(node).value)
+                Case "CDBL", "CSNG", "SQR", "SQRT", "SIN", "COS", "TAN", "ATN", "EXP", "LOG", "RND", "TIMER", "VAL", "F64", "F32"
+                    canon = "F64"
+                Case "LEN", "ASC", "CINT", "CLNG", "FIX", "INT", "SGN", "INSTR", "LBOUND", "UBOUND"
+                    canon = "I32"
+                Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64"
+                    canon = SemTnUp(ps.ast.nodes(node).value)
+                Case "STR", "STR$", "CHR", "LEFT", "RIGHT", "MID", "UCASE", "LCASE", "TRIM", "LTRIM", "RTRIM", "SPACE", "STRING"
+                    canon = "STRING"
+                Case "ISNAN", "ISINF", "ISFINITE"
+                    canon = "BOOLEAN"
+                End Select
+            End If
+        End If
+        If canon <> "" Then
+            If UXBTipNIntWidth(canon) > 0 Then baseOut = canon: Return "INT"
+            Select Case canon
+            Case "F32", "F64", "F80", "F128": baseOut = canon: Return "FLOAT"
+            Case "STRING", "WSTRING": Return "STRING"
+            Case "BOOL", "BOOLEAN": Return "BOOL"
+            End Select
+            Return "OTHER"
+        End If
+    End Select
+    Dim inferred As String, inferErr As String
+    If UXBStep3InferExprType(ps, node, inferred, inferErr) = 0 Then Return "OTHER"
+    inferred = SemTnUp(inferred)
+    If Left(inferred, 5) = "TYPE_" Then inferred = Mid(inferred, 6)
+    If UXBTipNIntWidth(inferred) > 0 Then baseOut = inferred: Return "INT"
+    Select Case inferred
+    Case "F32", "F64", "F80", "F128", "DOUBLE", "SINGLE": baseOut = inferred: Return "FLOAT"
+    Case "STRING", "WSTRING": Return "STRING"
+    Case "BOOL", "BOOLEAN": Return "BOOL"
+    End Select
+    Return "OTHER"
+End Function
+
+' --- AST yerinde donusum araclari
+Private Sub SemTnReparentChildren(ByRef ps As ParseState, ByVal owner As Integer)
+    If ps.ast.nodes(owner).left >= 0 Then ps.ast.nodes(ps.ast.nodes(owner).left).parent = owner
+    If ps.ast.nodes(owner).right >= 0 Then ps.ast.nodes(ps.ast.nodes(owner).right).parent = owner
+    Dim ch As Integer = ps.ast.nodes(owner).firstChild
+    Do While ch <> -1
+        ps.ast.nodes(ch).parent = owner
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+End Sub
+
+' node -> CALL helper(eski node). Ust dugumun baglantisi (left/right/kardes zinciri) degismez.
+Private Sub SemTnWrap(ByRef ps As ParseState, ByVal node As Integer, ByRef helperName As String)
+    Dim inner As Integer = ASTNewNode(ps.ast, "IDENT", "", "", 0, 0)
+    ps.ast.nodes(inner) = ps.ast.nodes(node)
+    ps.ast.nodes(inner).nextSibling = -1
+    ps.ast.nodes(inner).parent = node
+    SemTnReparentChildren ps, inner
+    ps.ast.nodes(node).kind = "CALL_EXPR"
+    ps.ast.nodes(node).value = helperName
+    ps.ast.nodes(node).op = ""
+    ps.ast.nodes(node).left = -1
+    ps.ast.nodes(node).right = -1
+    ps.ast.nodes(node).firstChild = inner
+    ps.ast.nodes(node).typeName = ""
+    ps.ast.nodes(node).symbolName = ""
+    ps.ast.nodes(node).flags = 0
+End Sub
+
+' node <- src dugumunun icerigi (src yerine gecer; node'un yeri korunur)
+Private Sub SemTnHoist(ByRef ps As ParseState, ByVal node As Integer, ByVal src As Integer)
+    Dim keepNext As Integer = ps.ast.nodes(node).nextSibling
+    Dim keepParent As Integer = ps.ast.nodes(node).parent
+    ps.ast.nodes(node) = ps.ast.nodes(src)
+    ps.ast.nodes(node).nextSibling = keepNext
+    ps.ast.nodes(node).parent = keepParent
+    SemTnReparentChildren ps, node
+End Sub
+
+' BINARY/UNARY dugumunu yerinde CALL helper(a[, b]) yapar
+Private Sub SemTnToCall(ByRef ps As ParseState, ByVal node As Integer, ByRef helperName As String, ByVal a As Integer, ByVal b As Integer)
+    ps.ast.nodes(node).kind = "CALL_EXPR"
+    ps.ast.nodes(node).value = helperName
+    ps.ast.nodes(node).op = ""
+    ps.ast.nodes(node).left = -1
+    ps.ast.nodes(node).right = -1
+    ps.ast.nodes(node).firstChild = -1
+    ps.ast.nodes(node).typeName = ""
+    ps.ast.nodes(node).symbolName = ""
+    ps.ast.nodes(a).nextSibling = -1
+    ASTAddChild ps.ast, node, a
+    If b >= 0 Then
+        ps.ast.nodes(b).nextSibling = -1
+        ASTAddChild ps.ast, node, b
+    End If
+End Sub
+
+Private Function SemTnClone(ByRef ps As ParseState, ByVal node As Integer) As Integer
+    If node < 0 Then Return -1
+    Dim c As Integer = ASTNewNode(ps.ast, "IDENT", "", "", 0, 0)
+    ps.ast.nodes(c) = ps.ast.nodes(node)
+    ps.ast.nodes(c).nextSibling = -1
+    ps.ast.nodes(c).firstChild = -1
+    Dim l As Integer = SemTnClone(ps, ps.ast.nodes(node).left)
+    Dim r As Integer = SemTnClone(ps, ps.ast.nodes(node).right)
+    ps.ast.nodes(c).left = l
+    ps.ast.nodes(c).right = r
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        Dim cc As Integer = SemTnClone(ps, ch)
+        ASTAddChild ps.ast, c, cc
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    SemTnReparentChildren ps, c
+    Return c
+End Function
+
+Private Function SemTnLine(ByRef ps As ParseState, ByVal node As Integer) As String
+    If node < 0 Then Return "?"
+    Return LTrim(Str(ps.ast.nodes(node).lineNo))
+End Function
+
+
+Private Function SemTnFoldLiteral(ByRef ps As ParseState, ByVal node As Integer, ByRef tn As String, ByRef handledOut As Integer) As Integer
+    handledOut = 0
+    Dim neg As Integer, mag As ULongInt, numNode As Integer
+    If SemTnLiteral(ps, node, neg, mag, numNode) = 0 Then Return 1
+    handledOut = 1
+    Dim lo As LongInt, hi As LongInt, hiU As ULongInt, isU64 As Integer
+    UXBTipNNormalRange tn, lo, hi, hiU, isU64
+    Dim hiMag As ULongInt = IIf(isU64 <> 0, hiU, CULngInt(hi))
+    Dim loMag As ULongInt = CULngInt(-lo)
+    Dim newMag As ULongInt = mag
+    Dim newNeg As Integer = neg
+    If neg = 0 AndAlso mag > hiMag Then newMag = hiMag
+    If neg <> 0 AndAlso mag > 0 Then
+        If lo = 0 Then
+            newMag = 0: newNeg = 0
+        ElseIf mag > loMag Then
+            newMag = loMag
+        End If
+    End If
+    If newMag <> mag Or newNeg <> neg Then
+        UxbWarn "TIPN_SATURATE: satir " & SemTnLine(ps, node) & ": sabit " & IIf(neg <> 0, "-", "") & Str(mag) & " " & tn & " normal araliginin disinda; " & IIf(newNeg <> 0, "-", "") & LTrim(Str(newMag)) & " degerine doyuruldu (K-E)"
+        ps.ast.nodes(numNode).value = LTrim(Str(newMag))
+        ps.ast.nodes(numNode).lexemeSnippet = LTrim(Str(newMag))
+        If neg <> 0 AndAlso newNeg = 0 Then SemTnHoist ps, node, numNode
+    End If
+    Return 1
+End Function
+
+' node'u mantiksal tip tn'ye getirir (yerinde)
+Private Function SemTnCoerce(ByRef ps As ParseState, ByVal node As Integer, ByRef tn As String, ByRef ctx As String, ByRef errText As String) As Integer
+    Dim st As String = SemTnTypeOf(ps, node)
+    If st = tn Then Return 1
+    If st <> "" Then
+        SemTnWrap ps, node, "_UXB_TN_CONV_" & st & "_" & tn
+        Return 1
+    End If
+    Dim b As String
+    Select Case SemTnPlainClass(ps, node, b)
+    Case "INT"
+        Dim handled As Integer
+        If SemTnFoldLiteral(ps, node, tn, handled) = 0 Then Return 0
+        If handled <> 0 Then Return 1
+        SemTnWrap ps, node, SemTnHelperName(IIf(b = "U64", "FROMU64", "FROMI64"), tn)
+        Return 1
+    Case "FLOAT"
+        SemTnWrap ps, node, SemTnHelperName("FROMF64", tn)
+        Return 1
+    End Select
+    errText = "semantic: TipN: " & ctx & " (satir " & SemTnLine(ps, node) & "): bu deger " & tn & " tipine donusturulemez"
+    Return 0
+End Function
+
+' TipN degerini TipN olmayan hedefe verir: kayan noktaya ortuk, tamsayiya yalniz acik donusumle.
+Private Function SemTnToPlain(ByRef ps As ParseState, ByVal node As Integer, ByRef targetCanon As String, ByRef ctx As String, ByRef errText As String) As Integer
+    Dim st As String = SemTnTypeOf(ps, node)
+    If st = "" Then Return 1
+    Dim t As String = SemTnUp(targetCanon)
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Select Case t
+    Case "F32", "F64", "F80", "F128", "DOUBLE", "SINGLE"
+        SemTnWrap ps, node, SemTnHelperName("TOF64", st)
+        Return 1
+    End Select
+    errText = "semantic: TipN: " & ctx & " (satir " & SemTnLine(ps, node) & "): " & st & " degeri " & t & " hedefine ortuk verilemez; acik donusum kullanin: CINT(x)/" & UXBTipNBase(st) & "(x) (NaN/INF -> hata 6104), CDBL(x), STR(x)"
+    Return 0
+End Function
+
+' Karisik tipte sonuc TipN'i
+Private Function SemTnPromote(ByRef tnA As String, ByRef baseA As String, ByRef tnB As String, ByRef baseB As String) As String
+    Dim ab As String = IIf(tnA <> "", UXBTipNBase(tnA), baseA)
+    Dim bb As String = IIf(tnB <> "", UXBTipNBase(tnB), baseB)
+    If tnA <> "" AndAlso tnB = tnA Then Return tnA
+    Dim wa As Integer = UXBTipNIntWidth(ab), wb As Integer = UXBTipNIntWidth(bb)
+    Dim sa As Integer = UXBTipNIntSigned(ab), sb As Integer = UXBTipNIntSigned(bb)
+    If sa = sb Then Return UXBTipNMake(IIf(wa >= wb, wa, wb), sa)
+    Dim wu As Integer = IIf(sa = 0, wa, wb)
+    Dim ws As Integer = IIf(sa <> 0, wa, wb)
+    If wu < ws Then Return UXBTipNMake(ws, 1)
+    Dim w2 As Integer = wu * 2
+    If w2 > 64 Then w2 = 64
+    Return UXBTipNMake(w2, 1)
+End Function
+
+Private Function SemTnBinaryOpName(ByRef opRaw As String) As String
+    Select Case SemTnUp(opRaw)
+    Case "+": Return "ADD"
+    Case "-": Return "SUB"
+    Case "*": Return "MUL"
+    Case "\": Return "IDIV"
+    Case "MOD", "%": Return "MOD"
+    Case "=": Return "EQ"
+    Case "<>": Return "NE"
+    Case "<": Return "LT"
+    Case "<=": Return "LE"
+    Case ">": Return "GT"
+    Case ">=": Return "GE"
+    End Select
+    Return ""
+End Function
+
+Private Function SemTnRewriteBinary(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    Dim l As Integer = ps.ast.nodes(node).left
+    Dim r As Integer = ps.ast.nodes(node).right
+    If l < 0 Or r < 0 Then Return 1
+    Dim lt As String = SemTnTypeOf(ps, l)
+    Dim rt As String = SemTnTypeOf(ps, r)
+    If lt = "" And rt = "" Then Return 1
+    Dim op As String = SemTnUp(ps.ast.nodes(node).op)
+    Dim lb As String, rb As String
+    Dim lc As String = IIf(lt <> "", "TN", SemTnPlainClass(ps, l, lb))
+    Dim rc As String = IIf(rt <> "", "TN", SemTnPlainClass(ps, r, rb))
+    Dim opName As String = SemTnBinaryOpName(op)
+    If op = "/" Or op = "**" Or op = "^" Or ((opName <> "") AndAlso (lc = "FLOAT" Or rc = "FLOAT")) Then
+        If lt <> "" Then SemTnWrap ps, l, SemTnHelperName("TOF64", lt)
+        If rt <> "" Then SemTnWrap ps, r, SemTnHelperName("TOF64", rt)
+        Return 1
+    End If
+    If op = "+" AndAlso (lc = "STRING" Or rc = "STRING") Then
+        If lt <> "" Then SemTnWrap ps, l, SemTnHelperName("STR", lt)
+        If rt <> "" Then SemTnWrap ps, r, SemTnHelperName("STR", rt)
+        Return 1
+    End If
+    If opName = "" Then
+        errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": '" & op & "' isleci " & IIf(lt <> "", lt, rt) & " ile desteklenmez (bit/mantik islemi ham sentinel bitlerini kullanirdi); once acik donusum yapin"
+        Return 0
+    End If
+    If (lc <> "TN" And lc <> "INT") Or (rc <> "TN" And rc <> "INT") Then
+        errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": '" & op & "' isleci " & IIf(lt <> "", lt, rt) & " ile bu islenen tipini birlestiremez"
+        Return 0
+    End If
+    ' Literal islenen TipN tarafin tipine uyar (gerekirse doyurulur): u + 4 -> U8N, w - 5 -> U8N (NaN)
+    Dim res As String
+    Dim litNeg As Integer, litMag As ULongInt, litNode As Integer
+    If lt <> "" AndAlso rt = "" AndAlso SemTnLiteral(ps, r, litNeg, litMag, litNode) <> 0 Then
+        res = lt
+    ElseIf rt <> "" AndAlso lt = "" AndAlso SemTnLiteral(ps, l, litNeg, litMag, litNode) <> 0 Then
+        res = rt
+    Else
+        res = SemTnPromote(lt, lb, rt, rb)
+    End If
+    If SemTnCoerce(ps, l, res, "'" & op & "' sol islenen", errText) = 0 Then Return 0
+    If SemTnCoerce(ps, r, res, "'" & op & "' sag islenen", errText) = 0 Then Return 0
+    SemTnToCall ps, node, SemTnHelperName(opName, res), l, r
+    Return 1
+End Function
+
+Private Function SemTnRewriteUnary(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    Dim a As Integer = ps.ast.nodes(node).left
+    Dim t As String = SemTnTypeOf(ps, a)
+    If t = "" Then Return 1
+    Select Case ps.ast.nodes(node).op
+    Case "-"
+        SemTnToCall ps, node, SemTnHelperName("NEG", t), a, -1
+    Case "+"
+        SemTnHoist ps, node, a
+    Case Else
+        errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": tekli '" & ps.ast.nodes(node).op & "' " & t & " ile desteklenmez"
+        Return 0
+    End Select
+    Return 1
+End Function
+
+Private Function SemTnChildCount(ByRef ps As ParseState, ByVal node As Integer) As Integer
+    Dim n As Integer = 0
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        n += 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return n
+End Function
+
+' kullanici rutinine argumanlar: TipN parametreye donusum, TipN argumani TipN olmayan parametreye kurala gore
+Private Function SemTnRewriteRoutineArgs(ByRef ps As ParseState, ByVal callNode As Integer, ByVal routine As Integer, ByRef errText As String) As Integer
+    Dim argPos As Integer = 0
+    Dim arg As Integer = ps.ast.nodes(callNode).firstChild
+    Do While arg <> -1
+        Dim nextArg As Integer = ps.ast.nodes(arg).nextSibling
+        Dim prm As Integer = SemTnRoutineParam(ps, routine, argPos)
+        If prm >= 0 Then
+            Dim typeRef As Integer = SemFhDeclTypeRef(ps, prm)
+            Dim pt As String = SemTnOfTypeNode(ps, typeRef)
+            Dim ctx As String = ps.ast.nodes(routine).value & " argumani " & LTrim(Str(argPos + 1))
+            Dim isArrayParam As Integer = SemTnDeclIsArray(ps, prm)
+            If pt <> "" AndAlso isArrayParam = 0 Then
+                If SemTnUp(ps.ast.nodes(prm).op) = "BYREF" Then
+                    ' A FUNCTION/CALL result is a temporary, not caller-owned storage.
+                    ' BYREF may receive an identifier/field or an indexed array element,
+                    ' but never a plain CALL_EXPR; accepting it would let a callee retain
+                    ' a pointer into a record-return temporary/frame.
+                    Dim argKind As String = SemTnUp(ps.ast.nodes(arg).kind)
+                    If argKind = "CALL_EXPR" Then
+                        Dim argDeclProbe As String = ""
+                        If SemFhExprDecl(ps, arg, argDeclProbe) < 0 Then
+                            errText = "semantic: TipN: " & ctx & " (satir " & SemTnLine(ps, arg) & "): BYREF gecici FUNCTION sonucunu kabul etmez; adreslenebilir degisken, alan veya dizi elemani gerekir"
+                            Return 0
+                        End If
+                    End If
+                    If SemTnTypeOf(ps, arg) <> pt Then
+                        errText = "semantic: TipN: " & ctx & " (satir " & SemTnLine(ps, arg) & "): BYREF " & pt & " parametresi ayni tipte bir degisken, alan veya dizi elemani ister"
+                        Return 0
+                    End If
+                ElseIf SemTnCoerce(ps, arg, pt, ctx, errText) = 0 Then
+                    Return 0
+                End If
+            ElseIf pt = "" AndAlso isArrayParam = 0 AndAlso SemTnTypeOf(ps, arg) <> "" Then
+                Dim canon As String = ""
+                If typeRef >= 0 Then canon = ps.ast.nodes(typeRef).value
+                If SemTnToPlain(ps, arg, canon, ctx, errText) = 0 Then Return 0
+            End If
+        End If
+        argPos += 1
+        arg = nextArg
+    Loop
+    Return 1
+End Function
+
+Private Function SemTnRewriteCall(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    Dim nm As String = SemTnUp(ps.ast.nodes(node).value)
+    If Left(nm, 5) = "_UXB_" AndAlso Left(nm, 8) = "_UXB_TN_" Then Return 1
+    Dim isExpr As Integer = IIf(SemTnUp(ps.ast.nodes(node).kind) = "CALL_EXPR", 1, 0)
+    If isExpr <> 0 Then
+        Dim t0 As String
+        If SemFhExprDecl(ps, node, t0) >= 0 Then Return 1   ' dizi elemani
+    End If
+    Dim routine As Integer = SemTnFindRoutine(ps, nm)
+    If routine >= 0 Then Return SemTnRewriteRoutineArgs(ps, node, routine, errText)
+    If isExpr = 0 Then Return 1
+    Dim a As Integer = ps.ast.nodes(node).firstChild
+    If a < 0 OrElse ps.ast.nodes(a).nextSibling <> -1 Then Return 1
+    ' TipN kurucusu I8N..U64N(x)
+    If UXBTipNIsName(nm) <> 0 Then
+        If SemTnCoerce(ps, a, nm, nm & "(...)", errText) = 0 Then Return 0
+        SemTnHoist ps, node, a
+        Return 1
+    End If
+    Dim t As String = SemTnTypeOf(ps, a)
+    If t = "" Then Return 1
+    Select Case nm
+    Case "STR", "STR$"
+        ps.ast.nodes(node).value = SemTnHelperName("STR", t)
+    Case "ISNAN", "ISINF", "ISFINITE", "ABS"
+        ps.ast.nodes(node).value = SemTnHelperName(nm, t)
+    Case "CDBL"
+        ps.ast.nodes(node).value = SemTnHelperName("TOF64", t)
+    Case "CSNG", "F32", "F64"
+        SemTnWrap ps, a, SemTnHelperName("TOF64", t)
+    Case "CINT", "CLNG", "FIX", "INT", "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64"
+        SemTnWrap ps, a, SemTnHelperName("TOINT", t)
+    End Select
+    Return 1
+End Function
+
+Private Function SemTnCompoundBinOp(ByRef opRaw As String) As String
+    Select Case SemTnUp(opRaw)
+    Case "+=", "=+": Return "+"
+    Case "-=", "=-": Return "-"
+    Case "*=": Return "*"
+    Case "\=": Return "\"
+    Case "/=": Return "/"
+    End Select
+    Return ""
+End Function
+
+Private Function SemTnRewriteAssign(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    Dim lhs As Integer = ps.ast.nodes(node).left
+    Dim rhs As Integer = ps.ast.nodes(node).right
+    If lhs < 0 Or rhs < 0 Then Return 1
+    Dim lt As String = SemTnTypeOf(ps, lhs)
+    Dim op As String = SemTnUp(ps.ast.nodes(node).op)
+    If lt <> "" AndAlso op <> "=" Then
+        Dim binOp As String = SemTnCompoundBinOp(op)
+        If binOp = "" Then errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": '" & op & "' atamasi " & lt & " ile desteklenmez": Return 0
+        Dim binNode As Integer = SemStaticNode(ps, node, "BINARY", "", binOp)
+        Dim lcopy As Integer = SemTnClone(ps, lhs)
+        ps.ast.nodes(binNode).left = lcopy
+        ps.ast.nodes(binNode).right = rhs
+        ps.ast.nodes(lcopy).parent = binNode
+        ps.ast.nodes(rhs).parent = binNode
+        ps.ast.nodes(binNode).parent = node
+        ps.ast.nodes(node).right = binNode
+        ps.ast.nodes(node).op = "="
+        If SemTnRewriteBinary(ps, binNode, errText) = 0 Then Return 0
+        rhs = binNode
+    End If
+    If lt <> "" Then Return SemTnCoerce(ps, rhs, lt, "atama", errText)
+    If SemTnTypeOf(ps, rhs) <> "" Then
+        Dim b As String
+        Dim lhsClass As String = SemTnPlainClass(ps, lhs, b)
+        Return SemTnToPlain(ps, rhs, IIf(lhsClass = "FLOAT", "F64", IIf(b <> "", b, lhsClass)), "atama", errText)
+    End If
+    Return 1
+End Function
+
+Private Function SemTnRewriteIncDec(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    Dim target As Integer = ps.ast.nodes(node).left
+    Dim t As String = SemTnTypeOf(ps, target)
+    If t = "" Then Return 1
+    Dim op As String = ps.ast.nodes(node).op
+    If op <> "++" And op <> "--" Then errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": '" & op & "' desteklenmez": Return 0
+    Dim one As Integer = SemStaticNode(ps, node, "NUMBER", "1")
+    Dim binNode As Integer = SemStaticNode(ps, node, "BINARY", "", IIf(op = "++", "+", "-"))
+    Dim tcopy As Integer = SemTnClone(ps, target)
+    ps.ast.nodes(binNode).left = tcopy
+    ps.ast.nodes(binNode).right = one
+    ps.ast.nodes(tcopy).parent = binNode
+    ps.ast.nodes(one).parent = binNode
+    ps.ast.nodes(binNode).parent = node
+    ps.ast.nodes(node).kind = "ASSIGN_STMT"
+    ps.ast.nodes(node).op = "="
+    ps.ast.nodes(node).right = binNode
+    Return SemTnRewriteBinary(ps, binNode, errText)
+End Function
+
+Private Function SemTnRewriteDimDecl(ByRef ps As ParseState, ByVal decl As Integer, ByRef errText As String) As Integer
+    Dim typeRef As Integer = SemFhDeclTypeRef(ps, decl)
+    Dim dt As String = SemTnOfTypeNode(ps, typeRef)
+    Dim ch As Integer = ps.ast.nodes(decl).firstChild
+    Do While ch <> -1
+        If SemTnUp(ps.ast.nodes(ch).kind) = "INIT_EXPR" Then
+            Dim e As Integer = ps.ast.nodes(ch).left
+            If e < 0 Then Return 1
+            If dt <> "" AndAlso SemTnDeclIsArray(ps, decl) = 0 Then Return SemTnCoerce(ps, e, dt, "DIM " & ps.ast.nodes(decl).value & " ilk degeri", errText)
+            If SemTnTypeOf(ps, e) <> "" Then
+                Dim canon As String = ""
+                If typeRef >= 0 Then canon = ps.ast.nodes(typeRef).value
+                Return SemTnToPlain(ps, e, canon, "DIM " & ps.ast.nodes(decl).value & " ilk degeri", errText)
+            End If
+            Return 1
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 1
+End Function
+
+Private Function SemTnRewriteReturn(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    Dim e As Integer = ps.ast.nodes(node).firstChild
+    If e < 0 Then e = ps.ast.nodes(node).left
+    If e < 0 Then Return 1
+    Dim routine As Integer = SemStaticRoutineOwner(ps, node)
+    If routine < 0 Then Return 1
+    Dim canon As String
+    Dim rt As String = SemTnRoutineReturn(ps, routine, canon)
+    If rt <> "" Then Return SemTnCoerce(ps, e, rt, "RETURN", errText)
+    If SemTnTypeOf(ps, e) <> "" Then Return SemTnToPlain(ps, e, canon, "RETURN", errText)
+    Return 1
+End Function
+
+' Sonradan siralama (cocuklar once). Uretilmis TipN yardimcilari (taban tipli) gezilmez.
+Private Function SemTnVisit(ByRef ps As ParseState, ByVal node As Integer, ByRef errText As String) As Integer
+    If node < 0 Or node >= ps.ast.count Then Return 1
+    Dim k As String = SemTnUp(ps.ast.nodes(node).kind)
+    If SemTnRoutineKind(k) <> 0 AndAlso Left(SemTnUp(ps.ast.nodes(node).value), 8) = "_UXB_TN_" Then Return 1
+    If SemTnVisit(ps, ps.ast.nodes(node).left, errText) = 0 Then Return 0
+    If SemTnVisit(ps, ps.ast.nodes(node).right, errText) = 0 Then Return 0
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        Dim nextCh As Integer = ps.ast.nodes(ch).nextSibling
+        If SemTnVisit(ps, ch, errText) = 0 Then Return 0
+        ch = nextCh
+    Loop
+    Select Case k
+    Case "BINARY": Return SemTnRewriteBinary(ps, node, errText)
+    Case "UNARY": Return SemTnRewriteUnary(ps, node, errText)
+    Case "CALL_EXPR", "CALL_STMT": Return SemTnRewriteCall(ps, node, errText)
+    Case "ASSIGN_STMT": Return SemTnRewriteAssign(ps, node, errText)
+    Case "INCDEC_STMT": Return SemTnRewriteIncDec(ps, node, errText)
+    Case "DIM_DECL": Return SemTnRewriteDimDecl(ps, node, errText)
+    Case "RETURN_STMT": Return SemTnRewriteReturn(ps, node, errText)
+    Case "PRINT_ITEM"
+        Dim e As Integer = ps.ast.nodes(node).left
+        Dim t As String = SemTnTypeOf(ps, e)
+        If t <> "" Then SemTnWrap ps, e, SemTnHelperName("STR", t)
+    End Select
+    Return 1
+End Function
+
+' TipN degerin kabul edildigi baglam mi? (dogrulama gecisi)
+Private Function SemTnAccepted(ByRef ps As ParseState, ByVal node As Integer, ByVal parent As Integer, ByRef t As String) As Integer
+    If parent < 0 Then Return 0
+    Dim pk As String = SemTnUp(ps.ast.nodes(parent).kind)
+    Select Case pk
+    Case "CALL_EXPR", "CALL_STMT"
+        Dim pn As String = ps.ast.nodes(parent).value
+        If Left(SemTnUp(pn), 8) = "_UXB_TN_" Then Return 1
+        Dim routine As Integer = SemTnFindRoutine(ps, pn)
+        If routine < 0 Then Return 0
+        Dim argPos As Integer = 0
+        Dim ch As Integer = ps.ast.nodes(parent).firstChild
+        Do While ch <> -1 AndAlso ch <> node
+            argPos += 1
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+        If ch <> node Then Return 0
+        Dim prm As Integer = SemTnRoutineParam(ps, routine, argPos)
+        If prm < 0 Then Return 0
+        Return IIf(SemTnOfTypeNode(ps, SemFhDeclTypeRef(ps, prm)) = t, 1, 0)
+    Case "ASSIGN_STMT"
+        If ps.ast.nodes(parent).left = node Then Return 1
+        Return IIf(SemTnTypeOf(ps, ps.ast.nodes(parent).left) = t, 1, 0)
+    Case "INIT_EXPR"
+        Dim decl As Integer = ps.ast.nodes(parent).parent
+        If decl < 0 Then Return 0
+        Return IIf(SemTnOfTypeNode(ps, SemFhDeclTypeRef(ps, decl)) = t, 1, 0)
+    Case "RETURN_STMT"
+        Dim canon As String
+        Return IIf(SemTnRoutineReturn(ps, SemStaticRoutineOwner(ps, parent), canon) = t, 1, 0)
+    End Select
+    Return 0
+End Function
+
+Private Function SemTnVerify(ByRef ps As ParseState, ByVal node As Integer, ByVal parent As Integer, ByRef errText As String) As Integer
+    If node < 0 Or node >= ps.ast.count Then Return 1
+    Dim k As String = SemTnUp(ps.ast.nodes(node).kind)
+    If SemTnRoutineKind(k) <> 0 AndAlso Left(SemTnUp(ps.ast.nodes(node).value), 8) = "_UXB_TN_" Then Return 1
+    If k = "FOR_STMT" Or k = "FOR_EACH_STMT" Then
+        Dim loopDecl As Integer = SemFhFindVarDecl(ps, node)
+        If loopDecl >= 0 AndAlso SemTnOfTypeNode(ps, SemFhDeclTypeRef(ps, loopDecl)) <> "" Then
+            errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": " & SemTnOfTypeNode(ps, SemFhDeclTypeRef(ps, loopDecl)) & " dongu sayaci olarak kullanilamaz (NaN/INF adimi tanimsiz); taban tamsayi sayac kullanin"
+            Return 0
+        End If
+    End If
+    Select Case k
+    Case "IDENT", "IDENTIFIER", "KEYWORD_REF", "FIELD_EXPR", "CALL_EXPR"
+        Dim t As String = SemTnTypeOf(ps, node)
+        If t <> "" AndAlso SemTnAccepted(ps, node, parent, t) = 0 Then
+            Dim pk As String = "?"
+            If parent >= 0 Then pk = ps.ast.nodes(parent).kind
+            errText = "semantic: TipN: satir " & SemTnLine(ps, node) & ": " & t & " degeri bu baglamda (" & pk & ") kullanilamaz; acik donusum kullanin: CINT(x)/" & UXBTipNBase(t) & "(x), CDBL(x), STR(x)"
+            Return 0
+        End If
+    End Select
+    If SemTnVerify(ps, ps.ast.nodes(node).left, node, errText) = 0 Then Return 0
+    If SemTnVerify(ps, ps.ast.nodes(node).right, node, errText) = 0 Then Return 0
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        If SemTnVerify(ps, ch, node, errText) = 0 Then Return 0
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 1
+End Function
+
+' ---------------------------------------------------------------------------
+' Yardimci uretimi (uXBasic kaynagi, yalniz taban tipler). Sabitler yerel DIM: literal yazimi tek yerde.
+Private Function SemTnConstLines(ByRef tn As String) As String
+    Dim b As String = UXBTipNBase(tn)
+    Dim s As String
+    s = "DIM nanv AS " & b & " = " & b & "(" & UXBTipNConstText(tn, "NAN") & ")" & Chr(10)
+    s &= "DIM pinf AS " & b & " = " & b & "(" & UXBTipNConstText(tn, "PINF") & ")" & Chr(10)
+    s &= "DIM maxn AS " & b & " = " & b & "(" & UXBTipNConstText(tn, "MAXN") & ")" & Chr(10)
+    s &= "DIM minn AS " & b & " = " & b & "(" & UXBTipNConstText(tn, "MINN") & ")" & Chr(10)
+    If UXBTipNIntSigned(b) <> 0 Then
+        s &= "DIM minf AS " & b & " = " & b & "(" & UXBTipNConstText(tn, "MINF") & ")" & Chr(10)
+    Else
+        s &= "DIM minf AS " & b & " = nanv" & Chr(10)
+    End If
+    Return s
+End Function
+
+Private Function SemTnClsLines(ByRef tn As String, ByVal two As Integer) As String
+    Dim s As String = "DIM ca AS I32 = _UXB_TN_CLS_" & tn & "(a)" & Chr(10)
+    If two <> 0 Then s &= "DIM cb AS I32 = _UXB_TN_CLS_" & tn & "(b)" & Chr(10)
+    Return s
+End Function
+
+Private Function SemTnHelperCode(ByRef nameRaw As String, ByRef depsOut As String) As String
+    depsOut = ""
+    Dim nm As String = SemTnUp(nameRaw)
+    Dim op As String = SemTnHelperOp(nm)
+    Dim tn As String = SemTnHelperType(nm)
+    Dim b As String = UXBTipNBase(tn)
+    If b = "" Then Return ""
+    Dim sg As Integer = UXBTipNIntSigned(b)
+    Dim nl As String = Chr(10)
+    Dim hdr2 As String = "FUNCTION " & nm & "(a AS " & b & ", b AS " & b & ") AS " & b & nl
+    Dim hdr1 As String = "FUNCTION " & nm & "(a AS " & b & ") AS " & b & nl
+    Dim k As String = SemTnConstLines(tn)
+    Dim clsName As String = "_UXB_TN_CLS_" & tn
+    Dim s As String
+    Select Case op
+    Case "CLS"
+        s = "FUNCTION " & nm & "(a AS " & b & ") AS I32" & nl & k
+        s &= "IF a = nanv THEN RETURN 1" & nl & "IF a = pinf THEN RETURN 2" & nl
+        If sg <> 0 Then s &= "IF a = minf THEN RETURN 3" & nl
+        s &= "RETURN 0" & nl
+    Case "RAW"
+        s = hdr1 & "RETURN a" & nl
+    Case "ADD"
+        depsOut = clsName
+        s = hdr2 & k & SemTnClsLines(tn, 1)
+        s &= "IF ca = 1 OR cb = 1 THEN RETURN nanv" & nl
+        s &= "IF (ca = 2 AND cb = 3) OR (ca = 3 AND cb = 2) THEN RETURN nanv" & nl
+        s &= "IF ca = 2 OR cb = 2 THEN RETURN pinf" & nl
+        s &= "IF ca = 3 OR cb = 3 THEN RETURN minf" & nl
+        s &= "IF b > 0 THEN" & nl & "IF a > maxn - b THEN RETURN pinf" & nl & "END IF" & nl
+        If sg <> 0 Then s &= "IF b < 0 THEN" & nl & "IF a < minn - b THEN RETURN minf" & nl & "END IF" & nl
+        s &= "RETURN " & b & "(a + b)" & nl
+    Case "SUB"
+        depsOut = clsName
+        s = hdr2 & k & SemTnClsLines(tn, 1)
+        s &= "IF ca = 1 OR cb = 1 THEN RETURN nanv" & nl
+        s &= "IF (ca = 2 AND cb = 2) OR (ca = 3 AND cb = 3) THEN RETURN nanv" & nl
+        s &= "IF ca = 2 OR cb = 3 THEN RETURN pinf" & nl
+        s &= "IF ca = 3 OR cb = 2 THEN RETURN minf" & nl
+        If sg <> 0 Then
+            s &= "IF b > 0 THEN" & nl & "IF a < minn + b THEN RETURN minf" & nl & "END IF" & nl
+            s &= "IF b < 0 THEN" & nl & "IF a > maxn + b THEN RETURN pinf" & nl & "END IF" & nl
+        Else
+            s &= "IF b > a THEN RETURN nanv" & nl
+        End If
+        s &= "RETURN " & b & "(a - b)" & nl
+    Case "MUL"
+        depsOut = clsName
+        s = hdr2 & k & SemTnClsLines(tn, 1)
+        s &= "IF ca = 1 OR cb = 1 THEN RETURN nanv" & nl
+        s &= "IF ca <> 0 OR cb <> 0 THEN" & nl
+        s &= "IF ca = 0 AND a = 0 THEN RETURN nanv" & nl
+        s &= "IF cb = 0 AND b = 0 THEN RETURN nanv" & nl
+        If sg <> 0 Then
+            s &= "DIM sa AS I32 = 1" & nl & "IF ca = 3 OR (ca = 0 AND a < 0) THEN sa = -1" & nl
+            s &= "DIM sb AS I32 = 1" & nl & "IF cb = 3 OR (cb = 0 AND b < 0) THEN sb = -1" & nl
+            s &= "IF sa = sb THEN RETURN pinf" & nl & "RETURN minf" & nl
+        Else
+            s &= "RETURN pinf" & nl
+        End If
+        s &= "END IF" & nl
+        s &= "IF a = 0 OR b = 0 THEN RETURN 0" & nl
+        If sg <> 0 Then
+            s &= "DIM aa AS " & b & " = a" & nl & "IF aa < 0 THEN aa = " & b & "(-aa)" & nl
+            s &= "DIM ab AS " & b & " = b" & nl & "IF ab < 0 THEN ab = " & b & "(-ab)" & nl
+            s &= "IF aa > maxn \ ab THEN" & nl
+            s &= "IF (a > 0 AND b > 0) OR (a < 0 AND b < 0) THEN RETURN pinf" & nl
+            s &= "RETURN minf" & nl & "END IF" & nl
+        Else
+            s &= "IF a > maxn \ b THEN RETURN pinf" & nl
+        End If
+        s &= "RETURN " & b & "(a * b)" & nl
+    Case "IDIV"
+        depsOut = clsName
+        s = hdr2 & k & SemTnClsLines(tn, 1)
+        s &= "IF ca = 1 OR cb = 1 THEN RETURN nanv" & nl
+        s &= "IF ca <> 0 AND cb <> 0 THEN RETURN nanv" & nl
+        s &= "IF cb <> 0 THEN RETURN 0" & nl
+        s &= "IF ca <> 0 THEN" & nl
+        If sg <> 0 Then
+            s &= "IF (ca = 2 AND b >= 0) OR (ca = 3 AND b < 0) THEN RETURN pinf" & nl & "RETURN minf" & nl
+        Else
+            s &= "RETURN pinf" & nl
+        End If
+        s &= "END IF" & nl
+        s &= "IF b = 0 THEN" & nl & "IF a = 0 THEN RETURN nanv" & nl
+        If sg <> 0 Then s &= "IF a < 0 THEN RETURN minf" & nl
+        s &= "RETURN pinf" & nl & "END IF" & nl
+        s &= "RETURN " & b & "(a \ b)" & nl
+    Case "MOD"
+        depsOut = clsName
+        s = hdr2 & k & SemTnClsLines(tn, 1)
+        s &= "IF ca <> 0 THEN RETURN nanv" & nl
+        s &= "IF cb = 1 THEN RETURN nanv" & nl
+        s &= "IF cb <> 0 THEN RETURN a" & nl
+        s &= "IF b = 0 THEN RETURN nanv" & nl
+        s &= "RETURN " & b & "(a MOD b)" & nl
+    Case "NEG"
+        depsOut = clsName
+        s = hdr1 & k & SemTnClsLines(tn, 0)
+        s &= "IF ca = 1 THEN RETURN nanv" & nl
+        If sg <> 0 Then
+            s &= "IF ca = 2 THEN RETURN minf" & nl & "IF ca = 3 THEN RETURN pinf" & nl  & "RETURN " & b & "(-a)" & nl
+        Else
+            s &= "IF ca = 0 AND a = 0 THEN RETURN 0" & nl & "RETURN nanv" & nl
+        End If
+    Case "ABS"
+        depsOut = clsName
+        s = hdr1 & k & SemTnClsLines(tn, 0)
+        s &= "IF ca = 1 THEN RETURN nanv" & nl & "IF ca <> 0 THEN RETURN pinf" & nl
+        If sg <> 0 Then s &= "IF a < 0 THEN RETURN " & b & "(-a)" & nl
+        s &= "RETURN a" & nl
+    Case "EQ", "NE", "LT", "LE", "GT", "GE"
+        Dim rel As String
+        Select Case op
+        Case "EQ": rel = "="
+        Case "NE": rel = "<>"
+        Case "LT": rel = "<"
+        Case "LE": rel = "<="
+        Case "GT": rel = ">"
+        Case Else: rel = ">="
+        End Select
+        s = "FUNCTION " & nm & "(a AS " & b & ", b AS " & b & ") AS BOOLEAN" & nl
+        s &= "DIM nanv AS " & b & " = " & b & "(" & UXBTipNConstText(tn, "NAN") & ")" & nl
+        s &= "IF a = nanv OR b = nanv THEN RETURN " & IIf(op = "NE", "TRUE", "FALSE") & nl
+        s &= "RETURN a " & rel & " b" & nl
+    Case "STR"
+        s = "FUNCTION " & nm & "(a AS " & b & ") AS STRING" & nl & k
+        s &= "IF a = nanv THEN RETURN ""NAN""" & nl & "IF a = pinf THEN RETURN ""INF""" & nl
+        If sg <> 0 Then s &= "IF a = minf THEN RETURN ""-INF""" & nl
+        s &= "RETURN STR(a)" & nl
+    Case "ISNAN"
+        s = "FUNCTION " & nm & "(a AS " & b & ") AS BOOLEAN" & nl & k & "RETURN a = nanv" & nl
+    Case "ISINF"
+        s = "FUNCTION " & nm & "(a AS " & b & ") AS BOOLEAN" & nl & k & "RETURN a = pinf OR (a = minf AND a <> nanv)" & nl
+    Case "ISFINITE"
+        depsOut = clsName
+        s = "FUNCTION " & nm & "(a AS " & b & ") AS BOOLEAN" & nl & "RETURN " & clsName & "(a) = 0" & nl
+    Case "TOF64"
+        s = "FUNCTION " & nm & "(a AS " & b & ") AS F64" & nl & k
+        s &= "IF a = nanv THEN RETURN NAN" & nl & "IF a = pinf THEN RETURN INF" & nl
+        If sg <> 0 Then s &= "IF a = minf THEN RETURN -INF" & nl
+        s &= "RETURN CDBL(a)" & nl
+    Case "TOINT"
+        depsOut = clsName
+        s = hdr1 & "IF " & clsName & "(a) <> 0 THEN THROW 6104" & nl & "RETURN a" & nl
+    Case "FROMI64"
+        s = "FUNCTION " & nm & "(v AS I64) AS " & b & nl
+        If b = "U64" Then
+            s &= "IF v < 0 THEN RETURN 0" & nl
+        Else
+            s &= "DIM hi AS I64 = " & UXBTipNConstText(tn, "MAXN") & nl & "DIM lo AS I64 = " & UXBTipNConstText(tn, "MINN") & nl
+            s &= "IF v > hi THEN RETURN " & b & "(hi)" & nl & "IF v < lo THEN RETURN " & b & "(lo)" & nl
+        End If
+        s &= "RETURN " & b & "(v)" & nl
+    Case "FROMU64"
+        s = "FUNCTION " & nm & "(v AS U64) AS " & b & nl
+        s &= "DIM hi AS U64 = U64(" & UXBTipNConstText(tn, "MAXN") & ")" & nl
+        s &= "IF v > hi THEN RETURN " & b & "(hi)" & nl & "RETURN " & b & "(v)" & nl
+    Case "FROMF64"
+        s = "FUNCTION " & nm & "(x AS F64) AS " & b & nl & k
+        s &= "IF ISNAN(x) THEN RETURN nanv" & nl
+        Dim w As Integer = UXBTipNIntWidth(b)
+        If w = 64 Then
+            If sg <> 0 Then
+                s &= "IF x >= 9223372036854775808.0 THEN RETURN pinf" & nl & "IF x <= -9223372036854775808.0 THEN RETURN minf" & nl
+            Else
+                s &= "IF x >= 18446744073709551616.0 THEN RETURN pinf" & nl
+            End If
+        Else
+            s &= "IF x > CDBL(maxn) THEN RETURN pinf" & nl
+            If sg <> 0 Then s &= "IF x < CDBL(minn) THEN RETURN minf" & nl
+        End If
+        If sg = 0 Then s &= "IF x <= -1 THEN RETURN nanv" & nl & "IF x < 0 THEN RETURN 0" & nl
+        s &= "RETURN " & b & "(x)" & nl
+    Case "CONV"
+        Dim rest As String = Mid(nm, Len("_UXB_TN_CONV_") + 1)
+        Dim src As String = Left(rest, InStr(rest, "_") - 1)
+        Dim sb As String = UXBTipNBase(src)
+        If sb = "" Then Return ""
+        depsOut = "_UXB_TN_CLS_" & src
+        s = "FUNCTION " & nm & "(a AS " & sb & ") AS " & b & nl & k
+        s &= "DIM c AS I32 = _UXB_TN_CLS_" & src & "(a)" & nl
+        s &= "IF c = 1 THEN RETURN nanv" & nl & "IF c = 2 THEN RETURN pinf" & nl & "IF c = 3 THEN RETURN minf" & nl
+        If sb = "U64" Then
+            s &= "DIM v AS U64 = a" & nl & "DIM hi AS U64 = U64(" & UXBTipNConstText(tn, "MAXN") & ")" & nl
+            s &= "IF v > hi THEN RETURN pinf" & nl
+        ElseIf b = "U64" Then
+            s &= "DIM v AS I64 = I64(a)" & nl & "IF v < 0 THEN RETURN nanv" & nl
+        Else
+            s &= "DIM v AS I64 = I64(a)" & nl
+            s &= "DIM hi AS I64 = " & UXBTipNConstText(tn, "MAXN") & nl & "DIM lo AS I64 = " & UXBTipNConstText(tn, "MINN") & nl
+            s &= "IF v > hi THEN RETURN pinf" & nl & "IF v < lo THEN RETURN minf" & nl
+        End If
+        s &= "RETURN " & b & "(v)" & nl
+    Case "PSTATUS", "PVALUE"
+        Dim baseKind As Long = UXBParseFamilyKindOfType(b)
+        s = "FUNCTION " & nm & "(uxbText AS STRING, uxbFlags AS I32) AS " & IIf(op = "PSTATUS", "I32", b) & nl & k
+        s &= "DIM t AS STRING = UCASE(TRIM(uxbText))" & nl
+        If op = "PSTATUS" Then
+            s &= "IF t = ""NAN"" OR t = ""INF"" OR t = ""+INF"" THEN RETURN 0" & nl
+            If sg <> 0 Then s &= "IF t = ""-INF"" THEN RETURN 0" & nl
+            s &= "DIM st AS I32 = _UXB_VAL_STATUS(uxbText, " & LTrim(Str(baseKind)) & ", uxbFlags)" & nl
+            s &= "IF st <> 0 THEN RETURN st" & nl
+            s &= "DIM v AS " & b & " = " & UXBParseFamilyValueBuiltinName(baseKind) & "(uxbText, uxbFlags)" & nl
+            s &= "IF v = nanv OR v = pinf OR v = minf THEN RETURN 6103" & nl
+            s &= "RETURN 0" & nl
+        Else
+            s &= "IF t = ""NAN"" THEN RETURN nanv" & nl & "IF t = ""INF"" OR t = ""+INF"" THEN RETURN pinf" & nl
+            If sg <> 0 Then s &= "IF t = ""-INF"" THEN RETURN minf" & nl
+            s &= "RETURN " & UXBParseFamilyValueBuiltinName(baseKind) & "(uxbText, uxbFlags)" & nl
+        End If
+    Case Else
+        Return ""
+    End Select
+    s &= "END FUNCTION" & nl
+    Return s
+End Function
+
+Private Sub SemTnCollectHelperNames(ByRef ps As ParseState, names() As String, ByRef count As Integer)
+    For i As Integer = 0 To ps.ast.count - 1
+        Dim k As String = SemTnUp(ps.ast.nodes(i).kind)
+        If k <> "CALL_EXPR" And k <> "CALL_STMT" Then Continue For
+        Dim nm As String = SemTnUp(ps.ast.nodes(i).value)
+        If Left(nm, 8) <> "_UXB_TN_" Then Continue For
+        Dim seen As Integer = 0
+        For j As Integer = 0 To count - 1
+            If names(j) = nm Then seen = 1: Exit For
+        Next j
+        If seen = 0 Then
+            If count > UBound(names) Then ReDim Preserve names(count * 2 + 8)
+            names(count) = nm
+            count += 1
+        End If
+    Next i
+End Sub
+
+Private Function SemNormalizeTipN(ByRef ps As ParseState, ByRef errText As String) As Integer
+    ' Hizli cikis: programda TipN yazimi yoksa hicbir sey yapilmaz (bayt-esit cikti).
+    Dim hasTipN As Integer = 0
+    For i As Integer = 0 To ps.ast.count - 1
+        Dim k As String = SemTnUp(ps.ast.nodes(i).kind)
+        If k = "TYPE_REF" Or k = "RETURN_TYPE" Then
+            If SemTnOfTypeNode(ps, i) <> "" Then hasTipN = 1: Exit For
+        ElseIf k = "CALL_EXPR" Or k = "CALL_STMT" Then
+            If UXBTipNIsName(ps.ast.nodes(i).value) <> 0 Or Left(SemTnUp(ps.ast.nodes(i).value), 8) = "_UXB_TN_" Then hasTipN = 1: Exit For
+        End If
+    Next i
+    If hasTipN = 0 Then Return 1
+    If SemTnVisit(ps, ps.rootNode, errText) = 0 Then Return 0
+    If SemTnVerify(ps, ps.rootNode, -1, errText) = 0 Then Return 0
+
+    Dim names(Any) As String
+    ReDim names(15)
+    Dim count As Integer = 0
+    SemTnCollectHelperNames ps, names(), count
+    If count = 0 Then Return 1
+    ' bagimliliklar (CLS) ayni listeye eklenir; uretim sirasi onemsiz (rutinler program kokune eklenir)
+    Dim code As String = ""
+    Dim idx As Integer = 0
+    Do While idx < count
+        Dim deps As String
+        Dim one As String = SemTnHelperCode(names(idx), deps)
+        If one = "" Then errText = "semantic: TipN: ic yardimci uretilemedi: " & names(idx): Return 0
+        code &= one
+        If deps <> "" Then
+            Dim seen As Integer = 0
+            For j As Integer = 0 To count - 1
+                If names(j) = deps Then seen = 1: Exit For
+            Next j
+            If seen = 0 Then
+                If count > UBound(names) Then ReDim Preserve names(count * 2 + 8)
+                names(count) = deps
+                count += 1
+            End If
+        End If
+        idx += 1
+    Loop
+    Return SemGeneratedRoutinesAppend(ps, code, "TipN", errText)
+End Function
+
+#endif

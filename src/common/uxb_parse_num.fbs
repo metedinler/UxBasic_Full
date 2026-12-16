@@ -1,0 +1,353 @@
+#ifndef UXB_PARSE_NUM_FBS
+#define UXB_PARSE_NUM_FBS
+
+#include once "uxb_error_codes.fbs"   ' TIP-P4: 61xx tablosu
+#include once "uxb_val_text.fbs"    ' UXBValHexDigit; float_text.fbs: UXBCrtStrtod (ucrtbase, dogru yuvarlamali)
+
+' ===========================================================================
+' TIP-P2 (Claude, 2026-11-18): tipli parse cekirdegi, native uxb_parse_num (uxb_runtime_mir.cpp) ile
+' satir satir ayni. Kural kaynagi: doc/tasarim/UXB_TIP_P2_P6_TASARIM_VE_UYGULAMA_PLANI_20261118.md §2.2.
+' kind: 1 I8 2 U8 3 I16 4 U16 5 I32 6 U32 7 I64 8 U64 9 F32 10 F64. flags bit0 = LAX.
+' Donus: 0 OK, 6101 bos, 6102 sozdizimi, 6103 aralik. bitsOut: isaretli tamsayi 64 bite isaret
+' genisletilmis, F32 binary32 bitleri, F64 binary64 bitleri; hata durumunda 0.
+' Heap yok: sabit yigin tamponu; tamsayilar F64'e ugramaz. F32: libc strtof KULLANILMAZ (ucrtbase strtof tam
+' orta noktalarda yukari yuvarliyor, ornek 75894.36328125); F64 -> F32 donusumu yalniz F64 sonucu tam orta noktaya
+' dustugunde yanilabilir, o durumda ondalik metin ile F64 deger sabit yigin buyuk sayisiyla kesin karsilastirilir.
+' Kanit: build/claude_p2a_20261119/parite (Windows: FBC, MSYS g++ native, node JS) <-> Python Fraction kesin referans.
+' ===========================================================================
+
+Const UXB_PARSE_OK = 0
+Const UXB_PARSE_EMPTY = UXB_ERR_PARSE_EMPTY
+Const UXB_PARSE_SYNTAX = UXB_ERR_PARSE_SYNTAX
+Const UXB_PARSE_RANGE = UXB_ERR_PARSE_RANGE
+Const UXB_PARSE_LAX = 1
+
+Private Function UXBParseIsWs(ByVal c As Long) As Long
+    Return (c = 32 OrElse (c >= 9 AndAlso c <= 13))
+End Function
+
+Private Function UXBParseFloatBits(ByVal kind As Long, ByVal v As Double) As ULongInt
+    If kind = 9 Then
+        Dim f As Single = CSng(v)
+        Return CULngInt(*CPtr(ULong Ptr, @f))
+    End If
+    Return *CPtr(ULongInt Ptr, @v)
+End Function
+
+' ---- F32 kesin yuvarlama yardimcilari (native uxb_parse_f32_exact ile ayni) ----
+Const UXB_PARSE_BIG_LIMBS = 128                  ' 4096 bit; orta nokta durumunda en buyuk ~2900 bit
+
+Type UXBParseBig
+    w(0 To UXB_PARSE_BIG_LIMBS - 1) As ULong
+    n As Long
+End Type
+
+Private Sub UXBParseBigMulSmall(ByRef b As UXBParseBig, ByVal m As ULong)
+    Dim carry As ULongInt = 0
+    For i As Long = 0 To b.n - 1
+        Dim t As ULongInt = CULngInt(b.w(i)) * CULngInt(m) + carry
+        b.w(i) = CULng(t And &hFFFFFFFFull)
+        carry = t Shr 32
+    Next
+    If carry <> 0 AndAlso b.n < UXB_PARSE_BIG_LIMBS Then
+        b.w(b.n) = CULng(carry) : b.n += 1
+    End If
+End Sub
+
+Private Sub UXBParseBigAddSmall(ByRef b As UXBParseBig, ByVal a As ULong)
+    Dim carry As ULongInt = a
+    Dim i As Long = 0
+    While i < b.n AndAlso carry <> 0
+        Dim t As ULongInt = CULngInt(b.w(i)) + carry
+        b.w(i) = CULng(t And &hFFFFFFFFull)
+        carry = t Shr 32
+        i += 1
+    Wend
+    If carry <> 0 AndAlso b.n < UXB_PARSE_BIG_LIMBS Then
+        b.w(b.n) = CULng(carry) : b.n += 1
+    End If
+End Sub
+
+Private Sub UXBParseBigPow10(ByRef b As UXBParseBig, ByVal e As LongInt)
+    While e >= 9
+        UXBParseBigMulSmall b, 1000000000ul
+        e -= 9
+    Wend
+    Dim p As ULong = 1
+    While e > 0
+        p *= 10 : e -= 1
+    Wend
+    If p <> 1 Then UXBParseBigMulSmall b, p
+End Sub
+
+Private Sub UXBParseBigShl(ByRef b As UXBParseBig, ByVal bits As LongInt)
+    While bits >= 31
+        UXBParseBigMulSmall b, &h80000000ul
+        bits -= 31
+    Wend
+    If bits > 0 Then UXBParseBigMulSmall b, 1ul Shl CLng(bits)
+End Sub
+
+Private Function UXBParseBigCmp(ByRef a As UXBParseBig, ByRef b As UXBParseBig) As Long
+    If a.n <> b.n Then Return IIf(a.n < b.n, -1, 1)
+    For i As Long = a.n - 1 To 0 Step -1
+        If a.w(i) <> b.w(i) Then Return IIf(a.w(i) < b.w(i), -1, 1)
+    Next
+    Return 0
+End Function
+
+' digits[0..nd) x 10^dexp  <=>  d (d > 0, sonlu, F64 normal). Donus -1 / 0 / 1.
+Private Function UXBParseCmpDecBin(ByVal digits As Const UByte Ptr, ByVal nd As Integer, ByVal dexp As LongInt, ByVal d As Double) As Long
+    Dim db As ULongInt = *CPtr(ULongInt Ptr, @d)
+    Dim mant As ULongInt = (db And &hFFFFFFFFFFFFFull) Or &h10000000000000ull
+    Dim e2 As LongInt = CLngInt((db Shr 52) And &h7FFull) - 1075
+    Dim L As UXBParseBig
+    L.n = 1 : L.w(0) = 0
+    For i As Integer = 0 To nd - 1
+        UXBParseBigMulSmall L, 10
+        UXBParseBigAddSmall L, CULng(digits[i] - 48)
+    Next
+    Dim R As UXBParseBig
+    R.w(0) = CULng(mant And &hFFFFFFFFull) : R.w(1) = CULng(mant Shr 32) : R.n = 2
+    If dexp >= 0 Then UXBParseBigPow10 L, dexp Else UXBParseBigPow10 R, -dexp
+    If e2 >= 0 Then UXBParseBigShl R, e2 Else UXBParseBigShl L, -e2
+    Return UXBParseBigCmp(L, R)
+End Function
+
+' d = ondaligin dogru yuvarlanmis F64 (d >= 0). Donus: dogru yuvarlanmis binary32 bitleri (tasmada &h7F800000).
+Private Function UXBParseF32Exact(ByVal digits As Const UByte Ptr, ByVal nd As Integer, ByVal dexp As LongInt, ByVal d As Double) As ULong
+    Dim db As ULongInt = *CPtr(ULongInt Ptr, @d)
+    If (db And &h7FF0000000000000ull) = &h7FF0000000000000ull Then Return &h7F800000ul
+    If db = 0 Then Return 0
+    Dim f As Single = CSng(d)
+    Dim fb As ULong = *CPtr(ULong Ptr, @f)
+    If CDbl(f) = d Then Return fb
+    Dim hiF As Double
+    Dim gb As ULong
+    If fb = &h7F800000ul Then
+        Dim two128 As ULongInt = &h47F0000000000000ull     ' 2^128, bit deseninden (ondalik sabit yuvarlamasi yok)
+        hiF = *CPtr(Double Ptr, @two128)
+        gb = &h7F7FFFFFul
+    Else
+        hiF = CDbl(f)
+        gb = IIf(hiF < d, fb + 1ul, fb - 1ul)
+    End If
+    Dim g As Single = *CPtr(Single Ptr, @gb)
+    Dim midValue As Double = (hiF + CDbl(g)) * 0.5      ' iki binary32 komsunun ortasi F64'te tam
+    If midValue <> d Then Return fb
+    Dim c As Long = UXBParseCmpDecBin(digits, nd, dexp, d)
+    If c = 0 Then Return fb
+    If CDbl(g) < hiF Then
+        Return IIf(c > 0, fb, gb)
+    End If
+    Return IIf(c > 0, gb, fb)
+End Function
+
+Function UXBParseNum(ByRef textValue As String, ByVal kind As Long, ByVal flags As Long, _
+                     ByRef bitsOut As ULongInt) As Long
+    bitsOut = 0
+    If kind < 1 OrElse kind > 10 Then Return UXB_PARSE_SYNTAX
+    Dim s As Const UByte Ptr = CPtr(Const UByte Ptr, StrPtr(textValue))
+    Dim p As Integer = 0
+    Dim e As Integer = Len(textValue)
+    Dim lax As Long = ((flags And UXB_PARSE_LAX) <> 0)
+    While p < e AndAlso UXBParseIsWs(s[p])
+        p += 1
+    Wend
+    If p >= e Then Return UXB_PARSE_EMPTY
+    While e > p AndAlso UXBParseIsWs(s[e - 1])
+        e -= 1
+    Wend
+    Dim isInt As Long = (kind <= 8)
+    Dim width_ As Long = IIf(isInt, 8 Shl ((kind - 1) Shr 1), 64)
+    Dim isSigned As Long = (isInt AndAlso (kind And 1) <> 0)
+
+    ' Tabanli yazim: ampersand + H/O/B (rakam sart) veya 0 + x/o/b (rakam yoksa ondalik "0" yoluna duser).
+    Dim base_ As Long = 0
+    Dim q As Integer = p
+    If s[p] = 38 Then
+        If p + 1 < e Then
+            Select Case s[p + 1]
+            Case 72, 104 : base_ = 16
+            Case 79, 111 : base_ = 8
+            Case 66, 98  : base_ = 2
+            End Select
+        End If
+        If base_ = 0 Then Return UXB_PARSE_SYNTAX
+        q = p + 2
+    ElseIf s[p] = 48 AndAlso p + 2 < e Then
+        Dim b As Long = 0
+        Select Case s[p + 1]
+        Case 120, 88 : b = 16
+        Case 111, 79 : b = 8
+        Case 98, 66  : b = 2
+        End Select
+        If b <> 0 Then
+            Dim d0 As Long = UXBValHexDigit(s[p + 2])
+            If d0 >= 0 AndAlso d0 < b Then base_ = b : q = p + 2
+        End If
+    End If
+    If base_ <> 0 Then
+        Dim acc As ULongInt = 0
+        Dim nd As Long = 0, over As Long = 0
+        Dim shift_ As Long = IIf(base_ = 16, 4, IIf(base_ = 8, 3, 1))
+        While q < e
+            Dim d As Long = UXBValHexDigit(s[q])
+            If d < 0 OrElse d >= base_ Then Exit While
+            If (acc Shr (64 - shift_)) <> 0 Then over = 1
+            acc = (acc Shl shift_) Or CULngInt(d)
+            nd += 1 : q += 1
+        Wend
+        If nd = 0 Then Return UXB_PARSE_SYNTAX
+        If lax = 0 AndAlso q <> e Then Return UXB_PARSE_SYNTAX
+        If over Then Return UXB_PARSE_RANGE
+        If width_ < 64 AndAlso (acc Shr width_) <> 0 Then Return UXB_PARSE_RANGE
+        If isInt Then
+            If isSigned AndAlso width_ < 64 AndAlso ((acc Shr (width_ - 1)) And 1) <> 0 Then
+                acc = acc Or (&hFFFFFFFFFFFFFFFFull Shl width_)
+            End If
+            bitsOut = acc
+            Return UXB_PARSE_OK
+        End If
+        Dim sv As LongInt = CLngInt(acc)
+        If kind = 9 Then
+            Dim f As Single = CSng(sv)                 ' tamsayidan tek yuvarlama
+            bitsOut = CULngInt(*CPtr(ULong Ptr, @f))
+        Else
+            Dim dv As Double = CDbl(sv)
+            bitsOut = *CPtr(ULongInt Ptr, @dv)
+        End If
+        Return UXB_PARSE_OK
+    End If
+
+    q = p
+    Dim neg As Long = 0
+    If s[q] = 43 OrElse s[q] = 45 Then
+        neg = (s[q] = 45) : q += 1
+    End If
+    If isInt Then
+        Dim mag As ULongInt = 0
+        Dim nd As Long = 0, over As Long = 0
+        While q < e AndAlso s[q] >= 48 AndAlso s[q] <= 57
+            Dim d As ULongInt = CULngInt(s[q] - 48)
+            If mag > (&hFFFFFFFFFFFFFFFFull - d) \ 10ull Then over = 1 Else mag = mag * 10ull + d
+            nd += 1 : q += 1
+        Wend
+        If nd = 0 Then Return UXB_PARSE_SYNTAX
+        If lax = 0 AndAlso q <> e Then Return UXB_PARSE_SYNTAX
+        Dim posMax As ULongInt
+        If isSigned Then
+            posMax = IIf(width_ = 64, &h7FFFFFFFFFFFFFFFull, (1ull Shl (width_ - 1)) - 1ull)
+        Else
+            posMax = IIf(width_ = 64, &hFFFFFFFFFFFFFFFFull, (1ull Shl width_) - 1ull)
+        End If
+        Dim negMax As ULongInt = IIf(isSigned, posMax + 1ull, 0ull)
+        If over Then Return UXB_PARSE_RANGE
+        If neg Then
+            If mag > negMax Then Return UXB_PARSE_RANGE
+            bitsOut = 0ull - mag
+        Else
+            If mag > posMax Then Return UXB_PARSE_RANGE
+            bitsOut = mag
+        End If
+        Return UXB_PARSE_OK
+    End If
+
+    Const SIGMAX = 800
+    Dim buf(0 To SIGMAX + 63) As UByte
+    Dim k As Integer = 0
+    Dim dexp As LongInt = 0
+    Dim nsig As Long = 0, ndf As Long = 0, sticky As Long = 0, leading As Long = 1
+    While q < e AndAlso s[q] >= 48 AndAlso s[q] <= 57
+        ndf += 1
+        If leading AndAlso s[q] = 48 Then
+            q += 1 : Continue While
+        End If
+        leading = 0
+        If nsig < SIGMAX Then
+            buf(k) = s[q] : k += 1 : nsig += 1
+        Else
+            dexp += 1
+            If s[q] <> 48 Then sticky = 1
+        End If
+        q += 1
+    Wend
+    If q < e AndAlso s[q] = 46 Then
+        q += 1
+        While q < e AndAlso s[q] >= 48 AndAlso s[q] <= 57
+            ndf += 1
+            If leading AndAlso s[q] = 48 Then
+                dexp -= 1 : q += 1 : Continue While
+            End If
+            leading = 0
+            If nsig < SIGMAX Then
+                buf(k) = s[q] : k += 1 : nsig += 1 : dexp -= 1
+            ElseIf s[q] <> 48 Then
+                sticky = 1
+            End If
+            q += 1
+        Wend
+    End If
+    If ndf = 0 Then Return UXB_PARSE_SYNTAX
+    If q < e AndAlso (s[q] = 101 OrElse s[q] = 69 OrElse s[q] = 100 OrElse s[q] = 68) Then
+        Dim x As Integer = q + 1
+        Dim eneg As Long = 0, ed As Long = 0
+        Dim ev As LongInt = 0
+        If x < e AndAlso (s[x] = 43 OrElse s[x] = 45) Then
+            eneg = (s[x] = 45) : x += 1
+        End If
+        While x < e AndAlso s[x] >= 48 AndAlso s[x] <= 57
+            If ev < 100000000 Then ev = ev * 10 + (s[x] - 48)
+            x += 1 : ed += 1
+        Wend
+        If ed > 0 Then
+            dexp += IIf(eneg, -ev, ev)
+            q = x
+        End If
+    End If
+    If lax = 0 AndAlso q <> e Then Return UXB_PARSE_SYNTAX
+    If nsig = 0 Then
+        Dim z As Double = 0
+        If neg Then z = -z
+        bitsOut = UXBParseFloatBits(kind, z)
+        Return UXB_PARSE_OK
+    End If
+    If sticky Then
+        buf(k) = 49 : k += 1 : dexp -= 1
+    End If
+    If dexp > 100000000 Then dexp = 100000000
+    If dexp < -100000000 Then dexp = -100000000
+    Dim ndig As Integer = k
+    buf(k) = 101 : k += 1                               ' us yazimi: gecici STRING yok
+    Dim expMag As ULongInt = CULngInt(Abs(dexp))
+    If dexp < 0 Then
+        buf(k) = 45 : k += 1
+    End If
+    Dim expDigits(0 To 9) As UByte
+    Dim expCount As Integer = 0
+    Do
+        expDigits(expCount) = 48 + (expMag Mod 10)
+        expCount += 1
+        expMag \= 10
+    Loop While expMag <> 0
+    For expIndex As Integer = expCount - 1 To 0 Step -1
+        buf(k) = expDigits(expIndex) : k += 1
+    Next
+    buf(k) = 0
+    If kind = 9 Then
+        Dim dv As Double = UXBCrtStrtod(CPtr(ZString Ptr, @buf(0)), 0)
+        Dim fb As ULong = UXBParseF32Exact(@buf(0), ndig, dexp, dv)
+        If fb = &h7F800000ul Then Return UXB_PARSE_RANGE
+        If neg Then fb = fb Or &h80000000ul
+        bitsOut = CULngInt(fb)
+    Else
+        Dim v As Double = UXBCrtStrtod(CPtr(ZString Ptr, @buf(0)), 0)
+        Dim vb As ULongInt = *CPtr(ULongInt Ptr, @v)
+        If (vb And &h7FFFFFFFFFFFFFFFull) = &h7FF0000000000000ull Then Return UXB_PARSE_RANGE
+        If neg Then vb = vb Or &h8000000000000000ull
+        bitsOut = vb
+    End If
+    Return UXB_PARSE_OK
+End Function
+
+#endif

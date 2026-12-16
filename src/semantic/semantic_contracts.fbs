@@ -1,0 +1,421 @@
+' R2 D30-25 / N07 (A12): REQUIRES / ENSURES / OLD / RESULT lowering.
+'
+' One AST rewrite runs before every other semantic step, so the AST
+' interpreter, MIR, MIR-x64, JS/WASM and the legacy AST-x64 all execute the
+' same code:
+'
+'   FUNCTION F(p...) AS T             FUNCTION __uxb_ct<N>_f(p...) AS T    ' the original body, untouched
+'       REQUIRES c1                       <body>
+'       ENSURES  c2           ==>     END FUNCTION
+'       <body>                        FUNCTION F(p...) AS T
+'   END FUNCTION                          IF c1 THEN ELSE THROW "UXB_CONTRACT_REQUIRES: f: c1"
+'                                         DIM __uxb_ct_old<k> AS <type of x> = x        ' one per OLD(x)
+'                                         DIM __uxb_ct_result AS T = __uxb_ct<N>_f(p...)
+'                                         IF c2' THEN ELSE THROW "UXB_CONTRACT_ENSURES: f: c2"
+'                                         RETURN __uxb_ct_result
+'                                     END FUNCTION
+'
+' The wrapper keeps the public name, the parameters and their passing modes
+' (a BYREF argument aliases the caller's variable through the wrapper), so
+' every normal exit of the body -- RETURN, EXIT FUNCTION, assignment to the
+' function name, falling off the end -- reaches the postcondition exactly
+' once, while an error or THROW leaves the body without it (D30-25: no normal
+' postcondition on error/cancel). Recursive calls go through the wrapper, so
+' every activation checks its own contract. A violation is a THROW of a named
+' diagnostic, catchable like any other error (D30-25: not a rollback).
+'
+' Scope of this step: free SUB/FUNCTION (also inside NAMESPACE/MODULE).
+' OLD takes a parameter or a global scalar variable (D30-25: scalar/value only,
+' no deep copy). Class method contracts and CLASS/TYPE INVARIANT are rejected
+' with named errors until they are implemented (SORUN_TAKIP S-761).
+
+#ifndef UXB_SEMANTIC_CONTRACTS_FBS
+#define UXB_SEMANTIC_CONTRACTS_FBS
+
+' New node anchored at an existing node's source position. ByVal strings: the
+' pool may grow (ReDim) inside ASTNewNode, so nothing is passed by reference
+' into ps.ast.nodes().
+Private Function SemCtNew(ByRef ps As ParseState, ByVal kindName As String, ByVal valueText As String, ByVal opText As String, ByVal anchor As Integer) As Integer
+    Dim ln As Integer = ps.ast.nodes(anchor).lineNo
+    Dim cn As Integer = ps.ast.nodes(anchor).colNo
+    Dim sf As String = ps.ast.nodes(anchor).sourceFile
+    Return ASTNewNode(ps.ast, kindName, valueText, opText, ln, cn, sf)
+End Function
+
+Private Function SemCtClone(ByRef ps As ParseState, ByVal src As Integer) As Integer
+    If src < 0 Or src >= ps.ast.count Then Return -1
+    Dim n As Integer = SemCtNew(ps, ps.ast.nodes(src).kind, ps.ast.nodes(src).value, ps.ast.nodes(src).op, src)
+    ps.ast.nodes(n).flags = ps.ast.nodes(src).flags
+    ps.ast.nodes(n).typeName = ps.ast.nodes(src).typeName
+    ps.ast.nodes(n).symbolName = ps.ast.nodes(src).symbolName
+    ps.ast.nodes(n).role = ps.ast.nodes(src).role
+    ps.ast.nodes(n).originalTokenKind = ps.ast.nodes(src).originalTokenKind
+    ps.ast.nodes(n).sourceOffset = ps.ast.nodes(src).sourceOffset
+    ps.ast.nodes(n).sourceLength = ps.ast.nodes(src).sourceLength
+    ps.ast.nodes(n).lexemeSnippet = ps.ast.nodes(src).lexemeSnippet
+    Dim sub1 As Integer = SemCtClone(ps, ps.ast.nodes(src).left)
+    If sub1 <> -1 Then ASTSetLeft ps.ast, n, sub1
+    sub1 = SemCtClone(ps, ps.ast.nodes(src).right)
+    If sub1 <> -1 Then ASTSetRight ps.ast, n, sub1
+    Dim ch As Integer = ps.ast.nodes(src).firstChild
+    Do While ch <> -1
+        sub1 = SemCtClone(ps, ch)
+        ASTAddChild ps.ast, n, sub1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return n
+End Function
+
+Private Function SemCtWhere(ByRef ps As ParseState, ByVal nodeIdx As Integer) As String
+    Return " [" & LTrim(Str(ps.ast.nodes(nodeIdx).lineNo)) & ":" & LTrim(Str(ps.ast.nodes(nodeIdx).colNo)) & "]"
+End Function
+
+Private Function SemCtIsIdent(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    Dim k As String = UCase(ps.ast.nodes(nodeIdx).kind)
+    If k = "IDENT" Or k = "IDENTIFIER" Or k = "KEYWORD_REF" Then Return 1
+    Return 0
+End Function
+
+Private Function SemCtInsideType(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    Dim p As Integer = ps.ast.nodes(nodeIdx).parent
+    Do While p >= 0 And p < ps.ast.count
+        Dim k As String = UCase(ps.ast.nodes(p).kind)
+        If Left(k, 6) = "CLASS_" Or k = "TYPE_STMT" Or Left(k, 10) = "INTERFACE_" Then Return 1
+        p = ps.ast.nodes(p).parent
+    Loop
+    Return 0
+End Function
+
+' IF cond THEN (nothing) ELSE THROW "msg": the engine's own IF truthiness decides,
+' exactly as for a hand-written IF (a NOT would flip bits of a non-boolean value).
+Private Function SemCtGuard(ByRef ps As ParseState, ByVal condNode As Integer, ByVal msgText As String, ByVal anchor As Integer) As Integer
+    Dim ifNode As Integer = SemCtNew(ps, "IF_STMT", "", "", anchor)
+    ASTAddChild ps.ast, ifNode, condNode
+    Dim elseNode As Integer = SemCtNew(ps, "ELSE_PART", "", "", anchor)
+    Dim throwNode As Integer = SemCtNew(ps, "THROW_STMT", "", "", anchor)
+    Dim msgNode As Integer = SemCtNew(ps, "STRING", msgText, "", anchor)
+    ASTAddChild ps.ast, throwNode, msgNode
+    ASTAddChild ps.ast, elseNode, throwNode
+    ASTAddChild ps.ast, ifNode, elseNode
+    Return ifNode
+End Function
+
+' DIM varName AS <type of typeSrc> = initExpr. typeSrc is a PARAM_DECL, DIM_DECL or RETURN_TYPE.
+Private Function SemCtDim(ByRef ps As ParseState, ByVal varName As String, ByVal typeSrc As Integer, ByVal initExpr As Integer, ByVal anchor As Integer) As Integer
+    Dim st As Integer = SemCtNew(ps, "DIM_STMT", "", "", anchor)
+    Dim decl As Integer = SemCtNew(ps, "DIM_DECL", varName, "", anchor)
+    Dim typeRef As Integer = -1
+    If UCase(ps.ast.nodes(typeSrc).kind) = "RETURN_TYPE" Then
+        ps.ast.nodes(decl).typeName = ps.ast.nodes(typeSrc).value
+        typeRef = SemCtClone(ps, typeSrc)
+        ps.ast.nodes(typeRef).kind = "TYPE_REF"
+        ps.ast.nodes(typeRef).family = AST_FAMILY_TYPE
+    Else
+        ps.ast.nodes(decl).typeName = ps.ast.nodes(typeSrc).typeName
+        Dim tr As Integer = ASTFirstChildByKind(ps.ast, typeSrc, "TYPE_REF")
+        If tr <> -1 Then
+            typeRef = SemCtClone(ps, tr)
+        Else
+            typeRef = SemCtNew(ps, "TYPE_REF", ps.ast.nodes(typeSrc).typeName, "", anchor)
+        End If
+    End If
+    ASTAddChild ps.ast, decl, typeRef
+    Dim initNode As Integer = SemCtNew(ps, "INIT_EXPR", "", "", anchor)
+    ASTSetLeft ps.ast, initNode, initExpr
+    ASTAddChild ps.ast, decl, initNode
+    ASTAddChild ps.ast, st, decl
+    Return st
+End Function
+
+Private Function SemCtIsSnapshotType(ByRef ps As ParseState, ByRef typeText As String) As Integer
+    Dim t As String = UCase(Trim(typeText))
+    Select Case t
+    Case "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64", "F80", "BOOLEAN", "BOOL", "BYTE", "STRING", "WSTRING"
+        Return 1
+    End Select
+    ' A nominal ENUM is a scalar value too (R2 U014).
+    For i As Integer = 0 To ps.ast.count - 1
+        If UCase(ps.ast.nodes(i).kind) = "ENUM_STMT" AndAlso UCase(Trim(ps.ast.nodes(i).value)) = t Then Return 1
+    Next i
+    Return 0
+End Function
+
+' The declaration that gives OLD(x) its type: a parameter of the routine, else a
+' global (module-level) scalar DIM.
+Private Function SemCtOldTypeSource(ByRef ps As ParseState, ByVal wrapperNode As Integer, ByRef varUpper As String) As Integer
+    Dim ch As Integer = ps.ast.nodes(wrapperNode).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "PARAM_DECL" AndAlso UCase(Trim(ps.ast.nodes(ch).value)) = varUpper Then Return ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    If ps.rootNode < 0 Then Return -1
+    Dim st As Integer = ps.ast.nodes(ps.rootNode).firstChild
+    Do While st <> -1
+        If UCase(ps.ast.nodes(st).kind) = "DIM_STMT" Then
+            Dim d As Integer = ps.ast.nodes(st).firstChild
+            Do While d <> -1
+                If UCase(ps.ast.nodes(d).kind) = "DIM_DECL" AndAlso UCase(Trim(ps.ast.nodes(d).value)) = varUpper Then
+                    If ASTFirstChildByKind(ps.ast, d, "DIM_BOUNDS") = -1 Then Return d
+                End If
+                d = ps.ast.nodes(d).nextSibling
+            Loop
+        End If
+        st = ps.ast.nodes(st).nextSibling
+    Loop
+    Return -1
+End Function
+
+' REQUIRES runs before the body: neither OLD(...) nor RESULT has a meaning there.
+Private Function SemCtCheckRequires(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef routineName As String, ByRef errText As String) As Integer
+    If nodeIdx < 0 Then Return 1
+    If UCase(ps.ast.nodes(nodeIdx).kind) = "CALL_EXPR" AndAlso UCase(Trim(ps.ast.nodes(nodeIdx).value)) = "OLD" Then
+        errText = "UXB_CONTRACT_OLD_SCOPE: " & routineName & ": OLD(...) is only meaningful in ENSURES" & SemCtWhere(ps, nodeIdx)
+        Return 0
+    End If
+    If SemCtIsIdent(ps, nodeIdx) <> 0 AndAlso UCase(Trim(ps.ast.nodes(nodeIdx).value)) = "RESULT" Then
+        errText = "UXB_CONTRACT_RESULT_SCOPE: " & routineName & ": RESULT is only meaningful in ENSURES of a FUNCTION" & SemCtWhere(ps, nodeIdx)
+        Return 0
+    End If
+    If SemCtCheckRequires(ps, ps.ast.nodes(nodeIdx).left, routineName, errText) = 0 Then Return 0
+    If SemCtCheckRequires(ps, ps.ast.nodes(nodeIdx).right, routineName, errText) = 0 Then Return 0
+    Dim ch As Integer = ps.ast.nodes(nodeIdx).firstChild
+    Do While ch <> -1
+        If SemCtCheckRequires(ps, ch, routineName, errText) = 0 Then Return 0
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 1
+End Function
+
+' Rewrites one ENSURES condition in place: RESULT -> __uxb_ct_result, OLD(x) ->
+' a snapshot variable taken on entry (one per distinct x, DIM added to the wrapper).
+Private Function SemCtRewriteEnsures(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByVal wrapperNode As Integer, ByVal isFunc As Integer, ByRef routineName As String, oldVars() As String, ByRef oldCount As Integer, ByRef errText As String) As Integer
+    If nodeIdx < 0 Then Return 1
+    If UCase(ps.ast.nodes(nodeIdx).kind) = "CALL_EXPR" AndAlso UCase(Trim(ps.ast.nodes(nodeIdx).value)) = "OLD" Then
+        Dim arg As Integer = ps.ast.nodes(nodeIdx).firstChild
+        If arg = -1 OrElse ps.ast.nodes(arg).nextSibling <> -1 OrElse SemCtIsIdent(ps, arg) = 0 Then
+            errText = "UXB_CONTRACT_OLD_OPERAND: " & routineName & ": OLD takes one parameter or global variable name, e.g. OLD(x)" & SemCtWhere(ps, nodeIdx)
+            Return 0
+        End If
+        Dim varUpper As String = UCase(Trim(ps.ast.nodes(arg).value))
+        Dim typeSrc As Integer = SemCtOldTypeSource(ps, wrapperNode, varUpper)
+        If typeSrc = -1 Then
+            errText = "UXB_CONTRACT_OLD_OPERAND: " & routineName & ": OLD(" & ps.ast.nodes(arg).value & "): not a parameter or global scalar variable" & SemCtWhere(ps, nodeIdx)
+            Return 0
+        End If
+        If SemCtIsSnapshotType(ps, ps.ast.nodes(typeSrc).typeName) = 0 Then
+            errText = "UXB_CONTRACT_OLD_SCALAR_ONLY: " & routineName & ": OLD(" & ps.ast.nodes(arg).value & ") of type " & ps.ast.nodes(typeSrc).typeName & "; OLD snapshots scalar values only (no deep copy)" & SemCtWhere(ps, nodeIdx)
+            Return 0
+        End If
+        Dim slot As Integer = -1
+        For i As Integer = 1 To oldCount
+            If oldVars(i) = varUpper Then slot = i: Exit For
+        Next i
+        If slot = -1 Then
+            oldCount += 1
+            ReDim Preserve oldVars(1 To oldCount)
+            oldVars(oldCount) = varUpper
+            slot = oldCount
+            Dim srcIdent As Integer = SemCtNew(ps, "IDENT", ps.ast.nodes(arg).value, "", arg)
+            ASTAddChild ps.ast, wrapperNode, SemCtDim(ps, "__uxb_ct_old" & LTrim(Str(slot)), typeSrc, srcIdent, nodeIdx)
+        End If
+        ps.ast.nodes(nodeIdx).kind = "IDENT"
+        ps.ast.nodes(nodeIdx).family = AST_FAMILY_EXPR
+        ps.ast.nodes(nodeIdx).value = "__uxb_ct_old" & LTrim(Str(slot))
+        ps.ast.nodes(arg).parent = -1
+        ps.ast.nodes(nodeIdx).firstChild = -1
+        Return 1
+    End If
+    If SemCtIsIdent(ps, nodeIdx) <> 0 AndAlso UCase(Trim(ps.ast.nodes(nodeIdx).value)) = "RESULT" Then
+        If isFunc = 0 Then
+            errText = "UXB_CONTRACT_RESULT_SCOPE: " & routineName & ": RESULT is only meaningful in ENSURES of a FUNCTION" & SemCtWhere(ps, nodeIdx)
+            Return 0
+        End If
+        ps.ast.nodes(nodeIdx).kind = "IDENT"
+        ps.ast.nodes(nodeIdx).value = "__uxb_ct_result"
+        Return 1
+    End If
+    If SemCtRewriteEnsures(ps, ps.ast.nodes(nodeIdx).left, wrapperNode, isFunc, routineName, oldVars(), oldCount, errText) = 0 Then Return 0
+    If SemCtRewriteEnsures(ps, ps.ast.nodes(nodeIdx).right, wrapperNode, isFunc, routineName, oldVars(), oldCount, errText) = 0 Then Return 0
+    Dim ch As Integer = ps.ast.nodes(nodeIdx).firstChild
+    Do While ch <> -1
+        If SemCtRewriteEnsures(ps, ch, wrapperNode, isFunc, routineName, oldVars(), oldCount, errText) = 0 Then Return 0
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 1
+End Function
+
+' Inside the moved body, the function-name result slot (F = value, or reading F)
+' now belongs to the body routine.
+Private Sub SemCtRenameResultSlot(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef oldUpper As String, ByRef newName As String)
+    If nodeIdx < 0 Then Exit Sub
+    If SemCtIsIdent(ps, nodeIdx) <> 0 AndAlso UCase(Trim(ps.ast.nodes(nodeIdx).value)) = oldUpper Then ps.ast.nodes(nodeIdx).value = newName
+    SemCtRenameResultSlot ps, ps.ast.nodes(nodeIdx).left, oldUpper, newName
+    SemCtRenameResultSlot ps, ps.ast.nodes(nodeIdx).right, oldUpper, newName
+    Dim ch As Integer = ps.ast.nodes(nodeIdx).firstChild
+    Do While ch <> -1
+        SemCtRenameResultSlot ps, ch, oldUpper, newName
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+End Sub
+
+Private Function SemCtLowerRoutine(ByRef ps As ParseState, ByVal r As Integer, ByVal serial As Integer, ByRef errText As String) As Integer
+    Dim routineKind As String = UCase(ps.ast.nodes(r).kind)
+    Dim isFunc As Integer = 0
+    If routineKind = "FUNCTION_STMT" Then isFunc = 1
+    Dim routineName As String = Trim(ps.ast.nodes(r).value)
+    If InStr(routineName, ".") > 0 Or SemCtInsideType(ps, r) <> 0 Then
+        errText = "UXB_CONTRACT_METHOD_UNSUPPORTED: " & routineName & ": REQUIRES/ENSURES are accepted on free SUB/FUNCTION routines only; contracts on CLASS/TYPE members are outside this release (S-761)" & SemCtWhere(ps, r)
+        Return 0
+    End If
+
+    ' Children, in parser order: header (parameters, return type), clauses, body.
+    Dim kids() As Integer
+    Dim kidCount As Integer = 0
+    Dim ch As Integer = ps.ast.nodes(r).firstChild
+    Do While ch <> -1
+        kidCount += 1
+        ReDim Preserve kids(1 To kidCount)
+        kids(kidCount) = ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Dim firstClause As Integer = 0, lastClause As Integer = 0
+    For i As Integer = 1 To kidCount
+        If UCase(ps.ast.nodes(kids(i)).kind) = "CONTRACT_CLAUSE" Then
+            If firstClause = 0 Then firstClause = i
+            If lastClause <> 0 AndAlso lastClause <> i - 1 Then
+                errText = "UXB_CONTRACT_CLAUSE_POSITION: " & routineName & ": contract clauses must open the body" & SemCtWhere(ps, kids(i))
+                Return 0
+            End If
+            lastClause = i
+        End If
+    Next i
+    If firstClause = 0 Then Return 1
+
+    Dim retTypeNode As Integer = -1
+    For i As Integer = 1 To firstClause - 1
+        If UCase(ps.ast.nodes(kids(i)).kind) = "RETURN_TYPE" Then retTypeNode = kids(i)
+    Next i
+    If isFunc <> 0 AndAlso retTypeNode = -1 Then
+        errText = "UXB_CONTRACT_INTERNAL: " & routineName & ": FUNCTION without RETURN_TYPE" & SemCtWhere(ps, r)
+        Return 0
+    End If
+
+    ' 1. The body routine: same kind, qualifiers and header, hidden name; the original body.
+    Dim bodyName As String = "__uxb_ct" & LTrim(Str(serial)) & "_" & routineName
+    Dim bodyNode As Integer = SemCtNew(ps, ps.ast.nodes(r).kind, bodyName, ps.ast.nodes(r).op, r)
+    ps.ast.nodes(bodyNode).flags = ps.ast.nodes(r).flags
+    ps.ast.nodes(bodyNode).typeName = ps.ast.nodes(r).typeName
+    ps.ast.nodes(bodyNode).role = ps.ast.nodes(r).role
+    ps.ast.nodes(r).firstChild = -1
+    For i As Integer = 1 To kidCount
+        ps.ast.nodes(kids(i)).nextSibling = -1
+    Next i
+    For i As Integer = 1 To kidCount
+        If i < firstClause Or i > lastClause Then ASTAddChild ps.ast, bodyNode, kids(i)
+    Next i
+    If isFunc <> 0 Then
+        Dim nameUpper As String = UCase(routineName)
+        For i As Integer = lastClause + 1 To kidCount
+            SemCtRenameResultSlot ps, kids(i), nameUpper, bodyName
+        Next i
+    End If
+
+    ' The body routine goes right before the wrapper (same NAMESPACE/MODULE).
+    Dim parentNode As Integer = ps.ast.nodes(r).parent
+    If parentNode < 0 Then
+        errText = "UXB_CONTRACT_INTERNAL: " & routineName & ": routine has no parent" & SemCtWhere(ps, r)
+        Return 0
+    End If
+    Dim prevSib As Integer = -1
+    ch = ps.ast.nodes(parentNode).firstChild
+    Do While ch <> -1 AndAlso ch <> r
+        prevSib = ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    ps.ast.nodes(bodyNode).parent = parentNode
+    ps.ast.nodes(bodyNode).nextSibling = r
+    If prevSib = -1 Then
+        ps.ast.nodes(parentNode).firstChild = bodyNode
+    Else
+        ps.ast.nodes(prevSib).nextSibling = bodyNode
+    End If
+
+    ' 2. The wrapper keeps the public name and a copy of the header.
+    For i As Integer = 1 To firstClause - 1
+        ASTAddChild ps.ast, r, SemCtClone(ps, kids(i))
+    Next i
+
+    ' 3. Preconditions, in source order.
+    For i As Integer = firstClause To lastClause
+        Dim clause As Integer = kids(i)
+        If UCase(ps.ast.nodes(clause).value) = "REQUIRES" Then
+            Dim cond As Integer = ps.ast.nodes(clause).left
+            If SemCtCheckRequires(ps, cond, routineName, errText) = 0 Then Return 0
+            ps.ast.nodes(clause).left = -1
+            ASTAddChild ps.ast, r, SemCtGuard(ps, cond, "UXB_CONTRACT_REQUIRES: " & routineName & ": " & ps.ast.nodes(clause).op, clause)
+        End If
+    Next i
+
+    ' 4. OLD snapshots (added while the ENSURES conditions are rewritten).
+    Dim oldVars() As String
+    Dim oldCount As Integer = 0
+    For i As Integer = firstClause To lastClause
+        If UCase(ps.ast.nodes(kids(i)).value) = "ENSURES" Then
+            If SemCtRewriteEnsures(ps, ps.ast.nodes(kids(i)).left, r, isFunc, routineName, oldVars(), oldCount, errText) = 0 Then Return 0
+        End If
+    Next i
+
+    ' 5. The call of the original body with the wrapper's own parameters.
+    Dim callNode As Integer = SemCtNew(ps, "CALL_EXPR", bodyName, "", r)
+    ch = ps.ast.nodes(r).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "PARAM_DECL" Then ASTAddChild ps.ast, callNode, SemCtNew(ps, "IDENT", ps.ast.nodes(ch).value, "", ch)
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    If isFunc <> 0 Then
+        ASTAddChild ps.ast, r, SemCtDim(ps, "__uxb_ct_result", retTypeNode, callNode, r)
+    Else
+        Dim callStmt As Integer = SemCtNew(ps, "EXPR_STMT", "", "", r)
+        ASTSetLeft ps.ast, callStmt, callNode
+        ASTAddChild ps.ast, r, callStmt
+    End If
+
+    ' 6. Postconditions, in source order, on the single normal exit.
+    For i As Integer = firstClause To lastClause
+        Dim clause2 As Integer = kids(i)
+        If UCase(ps.ast.nodes(clause2).value) = "ENSURES" Then
+            Dim cond2 As Integer = ps.ast.nodes(clause2).left
+            ps.ast.nodes(clause2).left = -1
+            ASTAddChild ps.ast, r, SemCtGuard(ps, cond2, "UXB_CONTRACT_ENSURES: " & routineName & ": " & ps.ast.nodes(clause2).op, clause2)
+        End If
+    Next i
+
+    If isFunc <> 0 Then
+        Dim retStmt As Integer = SemCtNew(ps, "RETURN_STMT", "", "", r)
+        ASTAddChild ps.ast, retStmt, SemCtNew(ps, "IDENT", "__uxb_ct_result", "", r)
+        ASTAddChild ps.ast, r, retStmt
+    End If
+
+    ' The clause nodes are spent: detach them from the tree.
+    For i As Integer = firstClause To lastClause
+        ps.ast.nodes(kids(i)).parent = -1
+    Next i
+    Return 1
+End Function
+
+Function SemNormalizeContracts(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim initialCount As Integer = ps.ast.count
+    Dim serial As Integer = 0
+    For i As Integer = 0 To initialCount - 1
+        Dim k As String = UCase(ps.ast.nodes(i).kind)
+        If k = "SUB_STMT" Or k = "FUNCTION_STMT" Then
+            If ASTFirstChildByKind(ps.ast, i, "CONTRACT_CLAUSE") <> -1 Then
+                serial += 1
+                If SemCtLowerRoutine(ps, i, serial, errText) = 0 Then Return 0
+            End If
+        End If
+    Next i
+    Return 1
+End Function
+
+#endif

@@ -1,0 +1,267 @@
+#ifndef UXB_MIR_LOWER_BYREF_LVALUE_FBS
+#define UXB_MIR_LOWER_BYREF_LVALUE_FBS
+
+' B1 (2026-11-19): BYREF bilesik sol-deger argumani -- dizi elemani a(i), dizi-TYPE/CLASS alani pts(i).x,
+' TYPE/CLASS alan yolu p.q.x. Kok neden: argumanlar CALL'dan once gecici degiskene degerlendiriliyor, BYREF
+' o geciciye baglaniyor, cagiranin konumu hic yazilmiyordu (AST/MIR/x64/JS sessiz yanlis sonuc).
+' Anlam (tum motorlarda ayni, AST esi exec_call_dispatch_helpers.fbs): konum CAGRIDAN ONCE bir kez cozulur
+' (indeks ifadeleri bir kez, soldan saga diger argumanlarla birlikte degerlendirilir), deger geciciye kopyalanir,
+' gecici BYREF ile gecer, cagri BASARIYLA donunce gecicinin son degeri o konuma yazilir (deger-sonuc). Cagri
+' sirasinda gecici ile konum ayri depodur; bu bilincli ve belgelenmis farktir. Duz degisken BYREF degismez
+' (gercek takma ad). Ek yigin/bellek tahsisi yok: yalniz MIR gecicileri.
+
+Const MIR_BYREF_WB_NONE As Integer = 0
+Const MIR_BYREF_WB_INDEXED As Integer = 1
+Const MIR_BYREF_WB_ARRAY_FIELD As Integer = 2
+Const MIR_BYREF_WB_ARRAY_CLASS_FIELD As Integer = 3
+Const MIR_BYREF_WB_FIELD_PATH As Integer = 4
+Const MIR_BYREF_WB_INLINE_FIELD_ARRAY As Integer = 5
+
+Type MIRByRefWriteback
+    kind As Integer
+    argNode As Integer
+    arrayName As String
+    indexName As String
+    memberName As String
+    elemType As String
+    receiver As String
+    fieldOffset As Integer
+    fieldSize As Integer
+    inlineLower As Integer
+    inlineCount As Integer
+    storedType As String
+    target As String
+    valueName As String
+End Type
+
+Private Sub MIRByRefWritebackClear(ByRef wb As MIRByRefWriteback)
+    wb.kind = MIR_BYREF_WB_NONE: wb.argNode = -1
+    wb.arrayName = "": wb.indexName = "": wb.memberName = "": wb.elemType = "": wb.receiver = ""
+    wb.fieldOffset = 0: wb.fieldSize = 0: wb.storedType = "": wb.target = "": wb.valueName = ""
+    wb.inlineLower = 0: wb.inlineCount = 256
+End Sub
+
+Private Function MIRByRefIsIndexedArrayNode(ByRef ps As ParseState, ByRef module As MIRModule, ByVal nodeIdx As Integer) As Integer
+    If nodeIdx < 0 Then Return 0
+    If ps.ast.nodes(nodeIdx).kindId <> UXB_AST_KIND_CALL_EXPR Then Return 0
+    Dim nm As String = ps.ast.nodes(nodeIdx).value
+    If InStr(nm, ".") <> 0 AndAlso MIRIsNamespaceVarName(nm) = 0 Then Return 0
+    If MIRIsKnownArray(module, nm) = 0 Then Return 0
+    If MIRChildCount(ps, nodeIdx) < 1 Then Return 0
+    Return 1
+End Function
+
+' Argumanin cagri oncesi bolumu. wb.kind = NONE ise arguman bilesik sol-deger degildir; cagiran olagan yolu izler.
+Function MIRLowerByRefLValueArg(ByRef ps As ParseState, ByVal argNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef wb As MIRByRefWriteback, ByRef argNameOut As String, ByRef errText As String) As Integer
+    MIRByRefWritebackClear wb
+    If argNode < 0 Or argNode >= ps.ast.count Then Return 1
+    Dim k As String = UCase(Trim(ps.ast.nodes(argNode).kind))
+    If k <> "CALL_EXPR" And k <> "FIELD_EXPR" Then Return 1
+
+    ' R2/S-227: a scalar member of an inline TYPE array element is also a
+    ' compound BYREF lvalue (p.vals(i).x).  The FIELD_EXPR is lowered through
+    ' the same temporary/writeback protocol as p.vals(i), otherwise hidden
+    ' record-return arguments become a textual STORE_VAR path and disappear
+    ' in MIR/native backends.
+    If k = "FIELD_EXPR" Then
+        Dim nestedInlineRoot As String, nestedInlineField As String, nestedInlineElemType As String
+        Dim nestedInlineOffset As Integer, nestedInlineSize As Integer
+        If MIRTryResolveInlineFieldArray(ps, argNode, nestedInlineRoot, nestedInlineField, nestedInlineElemType, nestedInlineOffset, nestedInlineSize) <> 0 Then
+            Dim nestedCallNode As Integer = ps.ast.nodes(argNode).left
+            Dim nestedIndexName As String
+            If MIRInlineFieldStaticIndex(ps, nestedCallNode, nestedInlineRoot, nestedInlineField, nestedIndexName) = 0 Then
+                If MIRLowerExprNode(ps, MIRChildAt(ps, nestedCallNode, 0), module, fnIdx, blkIdx, tempSeed, nestedIndexName, errText) = 0 Then Return 0
+            End If
+            Dim nestedRootTypeRaw As String, nestedInlineLower As Integer, nestedInlineCount As Integer
+            If MIRResolveFieldRootType(ps, nestedCallNode, nestedInlineRoot, nestedRootTypeRaw) = 0 Then nestedRootTypeRaw = ""
+            MIRInlineFieldBounds ps, nestedRootTypeRaw, nestedInlineField, nestedInlineLower, nestedInlineCount
+            wb.storedType = nestedInlineElemType
+            wb.argNode = argNode
+            wb.arrayName = nestedInlineRoot
+            wb.memberName = nestedInlineField
+            wb.indexName = nestedIndexName
+            wb.elemType = nestedInlineElemType
+            wb.fieldOffset = nestedInlineOffset
+            wb.fieldSize = nestedInlineSize
+            wb.inlineLower = nestedInlineLower
+            wb.inlineCount = nestedInlineCount
+            wb.valueName = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, "MIR_INLINE_FIELD_ARRAY_LOAD", wb.valueName, 8, nestedInlineRoot, nestedIndexName, nestedInlineField, nestedInlineElemType, LTrim(Str(nestedInlineOffset)), LTrim(Str(nestedInlineSize)), LTrim(Str(nestedInlineLower)), LTrim(Str(nestedInlineCount))
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, nestedInlineElemType
+            wb.kind = MIR_BYREF_WB_INLINE_FIELD_ARRAY
+            argNameOut = wb.valueName
+            Return 1
+        End If
+    End If
+
+    ' R2/S-227: a fixed scalar array embedded in a TYPE record is a BYREF
+    ' lvalue too (p.vals(i)). Lower it through a value temporary and write it
+    ' back to the inline field after the callee returns. Treating it as a
+    ' normal CALL_EXPR loses the destination and silently leaves hidden record
+    ' return leaves at their default value.
+    If k = "CALL_EXPR" Then
+        Dim inlineRootName As String, inlineFieldName As String, inlineElemType As String
+        Dim inlineElemOffset As Integer, inlineElemSize As Integer
+        If MIRTryResolveInlineFieldArray(ps, argNode, inlineRootName, inlineFieldName, inlineElemType, inlineElemOffset, inlineElemSize) <> 0 Then
+            Dim inlineIndexName As String
+            If MIRLowerExprNode(ps, MIRChildAt(ps, argNode, 0), module, fnIdx, blkIdx, tempSeed, inlineIndexName, errText) = 0 Then Return 0
+            Dim rootTypeRaw As String, inlineLower As Integer, inlineCount As Integer
+            If MIRResolveFieldRootType(ps, argNode, inlineRootName, rootTypeRaw) = 0 Then rootTypeRaw = ""
+            MIRInlineFieldBounds ps, rootTypeRaw, inlineFieldName, inlineLower, inlineCount
+            wb.storedType = inlineElemType
+            wb.argNode = argNode
+            wb.arrayName = inlineRootName
+            wb.memberName = inlineFieldName
+            wb.indexName = inlineIndexName
+            wb.elemType = inlineElemType
+            wb.fieldOffset = inlineElemOffset
+            wb.fieldSize = inlineElemSize
+            wb.inlineLower = inlineLower
+            wb.inlineCount = inlineCount
+            wb.valueName = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, "MIR_INLINE_FIELD_ARRAY_LOAD", wb.valueName, 8, inlineRootName, inlineIndexName, inlineFieldName, inlineElemType, LTrim(Str(inlineElemOffset)), LTrim(Str(inlineElemSize)), LTrim(Str(inlineLower)), LTrim(Str(inlineCount))
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, inlineElemType
+            wb.kind = MIR_BYREF_WB_INLINE_FIELD_ARRAY
+            argNameOut = wb.valueName
+            Return 1
+        End If
+        If MIRByRefIsIndexedArrayNode(ps, module, argNode) = 0 Then Return 1
+    End If
+
+    Dim storedType As String
+    If UXBStep3InferExprType(ps, argNode, storedType, errText) = 0 Then Return 0
+    wb.storedType = storedType
+    wb.argNode = argNode
+
+    If k = "CALL_EXPR" Then
+        wb.arrayName = ps.ast.nodes(argNode).value
+        If MIRLowerFlatArrayIndex(ps, argNode, wb.arrayName, module, fnIdx, blkIdx, tempSeed, wb.indexName, errText) = 0 Then Return 0
+        wb.valueName = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_INDEXED, wb.valueName, 2, wb.arrayName, wb.indexName
+        wb.elemType = MIRArrayElementTypeOf(module, wb.arrayName)
+        If UCase(Trim(wb.elemType)) <> "" Then MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.elemType
+        wb.kind = MIR_BYREF_WB_INDEXED
+        argNameOut = wb.valueName
+        Return 1
+    End If
+
+    ' FIELD_EXPR: kok bir dizi elemani mi (pts(i).x; S-227c: ic ice pts(i).ic.x de)?
+    Dim recv As Integer = MIRArrayFieldChainBase(ps, argNode)
+    Dim chainPath As String = MIRArrayFieldChainPath(ps, argNode)
+    If MIRByRefIsIndexedArrayNode(ps, module, recv) <> 0 AndAlso MIRArrayFieldChainUsable(ps, module, ps.ast.nodes(recv).value, chainPath) <> 0 Then
+        wb.arrayName = ps.ast.nodes(recv).value
+        If MIRLowerFlatArrayIndex(ps, recv, wb.arrayName, module, fnIdx, blkIdx, tempSeed, wb.indexName, errText) = 0 Then Return 0
+        wb.memberName = chainPath
+        wb.elemType = MIRArrayElementTypeOf(module, wb.arrayName)
+        Dim layoutType As String, layoutErr As String
+        If TypeLayoutResolvePath(ps, wb.elemType, wb.memberName, wb.fieldOffset, layoutType, wb.fieldSize, layoutErr) = 0 Then
+            errText = "mir: BYREF array field layout: " & layoutErr
+            Return 0
+        End If
+        wb.valueName = MIRNextTemp(tempSeed)
+        If MIRFindClassDeclNode(ps, wb.elemType) <> -1 Then
+            wb.receiver = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_INDEXED, wb.receiver, 2, wb.arrayName, wb.indexName
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.elemType
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_FIELD_LOAD, wb.valueName, 3, wb.receiver, wb.memberName, LTrim(Str(wb.fieldOffset))
+            wb.kind = MIR_BYREF_WB_ARRAY_CLASS_FIELD
+        Else
+            MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ARRAY_FIELD_LOAD", wb.valueName, 6, wb.arrayName, wb.indexName, wb.memberName, wb.elemType, LTrim(Str(wb.fieldOffset)), LTrim(Str(wb.fieldSize))
+            wb.kind = MIR_BYREF_WB_ARRAY_FIELD
+        End If
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, storedType
+        argNameOut = wb.valueName
+        Return 1
+    End If
+
+    ' Alan yolu: yol yazma icin cozulur (salt-okunur/ozellik denetimi isWrite=1 ile burada yapilir).
+    If MIRBuildFieldPath(ps, argNode, wb.target, errText) = 0 Then Return 0
+    If MIRNormalizeFieldPathForAccess(ps, argNode, wb.target, 1, errText) = 0 Then Return 0
+    If MIRLowerExprNode(ps, argNode, module, fnIdx, blkIdx, tempSeed, wb.valueName, errText) = 0 Then Return 0
+    wb.kind = MIR_BYREF_WB_FIELD_PATH
+    argNameOut = wb.valueName
+    Return 1
+End Function
+
+' Cagri sonrasi bolum: gecicinin son degeri konumun saklama tipine donusturulup yazilir.
+Function MIREmitByRefWriteback(ByRef ps As ParseState, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef wb As MIRByRefWriteback, ByRef errText As String) As Integer
+    If wb.kind = MIR_BYREF_WB_NONE Then Return 1
+    Dim v As String = wb.valueName
+    If MIRCanonicalTypeName(wb.storedType) <> "STRING" AndAlso Trim(wb.storedType) <> "" Then
+        Dim castName As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CAST, castName, 1, v
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+        v = castName
+    End If
+    Select Case wb.kind
+    Case MIR_BYREF_WB_INDEXED
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_INDEXED, "", 3, wb.arrayName, wb.indexName, v
+        If UCase(Trim(wb.elemType)) <> "" Then MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.elemType
+    Case MIR_BYREF_WB_ARRAY_FIELD
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ARRAY_FIELD_STORE", "", 7, wb.arrayName, wb.indexName, wb.memberName, v, wb.elemType, LTrim(Str(wb.fieldOffset)), LTrim(Str(wb.fieldSize))
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+    Case MIR_BYREF_WB_ARRAY_CLASS_FIELD
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_FIELD_STORE, "", 4, wb.receiver, wb.memberName, v, LTrim(Str(wb.fieldOffset))
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+    Case MIR_BYREF_WB_FIELD_PATH
+        Dim fpRoot As String, fpField As String, fpType As String, fpIndex As String
+        Dim fpOffset As Integer, fpStride As Integer
+        If MIRTryResolveInlineFieldArray(ps, wb.argNode, fpRoot, fpField, fpType, fpOffset, fpStride) <> 0 Then
+            Dim fpCall As Integer = ps.ast.nodes(wb.argNode).left
+            If fpCall >= 0 AndAlso MIRInlineFieldStaticIndex(ps, fpCall, fpRoot, fpField, fpIndex) <> 0 Then
+                Dim fpRootType As String, fpLower As Integer, fpCount As Integer
+                If MIRResolveFieldRootType(ps, fpCall, fpRoot, fpRootType) = 0 Then fpRootType = ""
+                MIRInlineFieldBounds ps, fpRootType, fpField, fpLower, fpCount
+                MIRAppendInstruction module, fnIdx, blkIdx, "MIR_INLINE_FIELD_ARRAY_STORE", "", 9, fpRoot, fpIndex, fpField, v, fpType, LTrim(Str(fpOffset)), LTrim(Str(fpStride)), LTrim(Str(fpLower)), LTrim(Str(fpCount))
+                MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+                Return 1
+            End If
+        End If
+        ' SemRr may materialize a nested array leaf as a textual field path
+        ' (P.VALS(0).X) after the normal lvalue classifier has run.  Recover
+        ' this fixed-index form here so MIR does not emit an inert STORE_VAR
+        ' target containing parentheses.
+        Dim inlinePath As String = UCase(Trim(wb.target))
+        Dim openP As Integer = InStr(inlinePath, "(")
+        Dim closeP As Integer = InStr(inlinePath, ")")
+        Dim dotP As Integer = InStrRev(inlinePath, ".")
+        If openP > 2 And closeP > openP And dotP > closeP Then
+            Dim pathRoot As String = Left(inlinePath, InStr(inlinePath, ".") - 1)
+            Dim pathField As String = Mid(inlinePath, InStr(inlinePath, ".") + 1, openP - InStr(inlinePath, ".") - 1)
+            Dim pathMember As String = Mid(inlinePath, dotP + 1)
+            Dim pathIndexText As String = Mid(inlinePath, openP + 1, closeP - openP - 1)
+            If pathRoot <> "" And pathField <> "" And pathMember <> "" And pathIndexText <> "" Then
+                Dim pathIndexName As String = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, pathIndexName, 1, pathIndexText
+                MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+                Dim pathRootType As String, pathElemType As String, pathOffset As Integer, pathSize As Integer, pathErr As String
+                If MIRResolveFieldRootType(ps, wb.argNode, pathRoot, pathRootType) <> 0 AndAlso TypeLayoutResolvePath(ps, pathRootType, pathField & "(0)." & pathMember, pathOffset, pathElemType, pathSize, pathErr) <> 0 Then
+                    Dim pathOuterOffset As Integer, pathOuterType As String, pathOuterSize As Integer
+                    If TypeLayoutResolvePath(ps, pathRootType, pathField & "(0)", pathOuterOffset, pathOuterType, pathOuterSize, pathErr) <> 0 Then
+                        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_INLINE_FIELD_ARRAY_STORE", "", 9, pathRoot, pathIndexName, pathField & "." & pathMember, v, UCase(Trim(pathElemType)), LTrim(Str(pathOffset - pathOuterOffset)), LTrim(Str(pathOuterSize)), "0", "2"
+                        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+                        Return 1
+                    End If
+                End If
+            End If
+        End If
+        Dim propertyStore As Integer = MIRTryEmitPropertySetterCall(ps, wb.argNode, v, module, fnIdx, blkIdx, tempSeed, errText)
+        If propertyStore = 0 Then Return 0
+        If propertyStore > 0 Then Return 1
+        Dim unionStore As Integer = MIRTryEmitUnionFieldStore(ps, wb.argNode, wb.target, v, "=", module, fnIdx, blkIdx, tempSeed, errText)
+        If unionStore = 0 Then Return 0
+        If unionStore > 0 Then Return 1
+        Dim classStore As Integer = MIRTryEmitClassFieldStore(ps, wb.argNode, wb.target, v, module, fnIdx, blkIdx, errText)
+        If classStore = 0 Then Return 0
+        If classStore < 0 Then
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, wb.target, 1, v
+            If Trim(wb.storedType) <> "" Then MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+        End If
+    Case MIR_BYREF_WB_INLINE_FIELD_ARRAY
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_INLINE_FIELD_ARRAY_STORE", "", 9, wb.arrayName, wb.indexName, wb.memberName, v, wb.elemType, LTrim(Str(wb.fieldOffset)), LTrim(Str(wb.fieldSize)), LTrim(Str(wb.inlineLower)), LTrim(Str(wb.inlineCount))
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, wb.storedType
+    End Select
+    Return 1
+End Function
+
+#endif

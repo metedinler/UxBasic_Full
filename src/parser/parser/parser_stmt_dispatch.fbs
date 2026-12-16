@@ -1,4 +1,5 @@
 #include once "parser_namespace_vars.fbs"
+#include once "../../semantic/ast_name_index.fbs"
 Private Function IsProgramStructureDeclKind(ByRef kindText As String) As Integer
     Select Case UCase(kindText)
     Case "MAIN_STMT", "NAMESPACE_STMT", "MODULE_STMT", "USING_STMT", "ALIAS_STMT"
@@ -352,8 +353,8 @@ End Function
 
 Private Function IsDllTypeTokenNode(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
     If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
-    Dim k As String
-    k = UCase(Trim(ps.ast.nodes(nodeIdx).kind))
+    Dim k As Integer
+    k = ps.ast.nodes(nodeIdx).kindId
     Select Case ps.ast.nodes(nodeIdx).kindId
     Case UXB_AST_KIND_KEYWORD_REF, UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER, UXB_AST_KIND_TYPE_REF, UXB_AST_KIND_VAR_REF
         Return 1
@@ -569,13 +570,13 @@ Private Function ValidateCallDllSemanticsForNode(ByRef ps As ParseState, ByVal c
             Dim conventionNode As Integer
             conventionNode = NodeChildAt(ps, callNode, argStartPos)
             If conventionNode <> -1 Then
-                Dim conventionKind As String
+                Dim conventionKind As Integer
                 Dim conventionText As String
-                conventionKind = UCase(Trim(ps.ast.nodes(conventionNode).kind))
+                conventionKind = ps.ast.nodes(conventionNode).kindId
                 conventionText = UCase(Trim(ps.ast.nodes(conventionNode).value))
                 If IsValidDllCallingConventionToken(conventionText) <> 0 Then
                     argStartPos += 1
-                ElseIf conventionKind = "KEYWORD_REF" Or IsKnownUnsupportedDllConvention(conventionText) <> 0 Then
+                ElseIf conventionKind = UXB_AST_KIND_KEYWORD_REF Or IsKnownUnsupportedDllConvention(conventionText) <> 0 Then
                     ps.lastError = "CALL(" & callKind & "): invalid calling convention token: " & conventionText
                     Return 0
                 End If
@@ -643,8 +644,8 @@ End Function
 Private Function ValidateCallDllSemanticsNode(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
     If nodeIdx = -1 Then Return 1
 
-    Dim callNodeKind As String
-    callNodeKind = UCase(Trim(ps.ast.nodes(nodeIdx).kind))
+    Dim callNodeKind As Integer
+    callNodeKind = ps.ast.nodes(nodeIdx).kindId
     Select Case ps.ast.nodes(nodeIdx).kindId
     Case UXB_AST_KIND_CALL_STMT, UXB_AST_KIND_CALL_EXPR, UXB_AST_KIND_CALL, UXB_AST_KIND_CALL_DLL_STMT, UXB_AST_KIND_CALL_API_STMT
         If ValidateCallDllSemanticsForNode(ps, nodeIdx) = 0 Then Return 0
@@ -928,10 +929,23 @@ Private Function UXBParserConstVisibleForNode(ByRef ps As ParseState, ByVal node
     If wanted = "" Then Return 0
 
     Dim targetOwner As Integer = UXBParserConstScopeOwner(ps, nodeIdx)
-    Dim i As Integer
-    For i = 0 To ps.ast.count - 1
-        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CONST_DECL Then Continue For
-        If UCase(Trim(ps.ast.nodes(i).value)) <> wanted Then Continue For
+    ' S-766: adaylar ad dizininin sabit grubundan (1) gelir, bastan sona -- eski tam taramayla ayni sira ve
+    ' ayni tur/ad denetimi; dizin kullanilamazsa eski tarama.
+    Dim useIndex As Integer = UXBAstNameIndexEnsure(ps)
+    Dim e As Integer = -1
+    If useIndex <> 0 Then e = UXBAstNameIndexFirst(1, wanted)
+    Dim i As Integer = -1
+    Do
+        If useIndex <> 0 Then
+            If e = -1 Then Exit Do
+            i = UXBAstNameIndexNode(e)
+            e = UXBAstNameIndexNext(e)
+        Else
+            i += 1
+            If i >= ps.ast.count Then Exit Do
+        End If
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CONST_DECL Then Continue Do
+        If UCase(Trim(ps.ast.nodes(i).value)) <> wanted Then Continue Do
 
         Dim constOwner As Integer = UXBParserConstScopeOwner(ps, i)
         If constOwner = targetOwner Then Return 1
@@ -958,7 +972,7 @@ Private Function UXBParserConstVisibleForNode(ByRef ps As ParseState, ByVal node
             Loop
             If shadowed = 0 And walkOwner = constOwner Then Return 1
         End If
-    Next i
+    Loop
     Return 0
 End Function
 
@@ -980,6 +994,27 @@ Private Function UXBParserFindRoutineForCall(ByRef ps As ParseState, ByRef callN
     If wanted = "" Or InStr(wanted, ".") > 0 Then Return -1
 
     Dim i As Integer
+    If UXBAstNameIndexEnsure(ps) <> 0 Then
+        ' S-766: SUB (grup 6) ve FUNCTION (grup 3) adaylarindan kosulu saglayan en kucuk dugum = eski taramanin
+        ' ilk eslesmesi.
+        Dim best As Integer = -1
+        Dim grp As Integer
+        For grp = 0 To 1
+            Dim e As Integer = UXBAstNameIndexFirst(IIf(grp = 0, 6, 3), wanted)
+            Do While e <> -1
+                i = UXBAstNameIndexNode(e)
+                e = UXBAstNameIndexNext(e)
+                Select Case UCase(Trim(ps.ast.nodes(i).kind))
+                Case "SUB_STMT", "FUNCTION_STMT", "DECLARE_SUB_STMT", "DECLARE_FUNCTION_STMT"
+                    If UCase(Trim(ps.ast.nodes(i).value)) = wanted Then
+                        If best = -1 OrElse i < best Then best = i
+                        Exit Do
+                    End If
+                End Select
+            Loop
+        Next grp
+        Return best
+    End If
     For i = 0 To ps.ast.count - 1
         Select Case ps.ast.nodes(i).kindId
         Case UXB_AST_KIND_SUB_STMT, UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_DECLARE_SUB_STMT, UXB_AST_KIND_DECLARE_FUNCTION_STMT
@@ -1000,8 +1035,8 @@ Private Function UXBParserCheckConstWriteNode(ByRef ps As ParseState, ByVal node
     End Select
 
     If lhs <> -1 Then
-        Dim lhsKind As String = UCase(Trim(ps.ast.nodes(lhs).kind))
-        If lhsKind = "IDENT" Or lhsKind = "IDENTIFIER" Or lhsKind = "KEYWORD_REF" Then
+        Dim lhsKind As Integer = ps.ast.nodes(lhs).kindId
+        If lhsKind = UXB_AST_KIND_IDENTIFIER Or lhsKind = UXB_AST_KIND_LONG_IDENTIFIER Or lhsKind = UXB_AST_KIND_KEYWORD_REF Then
             Dim lhsName As String = Trim(ps.ast.nodes(lhs).value)
             If UXBParserConstVisibleForNode(ps, nodeIdx, lhsName) <> 0 Then
                 ps.lastError = "UXB_CONST_ASSIGNMENT: cannot assign to CONST " & lhsName
@@ -1024,8 +1059,8 @@ Private Function UXBParserCheckConstWriteNode(ByRef ps As ParseState, ByVal node
                     paramNode = UXBParserRoutineParamAt(ps, routineIdx, argIndex)
                     If paramNode = -1 Then Exit Do
                     If UCase(Trim(ps.ast.nodes(paramNode).op)) = "BYREF" Then
-                        Dim argKind As String = UCase(Trim(ps.ast.nodes(argNode).kind))
-                        If argKind = "IDENT" Or argKind = "IDENTIFIER" Or argKind = "KEYWORD_REF" Then
+                        Dim argKind As Integer = ps.ast.nodes(argNode).kindId
+                        If argKind = UXB_AST_KIND_IDENTIFIER Or argKind = UXB_AST_KIND_LONG_IDENTIFIER Or argKind = UXB_AST_KIND_KEYWORD_REF Then
                             Dim argName As String = Trim(ps.ast.nodes(argNode).value)
                             If UXBParserConstVisibleForNode(ps, nodeIdx, argName) <> 0 Then
                                 ps.lastError = "UXB_CONST_ASSIGNMENT: cannot pass CONST " & argName & " to BYREF parameter"
@@ -1062,6 +1097,7 @@ Private Function ValidateConstWritesSemanticsNode(ByRef ps As ParseState, ByVal 
 End Function
 
 Private Function ValidateConstWritesSemantics(ByRef ps As ParseState) As Integer
+    gUxbAstEpoch += 1   ' S-766: onceki dogrulamalarin olasi yeniden adlandirmalarina karsi ad dizini taze kurulur
     If ps.rootNode = -1 Then Return 1
     Return ValidateConstWritesSemanticsNode(ps, ps.rootNode)
 End Function
@@ -1462,6 +1498,7 @@ Function ParseProgram(ByRef ps As ParseState) As Integer
     ' S-162: NAMESPACE degiskenleri tek nitelikli depo adi (NS.NV) alir -- tum katmanlardan once.
     vres = NormalizeNamespaceVariables(ps)
     If vres = 0 Then Return 0
+    gUxbAstEpoch += 1   ' S-766: adlar degisti; ad dizini (ast_name_index.fbs) tur yerlesiminden once taze kurulur
 
     vres = BuildTypeLayoutTable(ps)
     ParserDiag ps, "[PDBG] BuildTypeLayoutTable result=" & Str(vres)

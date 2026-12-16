@@ -1,0 +1,254 @@
+#ifndef UXB_MIR_LOWER_CATCH_FBS
+#define UXB_MIR_LOWER_CATCH_FBS
+
+#include once "../mir/mir_exc_fields.fbs"
+
+' ===========================================================================
+' S-732: CATCH degiskenleri (`CATCH hata` bayragi ve on `__ERR_*` degiskeni) MIR indirgemesi.
+' Tablo ve tasima kurali: src/mir/mir_exc_fields.fbs.
+'
+'   THROW/ASSERT:   program `__ERR_*` kullaniyorsa, kullanilan her alan icin
+'                       STORE_VAR __mir_exc_info_<alan>, <deger>
+'                   (yer bilgisi derleme aninda sabittir: satir, sutun, rutin; yuk tipi
+'                   derleme aninda bilinir: metin / tamsayi / kayan).
+'   CATCH girisi:   t = LOAD_VAR __mir_exc_info_<alan> ; STORE_VAR __ERR_<ALAN>, t
+'                   ve `CATCH hata` icin STORE_VAR hata, 1.
+' Alanlar MIR modulunde TIPLI program-geneli degiskendir (I64 / STRING); boylece yorumlayici,
+' JS ve WASM bunlari rutin sinirinin otesinde mevcut global mekanizmayla paylasir. Native
+' motor ayni adlari is parcacigina ozel calisma zamani alanlarina baglar (mir_x64_codegen).
+' Referans anlamlar AST yorumlayicisindadir: ExecExceptionRaise / ExecExceptionPublishCatchVars.
+' ===========================================================================
+
+Dim Shared gMirErrInfoUsed(1 To UXB_EXC_FIELD_COUNT) As Integer
+Dim Shared gMirErrThrownUsed As Integer
+Dim Shared gMirProgramUsesErrInfo As Integer
+
+' Programda adi gecen `__ERR_*` degiskenlerini toplar ve ilgili tasima alanlarini modul
+' degiskeni olarak kaydeder. Kullanilmayan alan icin hicbir talimat uretilmez.
+Private Sub MIRCatchInfoResetForModule(ByRef ps As ParseState, ByRef module As MIRModule)
+    Dim fieldId As Integer
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        gMirErrInfoUsed(fieldId) = 0
+    Next fieldId
+    gMirErrThrownUsed = 0
+    gMirProgramUsesErrInfo = 0
+
+    Dim nodePos As Integer
+    For nodePos = 0 To ps.ast.count - 1
+        Dim nodeValue As String = UCase(Trim(ps.ast.nodes(nodePos).value))
+        If Left(nodeValue, 6) <> "__ERR_" Then Continue For
+        If nodeValue = "__ERR_THROWN" Then
+            gMirErrThrownUsed = 1
+            gMirProgramUsesErrInfo = 1
+            Continue For
+        End If
+        fieldId = UXBExcFieldFromSpecialName(nodeValue)
+        If fieldId <> UXB_EXC_FIELD_NONE Then
+            gMirErrInfoUsed(fieldId) = 1
+            gMirProgramUsesErrInfo = 1
+        End If
+    Next nodePos
+
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        If gMirErrInfoUsed(fieldId) = 0 Then Continue For
+        MIRRegisterGlobal module, UXBExcFieldMirName(fieldId), IIf(UXBExcFieldIsText(fieldId) <> 0, "STRING", "I64"), 0
+    Next fieldId
+End Sub
+
+' 0 = tamsayi/mantiksal, 1 = metin, 2 = kayan nokta (AST: INTEGER / STRING / FLOAT).
+Private Function MIRCatchPayloadKind(ByRef typeRaw As String) As Integer
+    If UXBStep3TypeIsString(typeRaw) <> 0 Then Return 1
+    If UXBStep3TypeIsFloat(typeRaw) <> 0 Then Return 2
+    Return 0
+End Function
+
+Private Sub MIRCatchStoreName(ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByVal fieldId As Integer, ByRef valueName As String)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, UXBExcFieldMirName(fieldId), 1, valueName
+End Sub
+
+Private Sub MIRCatchStoreConstInt(ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer, ByVal fieldId As Integer, ByVal numberValue As LongInt)
+    Dim constName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, constName, 1, LTrim(Str(numberValue))
+    MIRCatchStoreName module, fnIdx, blkIdx, fieldId, constName
+End Sub
+
+Private Sub MIRCatchStoreConstText(ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer, ByVal fieldId As Integer, ByRef literalText As String)
+    Dim constName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, constName, 1, Chr(34) & literalText & Chr(34)
+    MIRCatchStoreName module, fnIdx, blkIdx, fieldId, constName
+End Sub
+
+' AST ExecExceptionRaise: ana programda rutin adi bos, rutinde buyuk harfli rutin adi.
+Private Function MIRCatchRoutineName(ByRef module As MIRModule, ByVal fnIdx As Integer) As String
+    Dim routineText As String = UCase(Trim(module.functions(fnIdx).name))
+    If routineText = "MAIN" Then Return ""
+    Return routineText
+End Function
+
+' THROW noktasi. payloadName = THROW ifadesinin degeri; payloadKind = MIRCatchPayloadKind.
+Private Sub MIRCatchEmitThrowInfo(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal payloadKind As Integer, ByRef payloadName As String, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer)
+    If gMirProgramUsesErrInfo = 0 Then Exit Sub
+
+    ' Sayisal yuk: kayan deger sifira dogru kirpilarak tamsayiya cevrilir (AST: Fix).
+    Dim integerName As String = payloadName
+    If payloadKind = 2 Then
+        integerName = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CAST, integerName, 1, payloadName
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+    End If
+
+    ' Yukun metin karsiligi (MESSAGE ve VALUE_TEXT icin); yalniz gerekirse uretilir.
+    Dim textName As String = payloadName
+    If payloadKind <> 1 AndAlso (gMirErrInfoUsed(UXB_EXC_FIELD_MESSAGE) <> 0 Or gMirErrInfoUsed(UXB_EXC_FIELD_VALUE_TEXT) <> 0) Then
+        textName = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, textName, 2, "STR", payloadName
+    End If
+
+    Dim fieldId As Integer
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        If gMirErrInfoUsed(fieldId) = 0 Then Continue For
+        Select Case fieldId
+        Case UXB_EXC_FIELD_CODE
+            If payloadKind = 1 Then
+                MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, UXB_EXC_CODE_THROW
+            Else
+                MIRCatchStoreName module, fnIdx, blkIdx, fieldId, integerName
+            End If
+        Case UXB_EXC_FIELD_LINE
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, ps.ast.nodes(stmtIdx).lineNo
+        Case UXB_EXC_FIELD_COL
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, ps.ast.nodes(stmtIdx).colNo
+        Case UXB_EXC_FIELD_VALUE
+            If payloadKind = 1 Then
+                ' AST: ExecValueToInteger(metin) = ValInt(metin).
+                Dim valName As String = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, valName, 2, "VAL", payloadName
+                MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "F64"
+                Dim valAsInteger As String = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CAST, valAsInteger, 1, valName
+                MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+                MIRCatchStoreName module, fnIdx, blkIdx, fieldId, valAsInteger
+            Else
+                MIRCatchStoreName module, fnIdx, blkIdx, fieldId, integerName
+            End If
+        Case UXB_EXC_FIELD_IS_STRING
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, IIf(payloadKind = 1, 1, 0)
+        Case UXB_EXC_FIELD_KIND
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, "THROW"
+        Case UXB_EXC_FIELD_MESSAGE
+            Dim prefixName As String = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, prefixName, 1, Chr(34) & "THROW " & Chr(34)
+            Dim messageName As String = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, messageName, 2, prefixName, textName
+            ' The ADD result is string concatenation even when the payload was numeric.
+            ' Keep the explicit MIR type so JS/WASM do not infer an integer carrier for
+            ' the ERROR.Message temporary (which caused BigInt/NaN and i64/i32 failures).
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+            MIRCatchStoreName module, fnIdx, blkIdx, fieldId, messageName
+        Case UXB_EXC_FIELD_ROUTINE
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, MIRCatchRoutineName(module, fnIdx)
+        Case UXB_EXC_FIELD_VALUE_TYPE
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, IIf(payloadKind = 1, "STRING", IIf(payloadKind = 2, "FLOAT", "INTEGER"))
+        Case UXB_EXC_FIELD_VALUE_TEXT
+            MIRCatchStoreName module, fnIdx, blkIdx, fieldId, textName
+        End Select
+    Next fieldId
+End Sub
+
+' ASSERT noktasi. AST: kod 1002, yuk = kosulun degeri (basarisiz kosul: 0), mesaj
+' "ASSERT failed" ya da "ASSERT failed: <kullanici mesaji>". messageName bos = kullanici mesaji yok;
+' messageKind = kullanici mesaji ifadesinin MIRCatchPayloadKind degeri.
+Private Sub MIRCatchEmitAssertInfo(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByRef messageName As String, ByVal messageKind As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer)
+    If gMirProgramUsesErrInfo = 0 Then Exit Sub
+
+    Dim fieldId As Integer
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        If gMirErrInfoUsed(fieldId) = 0 Then Continue For
+        Select Case fieldId
+        Case UXB_EXC_FIELD_CODE
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, UXB_EXC_CODE_ASSERT
+        Case UXB_EXC_FIELD_LINE
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, ps.ast.nodes(stmtIdx).lineNo
+        Case UXB_EXC_FIELD_COL
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, ps.ast.nodes(stmtIdx).colNo
+        Case UXB_EXC_FIELD_VALUE, UXB_EXC_FIELD_IS_STRING
+            MIRCatchStoreConstInt module, fnIdx, blkIdx, tempSeed, fieldId, 0
+        Case UXB_EXC_FIELD_KIND
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, "ASSERT"
+        Case UXB_EXC_FIELD_MESSAGE
+            If messageName = "" Then
+                MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, "ASSERT failed"
+            Else
+                Dim userText As String = messageName
+                If messageKind <> 1 Then
+                    userText = MIRNextTemp(tempSeed)
+                    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, userText, 2, "STR", messageName
+                End If
+                Dim assertPrefix As String = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, assertPrefix, 1, Chr(34) & "ASSERT failed: " & Chr(34)
+                Dim assertMessage As String = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, assertMessage, 2, assertPrefix, userText
+                MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+                MIRCatchStoreName module, fnIdx, blkIdx, fieldId, assertMessage
+            End If
+        Case UXB_EXC_FIELD_ROUTINE
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, MIRCatchRoutineName(module, fnIdx)
+        Case UXB_EXC_FIELD_VALUE_TYPE
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, "INTEGER"
+        Case UXB_EXC_FIELD_VALUE_TEXT
+            MIRCatchStoreConstText module, fnIdx, blkIdx, tempSeed, fieldId, "0"
+        End Select
+    Next fieldId
+End Sub
+
+' S-734 (MIR yolu): FINALLY girisinde bekleyen istisnanin bilgi alanlari saklanir ve FINALLY normal bittiginde geri
+' yuklenir. FINALLY icindeki baska bir THROW/CATCH (ic ice gorev, cagrilan rutin) alanlari ezse bile dis istisnanin
+' CATCH'i kendi `__ERR_*` degerlerini gorur (AST: durum FINALLY boyunca korunur). Kullanilmayan alanlar icin kod uretmez.
+Private Sub MIRCatchSavePendingInfo(ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer, savedNames() As String)
+    Dim fieldId As Integer
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        savedNames(fieldId) = ""
+        If gMirErrInfoUsed(fieldId) = 0 Then Continue For
+        savedNames(fieldId) = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, savedNames(fieldId), 1, UXBExcFieldMirName(fieldId)
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, IIf(UXBExcFieldIsText(fieldId) <> 0, "STRING", "I64")
+    Next fieldId
+End Sub
+
+Private Sub MIRCatchRestorePendingInfo(ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, savedNames() As String)
+    Dim fieldId As Integer
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        If savedNames(fieldId) = "" Then Continue For
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, UXBExcFieldMirName(fieldId), 1, savedNames(fieldId)
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, IIf(UXBExcFieldIsText(fieldId) <> 0, "STRING", "I64")
+    Next fieldId
+End Sub
+
+' CATCH girisi: bayrak degiskeni ve programda kullanilan `__ERR_*` degiskenleri.
+Private Sub MIRCatchPublishVars(ByRef ps As ParseState, ByVal catchNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer)
+    Dim catchName As String = Trim(ps.ast.nodes(catchNode).value)
+    If catchName <> "" Then
+        Dim flagName As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, flagName, 1, "1"
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, catchName, 1, flagName
+    End If
+    If gMirErrThrownUsed <> 0 Then
+        Dim thrownName As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, thrownName, 1, "1"
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, "__ERR_THROWN", 1, thrownName
+    End If
+    Dim fieldId As Integer
+    For fieldId = 1 To UXB_EXC_FIELD_COUNT
+        If gMirErrInfoUsed(fieldId) = 0 Then Continue For
+        Dim loadedName As String = MIRNextTemp(tempSeed)
+        ' Tur acik yazilir: statik tipli motorlar (WASM) alanin metin mi sayi mi oldugunu, alani yazan THROW
+        ' baska rutinde olsa bile, buradan bilir (aksi halde PRINT __ERR_MESSAGE sayi yazdirir).
+        Dim fieldTypeName As String = IIf(UXBExcFieldIsText(fieldId) <> 0, "STRING", "I64")
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, loadedName, 1, UXBExcFieldMirName(fieldId)
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, fieldTypeName
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, UXBExcFieldSpecialName(fieldId), 1, loadedName
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, fieldTypeName
+    Next fieldId
+End Sub
+
+#endif

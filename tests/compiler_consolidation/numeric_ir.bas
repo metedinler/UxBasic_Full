@@ -57,4 +57,20 @@ If canonical.result <> "r2" OrElse canonical.srcLoc.colNo <> 9 Then End 22
 If UXBJSOpcodeId(UXB_OPID_MIR_ADD) <> UXB_OPID_ADD Then End 23
 If UXBWasmOpcodeId(UXB_OPID_MIR_ITER_NEXT) <> UXB_OPID_ITER_NEXT Then End 24
 If UXBX64OpcodeId(UXB_OPID_MIR_LOAD_CONST) <> UXB_OPID_LOAD_CONST Then End 25
+For i As Integer = 1 To UXB_TID_LAYOUT_MISSING
+    Dim typeText As String = UXBMIRTypeNameFromId(i)
+    raw.resultType = typeText
+    raw.operandTypes(15) = typeText
+    canonical = raw
+    If canonical.resultTypeId <> i OrElse canonical.operandTypeIds(15) <> i Then End 26
+    If canonical.operandTypes(15) <> typeText OrElse canonical.resultType <> typeText Then End 27
+Next
+raw.resultType = "INTEGER"
+raw.operandTypes(0) = "PTR TO I32"
+raw.operandTypes(1) = "Tür.Point"
+If raw.resultTypeId <> UXB_TID_I32 OrElse raw.resultType <> "INTEGER" Then End 28
+If raw.operandTypeIds(0) <> UXB_TID_PTR OrElse raw.operandTypes(0) <> "PTR TO I32" Then End 29
+If raw.operandTypeIds(1) <> UXB_TID_NAMED OrElse raw.operandTypes(1) <> "Tür.Point" Then End 30
+If UXBMIRTypeIdKnown(UXB_TID_ERROR) OrElse UXBMIRTypeIdKnown(UXB_TID_UNKNOWN) Then End 31
+If UXBMIRTypeIdKnown(UXBMIRTypeId("TYPE_NOT_A_CARRIER")) Then End 32
 Print "AST"; UXB_AST_KIND_COUNT - 1; " MIR"; UXB_OPID_MAX

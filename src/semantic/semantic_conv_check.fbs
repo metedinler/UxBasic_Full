@@ -1,0 +1,116 @@
+#ifndef UXB_SEMANTIC_CONV_CHECK_FBS
+#define UXB_SEMANTIC_CONV_CHECK_FBS
+
+#include once "../common/uxb_error_codes.fbs"
+
+' ===========================================================================
+' TIP-P4b: kayan -> tamsayi acik donusumlerinin hata sozlesmesi (K-F).
+' Tasarim: doc/tasarim/UXB_TIP_P2_P6_TASARIM_VE_UYGULAMA_PLANI_20261118.md, bolum 4.
+'
+'   CINT CLNG (yuvarlama) FIX I8..U64 (kirpma) INT (taban) -- arguman F32/F64 ise:
+'     NaN / +-INF            -> THROW 6104 (CONV_NAN)
+'     sonlu, hedef disi       -> THROW 6106 (CONV_RANGE)
+'     aksi halde              -> motorun mevcut donusumu (sonuc degismez)
+' Indirgeme: cagri adi _UXB_CV_<AD> olur; yardimci uretilmis uXBasic'tir (SemGeneratedRoutinesAppend),
+' alti motor yeni opcode ogrenmez. Tamsayi argumanli cagrilara dokunulmaz (ek maliyet yok).
+' Sinirlar F64'te tam temsil edilir (2^31, 2^63, 2^64 ve +-0.5 kaydirmalari); 64 bit icin
+' lo-1 / lo-0.5 F64'te -2^63'e yuvarlandigindan alt sinir "x < -2^63" olarak yazilir.
+' ===========================================================================
+
+Private Function SemCvTarget(ByRef nameUpper As String) As String
+    Select Case nameUpper
+    Case "CINT", "CLNG", "FIX", "INT": Return "I32"
+    Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64": Return nameUpper
+    End Select
+    Return ""
+End Function
+
+' R = en yakina yuvarlama, T = sifira dogru kirpma, F = taban
+Private Function SemCvMode(ByRef nameUpper As String) As String
+    Select Case nameUpper
+    Case "CINT", "CLNG": Return "R"
+    Case "INT": Return "F"
+    End Select
+    Return "T"
+End Function
+
+' Hedef tipin [lo, hi] araligi icin F64 ondalik sinir metinleri (tam temsil edilir).
+Private Sub SemCvBounds(ByRef t As String, ByRef mode As String, ByRef rejectBelow As String, ByRef rejectAtOrAbove As String, ByRef belowOp As String)
+    Dim w As Integer = UXBTipNIntWidth(t)
+    Dim signed As Integer = UXBTipNIntSigned(t)
+    Dim hiPlus1 As String   ' hi + 1 = 2^(w-1) ya da 2^w
+    Dim loText As String    ' lo
+    Select Case w
+    Case 8: hiPlus1 = IIf(signed, "128", "256"): loText = IIf(signed, "-128", "0")
+    Case 16: hiPlus1 = IIf(signed, "32768", "65536"): loText = IIf(signed, "-32768", "0")
+    Case 32: hiPlus1 = IIf(signed, "2147483648", "4294967296"): loText = IIf(signed, "-2147483648", "0")
+    Case Else: hiPlus1 = IIf(signed, "9223372036854775808", "18446744073709551616"): loText = IIf(signed, "-9223372036854775808", "0")
+    End Select
+    Select Case mode
+    Case "R"   ' gecerli: lo-0.5 <= x < hi+0.5
+        rejectAtOrAbove = hiPlus1 & ".0 - 0.5"
+        rejectBelow = loText & ".0 - 0.5"
+        belowOp = "<"
+    Case "F"   ' gecerli: lo <= x < hi+1
+        rejectAtOrAbove = hiPlus1 & ".0"
+        rejectBelow = loText & ".0"
+        belowOp = "<"
+    Case Else  ' T, gecerli: lo-1 < x < hi+1
+        rejectAtOrAbove = hiPlus1 & ".0"
+        rejectBelow = loText & ".0 - 1.0"
+        belowOp = "<="
+    End Select
+    If w = 64 Then
+        ' 2^63 +- 0.5/1 F64'te temsil edilmez: sinir 2^63 (ust) ve -2^63 (alt) olur
+        rejectAtOrAbove = hiPlus1 & ".0"
+        If signed Then
+            rejectBelow = loText & ".0"
+            belowOp = "<"
+        End If
+    End If
+End Sub
+
+Private Function SemCvHelperCode(ByRef nameUpper As String) As String
+    Dim t As String = SemCvTarget(nameUpper)
+    Dim mode As String = SemCvMode(nameUpper)
+    Dim below As String, above As String, belowOp As String
+    SemCvBounds t, mode, below, above, belowOp
+    Dim nl As String = Chr(10)
+    Dim s As String = "FUNCTION _UXB_CV_" & nameUpper & "(x AS F64) AS " & t & nl
+    s &= "IF ISNAN(x) OR ISINF(x) THEN THROW " & LTrim(Str(UXB_ERR_CONV_NAN)) & nl
+    s &= "IF x " & belowOp & " (" & below & ") OR x >= (" & above & ") THEN THROW " & LTrim(Str(UXB_ERR_CONV_RANGE)) & nl
+    s &= "RETURN " & nameUpper & "(x)" & nl
+    s &= "END FUNCTION" & nl
+    Return s
+End Function
+
+Private Function SemNormalizeConvChecks(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim names(1 To 12) As String = {"CINT", "CLNG", "FIX", "INT", "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64"}
+    Dim need(1 To 12) As Byte
+    Dim used As Integer = 0
+    Dim originalCount As Integer = ps.ast.count
+    For i As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR Then Continue For
+        If Trim(ps.ast.nodes(i).op) <> "" Then Continue For
+        Dim nm As String = UCase(Trim(ps.ast.nodes(i).value))
+        If SemCvTarget(nm) = "" Then Continue For
+        Dim arg As Integer = ps.ast.nodes(i).firstChild
+        If arg < 0 OrElse ps.ast.nodes(arg).nextSibling >= 0 Then Continue For
+        If SemTnFindRoutine(ps, nm) >= 0 Then Continue For      ' kullanici ayni adla rutin tanimlamis
+        Dim baseT As String
+        If SemTnPlainClass(ps, arg, baseT) <> "FLOAT" Then Continue For
+        ps.ast.nodes(i).value = "_UXB_CV_" & nm
+        For j As Integer = 1 To 12
+            If names(j) = nm Then need(j) = 1: Exit For
+        Next j
+        used = 1
+    Next i
+    If used = 0 Then Return 1
+    Dim code As String = ""
+    For j As Integer = 1 To 12
+        If need(j) <> 0 Then code &= SemCvHelperCode(names(j))
+    Next j
+    Return SemGeneratedRoutinesAppend(ps, code, "CONV", errText)
+End Function
+
+#endif

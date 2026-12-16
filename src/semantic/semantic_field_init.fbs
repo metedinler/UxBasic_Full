@@ -1,0 +1,504 @@
+#ifndef UXB_SEMANTIC_FIELD_INIT_FBS
+#define UXB_SEMANTIC_FIELD_INIT_FBS
+
+' ===========================================================================
+' Alan ilk degeri (Mete 2026-11-23, karar 1-A):  TYPE/STRUCT/CLASS alani  `ad AS T = sabit`
+'
+' Sozlesme
+'   * Ilk deger DERLEME ZAMANI SABITIDIR: sayi/metin/BOOLEAN sabiti, CONST adi, ENUM ogesi ve bunlarin
+'     tekli/ikili islemleri. Degilse UXB_FIELD_INIT_NOT_CONST (derleme hatasi). Atama kurallari DIM ile
+'     aynidir (ornegin F64 sabit -> I64 alan acik donusum ister).
+'   * STATIC sinif alani: program basinda BIR KEZ kurulur (BSS U026 ile ayni model: kalici hucre, cagri
+'     basina yeniden kurulum yok).
+'   * Ornek alani (CLASS): her kurucunun basinda, taban kurucu cagrisindan (SUPER.CONSTRUCTOR) hemen sonra,
+'     kullanici govdesinden once. Kurucusu olmayan sinifa bos parametresiz kurucu verilir (taban zinciri
+'     semantic_base_ctor.fbs'te kurulur).
+'   * Kayit (TYPE/STRUCT): kaydi sifirdan ureten her bildirimden hemen sonra -- DIM x AS T, DIM a(..) AS T
+'     (tum ogeler), REDIM a(..) (tum ogeler), STATIC yerel kayit (bir kez; statik genel bildirimin ardindan),
+'     ic ice kayit alanlari ozyinelemeli (x.ic.alan). Parametreler, butun-kayit atamasi ve ilk degerli DIM
+'     (DIM x AS T = y) kopyadir; varsayilan uygulanmaz.
+'   * Acik ret (sessiz eksik yok): UNION alani ilk degeri, dizi alani ilk degeri (ayristirici), ic ice kayit
+'     DIZI alani varsayilanli tur tasiyorsa, REDIM PRESERVE varsayilanli kayit dizisi, STATIC kayit alani.
+'
+' Indirgeme motorlardan once ve TEK yerde yapilir; motorlar yeni bir sey ogrenmez. Uretilen deyimler dilde
+' yazilip ayristirilir (SemVcGraft), sabit ifade yer tutucusu (_UXB_FI_V<k>) yerinde ozgun ifadenin
+' kopyasiyla degistirilir: sabitin yazimi metne cevrilmez, kaynak dugum aynen tasinir.
+' Gizli tahsis yok: kayit basina sabit sayida atama; dizi icin oge basina ayni atamalar (aciktir).
+' ===========================================================================
+
+Type SemFiEntry
+    ownerType As String     ' TYPE/CLASS adi (UCASE)
+    fieldName As String     ' alan adi (UCASE)
+    initExpr As Integer     ' sabit ifade koku
+    isStatic As Integer
+    isClass As Integer
+End Type
+
+Dim Shared gSemFiEntries() As SemFiEntry
+Dim Shared gSemFiCount As Integer
+Dim Shared gSemFiPh() As Integer          ' yer tutucu k -> initExpr
+Dim Shared gSemFiPhCount As Integer
+Dim Shared gSemFiSeq As Integer
+' Alt cizgiyle baslayan uretilmis adlar (ornegin statik yerel _UXB_STATIC_*) deyim basinda ayristirilamaz
+' ("underscore commands are disabled"): kodda takma ad yazilir, asilan dugumlerde gercek ada cevrilir.
+Dim Shared gSemFiAliasFrom() As String
+Dim Shared gSemFiAliasTo() As String
+Dim Shared gSemFiAliasCount As Integer
+
+Private Function SemFiCodeName(ByRef realName As String) As String
+    If Left(Trim(realName), 1) <> "_" Then Return realName
+    For i As Integer = 0 To gSemFiAliasCount - 1
+        If gSemFiAliasTo(i) = realName Then Return gSemFiAliasFrom(i)
+    Next i
+    If gSemFiAliasCount > UBound(gSemFiAliasFrom) Then
+        ReDim Preserve gSemFiAliasFrom(gSemFiAliasCount * 2 + 4)
+        ReDim Preserve gSemFiAliasTo(gSemFiAliasCount * 2 + 4)
+    End If
+    gSemFiAliasFrom(gSemFiAliasCount) = "UXBFIALIAS" & LTrim(Str(gSemFiAliasCount))
+    gSemFiAliasTo(gSemFiAliasCount) = realName
+    gSemFiAliasCount += 1
+    Return gSemFiAliasFrom(gSemFiAliasCount - 1)
+End Function
+
+Private Function SemFiWhere(ByRef ps As ParseState, ByVal node As Integer) As String
+    Return " (satir " & LTrim(Str(ps.ast.nodes(node).lineNo)) & ")"
+End Function
+
+Private Function SemFiIsConstName(ByRef ps As ParseState, ByRef nameUpper As String) As Integer
+    For i As Integer = 0 To ps.ast.count - 1
+        If ps.ast.nodes(i).kindId = UXB_AST_KIND_CONST_DECL AndAlso UCase(Trim(ps.ast.nodes(i).value)) = nameUpper Then Return 1
+    Next i
+    Return 0
+End Function
+
+Private Function SemFiIsEnumName(ByRef ps As ParseState, ByRef nameUpper As String) As Integer
+    For i As Integer = 0 To ps.ast.count - 1
+        If ps.ast.nodes(i).kindId = UXB_AST_KIND_ENUM_STMT AndAlso UCase(Trim(ps.ast.nodes(i).value)) = nameUpper Then Return 1
+    Next i
+    Return 0
+End Function
+
+Private Function SemFiIsConstExpr(ByRef ps As ParseState, ByVal node As Integer) As Integer
+    If node < 0 Then Return 0
+    Select Case UCase(Trim(ps.ast.nodes(node).kind))
+    Case "NUMBER", "STRING", "BOOLEAN"
+        Return 1
+    Case "IDENT", "IDENTIFIER"
+        Dim nm As String = UCase(Trim(ps.ast.nodes(node).value))
+        If nm = "TRUE" Or nm = "FALSE" Then Return 1
+        Return SemFiIsConstName(ps, nm)
+    Case "FIELD_EXPR"
+        Dim recv As Integer = ps.ast.nodes(node).left
+        If recv < 0 Then Return 0
+        Dim rk As Integer = ps.ast.nodes(recv).kindId
+        If rk <> UXB_AST_KIND_IDENTIFIER And rk <> UXB_AST_KIND_LONG_IDENTIFIER Then Return 0
+        Return SemFiIsEnumName(ps, UCase(Trim(ps.ast.nodes(recv).value)))
+    Case "UNARY"
+        Return SemFiIsConstExpr(ps, ps.ast.nodes(node).left)
+    Case "BINARY"
+        If SemFiIsConstExpr(ps, ps.ast.nodes(node).left) = 0 Then Return 0
+        Return SemFiIsConstExpr(ps, ps.ast.nodes(node).right)
+    End Select
+    Return 0
+End Function
+
+Private Function SemFiTypeOfField(ByRef ps As ParseState, ByVal fieldNode As Integer) As String
+    Dim ch As Integer = ps.ast.nodes(fieldNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_TYPE_REF Then Return UCase(Trim(ps.ast.nodes(ch).value))
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return ""
+End Function
+
+Private Function SemFiFieldIsArray(ByRef ps As ParseState, ByVal fieldNode As Integer) As Integer
+    Dim ch As Integer = ps.ast.nodes(fieldNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_DIM_BOUNDS Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
+Private Function SemFiFieldIsStatic(ByRef ps As ParseState, ByVal fieldNode As Integer) As Integer
+    Dim ch As Integer = ps.ast.nodes(fieldNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_CLASS_FIELD_FLAG AndAlso UCase(Trim(ps.ast.nodes(ch).value)) = "STATIC" Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
+Private Function SemFiFind(ByRef ownerType As String, ByRef fieldName As String) As Integer
+    For i As Integer = 0 To gSemFiCount - 1
+        If gSemFiEntries(i).ownerType = ownerType AndAlso gSemFiEntries(i).fieldName = fieldName Then Return i
+    Next i
+    Return -1
+End Function
+
+' Kayit turu (dogrudan ya da ic ice) varsayilan tasiyor mu. depth: dongusel tur korumasi.
+Private Function SemFiRecordHasInits(ByRef ps As ParseState, ByRef recType As String, ByVal depth As Integer) As Integer
+    If depth > 64 Then Return 0
+    Dim recNode As Integer = SemVcFindRecord(ps, recType)
+    If recNode < 0 Then Return 0
+    Dim t As String = UCase(Trim(ps.ast.nodes(recNode).value))
+    Dim f As Integer = ps.ast.nodes(recNode).firstChild
+    Do While f <> -1
+        If ps.ast.nodes(f).kindId = UXB_AST_KIND_TYPE_FIELD Then
+            If SemFiFind(t, UCase(Trim(ps.ast.nodes(f).value))) >= 0 Then Return 1
+            If SemFiRecordHasInits(ps, SemFiTypeOfField(ps, f), depth + 1) <> 0 Then Return 1
+        End If
+        f = ps.ast.nodes(f).nextSibling
+    Loop
+    Return 0
+End Function
+
+Private Function SemFiPlaceholder(ByVal initExpr As Integer) As String
+    If gSemFiPhCount > UBound(gSemFiPh) Then ReDim Preserve gSemFiPh(gSemFiPhCount * 2 + 8)
+    gSemFiPh(gSemFiPhCount) = initExpr
+    gSemFiPhCount += 1
+    Return "_UXB_FI_V" & LTrim(Str(gSemFiPhCount - 1))
+End Function
+
+' prefix (ornegin "x", "a(i,j)", "THIS.p") altindaki kayit alanlarina varsayilan atamalarini yazar.
+Private Function SemFiEmitRecord(ByRef ps As ParseState, ByRef recType As String, ByRef prefix As String, ByRef code As String, ByVal depth As Integer, ByVal origin As Integer, ByRef errText As String) As Integer
+    If depth > 64 Then errText = "semantic: alan ilk degeri: kayit turu kendini iceriyor: " & recType & SemFiWhere(ps, origin): Return 0
+    Dim recNode As Integer = SemVcFindRecord(ps, recType)
+    If recNode < 0 Then Return 1
+    Dim t As String = UCase(Trim(ps.ast.nodes(recNode).value))
+    Dim f As Integer = ps.ast.nodes(recNode).firstChild
+    Do While f <> -1
+        If ps.ast.nodes(f).kindId = UXB_AST_KIND_TYPE_FIELD Then
+            Dim fn As String = UCase(Trim(ps.ast.nodes(f).value))
+            Dim k As Integer = SemFiFind(t, fn)
+            If k >= 0 Then code &= prefix & "." & fn & " = " & SemFiPlaceholder(gSemFiEntries(k).initExpr) & Chr(10)
+            Dim ft As String = SemFiTypeOfField(ps, f)
+            If SemFiRecordHasInits(ps, ft, depth + 1) <> 0 Then
+                If SemFiFieldIsArray(ps, f) <> 0 Then
+                    errText = "semantic: UXB_FIELD_INIT_UNSUPPORTED: " & t & "." & fn & " varsayilanli " & ft & " turunun DIZI alani; ogeler tek tek kurulamaz" & SemFiWhere(ps, f)
+                    Return 0
+                End If
+                If SemFiEmitRecord(ps, ft, prefix & "." & fn, code, depth + 1, origin, errText) = 0 Then Return 0
+            End If
+        End If
+        f = ps.ast.nodes(f).nextSibling
+    Loop
+    Return 1
+End Function
+
+Private Sub SemFiSubstitute(ByRef ps As ParseState, ByVal node As Integer)
+    If node < 0 Then Exit Sub
+    Dim k As Integer = ps.ast.nodes(node).kindId
+    If (k = UXB_AST_KIND_IDENTIFIER Or k = UXB_AST_KIND_LONG_IDENTIFIER) AndAlso Left(UCase(Trim(ps.ast.nodes(node).value)), 9) = "_UXB_FI_V" Then
+        Dim idx As Integer = ValInt(Mid(Trim(ps.ast.nodes(node).value), 10))
+        SemTnHoist ps, node, SemMidCloneExpr(ps, gSemFiPh(idx))
+        Exit Sub
+    End If
+    If (k = UXB_AST_KIND_IDENTIFIER Or k = UXB_AST_KIND_LONG_IDENTIFIER Or k = UXB_AST_KIND_CALL_EXPR) AndAlso Left(UCase(Trim(ps.ast.nodes(node).value)), 10) = "UXBFIALIAS" Then
+        Dim ai As Integer = ValInt(Mid(Trim(ps.ast.nodes(node).value), 11))
+        ps.ast.nodes(node).value = gSemFiAliasTo(ai)
+    End If
+    SemFiSubstitute ps, ps.ast.nodes(node).left
+    SemFiSubstitute ps, ps.ast.nodes(node).right
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        Dim nx As Integer = ps.ast.nodes(ch).nextSibling
+        SemFiSubstitute ps, ch
+        ch = nx
+    Loop
+End Sub
+
+' Kodu IF(1) kabina asilar ve kabi parentNode altinda prev'den sonra yerlestirir (prev = -1: basa).
+' Kap dugumu doner.
+Private Function SemFiGraftAt(ByRef ps As ParseState, ByVal parentNode As Integer, ByVal prev As Integer, ByVal origin As Integer, ByRef code As String, ByRef errText As String) As Integer
+    Dim box As Integer = SemStaticNode(ps, origin, "IF_STMT", "", "FIELD_INIT")
+    Dim alwaysNode As Integer = SemStaticNode(ps, origin, "NUMBER", "1")
+    ASTAddChild ps.ast, box, alwaysNode
+    If SemVcGraft(ps, box, origin, code, errText) = 0 Then Return -1
+    SemFiSubstitute ps, box
+    ps.ast.nodes(box).nextSibling = -1
+    SemRpSpliceAfter ps, parentNode, prev, box, box
+    Return box
+End Function
+
+' Program basi: MAIN blogu varsa onun ilk deyimi, yoksa kok listenin basi. gSemFiMainPrev ardisik eklemeyi sirali tutar.
+Dim Shared gSemFiStartParent As Integer
+Dim Shared gSemFiStartPrev As Integer
+
+Private Sub SemFiResolveStart(ByRef ps As ParseState)
+    gSemFiStartParent = ps.rootNode
+    gSemFiStartPrev = -1
+    Dim ch As Integer = ps.ast.nodes(ps.rootNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_MAIN_STMT Then gSemFiStartParent = ch: Exit Do
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    If gSemFiStartParent <> ps.rootNode Then
+        ' MAIN govdesinin deyimlerinden once (deyim olmayan cocuklarin ardina)
+        Dim m As Integer = ps.ast.nodes(gSemFiStartParent).firstChild
+        Do While m <> -1
+            If Right(UCase(Trim(ps.ast.nodes(m).kind)), 5) = "_STMT" Then Exit Do
+            gSemFiStartPrev = m
+            m = ps.ast.nodes(m).nextSibling
+        Loop
+    End If
+End Sub
+
+Private Function SemFiGraftAtStart(ByRef ps As ParseState, ByVal origin As Integer, ByRef code As String, ByRef errText As String) As Integer
+    Dim box As Integer = SemFiGraftAt(ps, gSemFiStartParent, gSemFiStartPrev, origin, code, errText)
+    If box < 0 Then Return 0
+    gSemFiStartPrev = box
+    Return 1
+End Function
+
+' Bildirimden sonra: kok listede ve MAIN varsa program basina; aksi halde bildirimin hemen ardina.
+Private Function SemFiGraftAfterDecl(ByRef ps As ParseState, ByVal stmtNode As Integer, ByRef code As String, ByRef errText As String) As Integer
+    Dim parentNode As Integer = ps.ast.nodes(stmtNode).parent
+    If parentNode < 0 Then errText = "semantic: alan ilk degeri: bildirim kok disinda baglantisiz" & SemFiWhere(ps, stmtNode): Return 0
+    If parentNode = ps.rootNode AndAlso gSemFiStartParent <> ps.rootNode Then Return SemFiGraftAtStart(ps, stmtNode, code, errText)
+    If SemFiGraftAt(ps, parentNode, stmtNode, stmtNode, code, errText) < 0 Then Return 0
+    Return 1
+End Function
+
+Private Function SemFiDeclBounds(ByRef ps As ParseState, ByVal declNode As Integer) As Integer
+    Dim ch As Integer = ps.ast.nodes(declNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_DIM_BOUNDS Then Return ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return -1
+End Function
+
+Private Function SemFiDeclHasInit(ByRef ps As ParseState, ByVal declNode As Integer) As Integer
+    Dim ch As Integer = ps.ast.nodes(declNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_INIT_EXPR Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
+' Dizinin tum ogeleri icin kayit varsayilanlari. Sinir bildirimde sabitse aynen (ifade kopyasi; varsayilan alt
+' sinir 0, MIRArrayDimConstBound ile ayni kural) yazilir -- boylece LBOUND'u cok boyutta desteklemeyen eski
+' AST-x64 dahil her motor ayni donguyu derler; sabit degilse LBOUND/UBOUND okunur.
+Private Function SemFiArrayCode(ByRef ps As ParseState, ByRef arrName As String, ByVal dims As Integer, ByVal bnd As Integer, ByRef recType As String, ByVal origin As Integer, ByRef code As String, ByRef errText As String) As Integer
+    gSemFiSeq += 1
+    Dim tag As String = "_UXB_FI_" & LTrim(Str(gSemFiSeq)) & "_"
+    Dim nl As String = Chr(10)
+    Dim idxText As String = ""
+    Dim d As Integer
+    For d = 1 To dims
+        code &= "DIM " & tag & d & " AS I64" & nl
+        If d > 1 Then idxText &= ", "
+        idxText &= tag & d
+    Next d
+    Dim bNode As Integer = IIf(bnd >= 0, ps.ast.nodes(bnd).firstChild, -1)
+    For d = 1 To dims
+        Dim dimText As String = IIf(dims = 1, "", ", " & d)
+        Dim loText As String = "LBOUND(" & arrName & dimText & ")"
+        Dim hiText As String = "UBOUND(" & arrName & dimText & ")"
+        If bNode >= 0 Then
+            If ps.ast.nodes(bNode).kindId = UXB_AST_KIND_RANGE_EXPR Then
+                If SemFiIsConstExpr(ps, ps.ast.nodes(bNode).left) <> 0 AndAlso SemFiIsConstExpr(ps, ps.ast.nodes(bNode).right) <> 0 Then
+                    loText = SemFiPlaceholder(ps.ast.nodes(bNode).left)
+                    hiText = SemFiPlaceholder(ps.ast.nodes(bNode).right)
+                End If
+            ElseIf SemFiIsConstExpr(ps, bNode) <> 0 Then
+                loText = "0"
+                hiText = SemFiPlaceholder(bNode)
+            End If
+            bNode = ps.ast.nodes(bNode).nextSibling
+        End If
+        code &= "FOR " & tag & d & " = " & loText & " TO " & hiText & nl
+    Next d
+    If SemFiEmitRecord(ps, recType, arrName & "(" & idxText & ")", code, 0, origin, errText) = 0 Then Return 0
+    For d = dims To 1 Step -1
+        code &= "NEXT " & tag & d & nl
+    Next d
+    Return 1
+End Function
+
+Declare Function SemFiClassInitCode(ByRef ps As ParseState, ByVal classNode As Integer, ByRef code As String, ByRef errText As String) As Integer
+
+' --- Faz A: toplama, DIM/REDIM, STATIC alanlar, kurucusuz siniflara bos kurucu ------------------------------
+Private Function SemNormalizeFieldInits(ByRef ps As ParseState, ByRef errText As String) As Integer
+    SemVcIndexRefresh   ' S-766: SemVcDeclOf/SemVcFindRecord ad dizini bu gecit icin taze kurulur (semantic_value_copy.fbs)
+    gSemFiCount = 0: gSemFiPhCount = 0: gSemFiSeq = 0: gSemFiAliasCount = 0
+    ReDim gSemFiEntries(15)
+    ReDim gSemFiPh(15)
+    ReDim gSemFiAliasFrom(3)
+    ReDim gSemFiAliasTo(3)
+    Dim originalCount As Integer = ps.ast.count
+    Dim i As Integer
+    For i = 0 To originalCount - 1
+        Dim fk As Integer = ps.ast.nodes(i).kindId
+        If fk <> UXB_AST_KIND_TYPE_FIELD And fk <> UXB_AST_KIND_CLASS_FIELD Then Continue For
+        Dim prev As Integer = -1, ch As Integer = ps.ast.nodes(i).firstChild, initNode As Integer = -1
+        Do While ch <> -1
+            If ps.ast.nodes(ch).kindId = UXB_AST_KIND_INIT_EXPR Then initNode = ch: Exit Do
+            prev = ch
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+        If initNode < 0 Then Continue For
+        ' INIT_EXPR alan dugumunden ayrilir: yerlesim/motorlar alanda yalniz bildirim gorur
+        If prev < 0 Then ps.ast.nodes(i).firstChild = ps.ast.nodes(initNode).nextSibling Else ps.ast.nodes(prev).nextSibling = ps.ast.nodes(initNode).nextSibling
+        ps.ast.nodes(initNode).nextSibling = -1
+        ps.ast.nodes(initNode).parent = -1
+        Dim expr As Integer = ps.ast.nodes(initNode).left
+        Dim owner As Integer = ps.ast.nodes(i).parent
+        Dim ownerName As String = IIf(owner >= 0, UCase(Trim(ps.ast.nodes(owner).value)), "")
+        Dim fieldName As String = UCase(Trim(ps.ast.nodes(i).value))
+        If fk = UXB_AST_KIND_TYPE_FIELD AndAlso owner >= 0 AndAlso Left(UCase(ps.ast.nodes(owner).op), 5) = "UNION" Then
+            errText = "semantic: UXB_FIELD_INIT_UNSUPPORTED: UNION alanina ilk deger verilemez (alanlar ayni bellegi paylasir): " & ownerName & "." & fieldName & SemFiWhere(ps, i)
+            Return 0
+        End If
+        If SemFiIsConstExpr(ps, expr) = 0 Then
+            errText = "semantic: UXB_FIELD_INIT_NOT_CONST: " & ownerName & "." & fieldName & " ilk degeri derleme zamani sabiti olmali (sayi, metin, BOOLEAN, CONST, ENUM ogesi ve bunlarin islemleri)" & SemFiWhere(ps, i)
+            Return 0
+        End If
+        Dim isStatic As Integer = IIf(fk = UXB_AST_KIND_CLASS_FIELD, SemFiFieldIsStatic(ps, i), 0)
+        If isStatic <> 0 AndAlso SemVcFindRecord(ps, SemFiTypeOfField(ps, i)) >= 0 Then
+            errText = "semantic: UXB_FIELD_INIT_UNSUPPORTED: STATIC kayit alani " & ownerName & "." & fieldName & SemFiWhere(ps, i)
+            Return 0
+        End If
+        If gSemFiCount > UBound(gSemFiEntries) Then ReDim Preserve gSemFiEntries(gSemFiCount * 2 + 8)
+        With gSemFiEntries(gSemFiCount)
+            .ownerType = ownerName: .fieldName = fieldName: .initExpr = expr
+            .isStatic = isStatic: .isClass = IIf(fk = UXB_AST_KIND_CLASS_FIELD, 1, 0)
+        End With
+        gSemFiCount += 1
+    Next i
+    If gSemFiCount = 0 Then Return 1
+    SemFiResolveStart ps
+
+    ' STATIC sinif alanlari: program basinda bir kez
+    Dim staticCode As String = "", staticOrigin As Integer = -1
+    For i = 0 To gSemFiCount - 1
+        If gSemFiEntries(i).isStatic = 0 Then Continue For
+        staticCode &= gSemFiEntries(i).ownerType & "." & gSemFiEntries(i).fieldName & " = " & SemFiPlaceholder(gSemFiEntries(i).initExpr) & Chr(10)
+        If staticOrigin < 0 Then staticOrigin = gSemFiEntries(i).initExpr
+    Next i
+    If staticCode <> "" Then
+        If SemFiGraftAtStart(ps, staticOrigin, staticCode, errText) = 0 Then Return 0
+    End If
+
+    ' Kayit bildirimleri
+    For i = 0 To originalCount - 1
+        Dim sk As Integer = ps.ast.nodes(i).kindId
+        If sk <> UXB_AST_KIND_DIM_STMT And sk <> UXB_AST_KIND_REDIM_STMT Then Continue For
+        If ps.ast.nodes(i).parent < 0 Then Continue For
+        Dim code As String = ""
+        Dim d As Integer = ps.ast.nodes(i).firstChild
+        Do While d <> -1
+            Dim dk As Integer = ps.ast.nodes(d).kindId
+            If dk = UXB_AST_KIND_DIM_DECL Or dk = UXB_AST_KIND_REDIM_DECL Then
+                Dim realNm As String = Trim(ps.ast.nodes(d).value)
+                Dim nm As String = SemFiCodeName(realNm)
+                Dim recType As String = SemVcTypeRefOf(ps, d)
+                If recType = "" AndAlso dk = UXB_AST_KIND_REDIM_DECL Then
+                    Dim origDecl As Integer = SemVcDeclOf(ps, i, realNm)
+                    If origDecl >= 0 Then recType = SemVcTypeRefOf(ps, origDecl)
+                End If
+                If recType <> "" AndAlso SemFiRecordHasInits(ps, recType, 0) <> 0 AndAlso SemFiDeclHasInit(ps, d) = 0 Then
+                    Dim bnd As Integer = SemFiDeclBounds(ps, d)
+                    Dim dims As Integer = 0
+                    If bnd >= 0 Then dims = SemChildCount(ps, bnd)
+                    If dk = UXB_AST_KIND_REDIM_DECL Then
+                        If UCase(Trim(ps.ast.nodes(i).op)) = "PRESERVE" Then
+                            errText = "semantic: UXB_FIELD_INIT_UNSUPPORTED: REDIM PRESERVE " & UCase(nm) & ": varsayilanli " & recType & " ogeleri; yeni ogeleri ayirt edecek sinir bilgisi yok" & SemFiWhere(ps, i)
+                            Return 0
+                        End If
+                        If dims = 0 Then dims = 1
+                        If SemFiArrayCode(ps, nm, dims, bnd, recType, i, code, errText) = 0 Then Return 0
+                    ElseIf bnd >= 0 Then
+                        If dims > 0 Then
+                            If SemFiArrayCode(ps, nm, dims, bnd, recType, i, code, errText) = 0 Then Return 0
+                        End If   ' dims = 0: ayrilmamis dinamik dizi; REDIM kurar
+                    Else
+                        If SemFiEmitRecord(ps, recType, nm, code, 0, i, errText) = 0 Then Return 0
+                    End If
+                End If
+            End If
+            d = ps.ast.nodes(d).nextSibling
+        Loop
+        If code <> "" Then
+            If SemFiGraftAfterDecl(ps, i, code, errText) = 0 Then Return 0
+        End If
+    Next i
+
+    ' Ornek alani varsayilani olan, kurucusu olmayan siniflara bos parametresiz kurucu (zinciri base_ctor gecisi kurar)
+    For i = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
+        Dim instCode As String = ""
+        If SemFiClassInitCode(ps, i, instCode, errText) = 0 Then Return 0
+        If instCode = "" Then Continue For
+        If SemBaseCtorOf(ps, i) <> -1 Then Continue For
+        Dim ctor As Integer = SemStaticNode(ps, i, "CLASS_CONSTRUCTOR_DECL", "", "PUBLIC")
+        Dim acc As Integer = SemStaticNode(ps, i, "CLASS_ACCESS", "PUBLIC")
+        ASTAddChild ps.ast, ctor, acc
+        ASTAddChild ps.ast, i, ctor
+    Next i
+    Return 1
+End Function
+
+' Sinifin ornek alani varsayilan atamalari (THIS.alan = .., kayit alanlari ozyinelemeli). Kod bossa varsayilan yok.
+Private Function SemFiClassInitCode(ByRef ps As ParseState, ByVal classNode As Integer, ByRef code As String, ByRef errText As String) As Integer
+    Dim cn As String = UCase(Trim(ps.ast.nodes(classNode).value))
+    Dim f As Integer = ps.ast.nodes(classNode).firstChild
+    Do While f <> -1
+        If ps.ast.nodes(f).kindId = UXB_AST_KIND_CLASS_FIELD AndAlso SemFiFieldIsStatic(ps, f) = 0 Then
+            Dim fn As String = UCase(Trim(ps.ast.nodes(f).value))
+            Dim k As Integer = SemFiFind(cn, fn)
+            If k >= 0 Then code &= "THIS." & fn & " = " & SemFiPlaceholder(gSemFiEntries(k).initExpr) & Chr(10)
+            Dim ft As String = SemFiTypeOfField(ps, f)
+            If SemFiRecordHasInits(ps, ft, 0) <> 0 Then
+                If SemFiFieldIsArray(ps, f) <> 0 Then
+                    errText = "semantic: UXB_FIELD_INIT_UNSUPPORTED: " & cn & "." & fn & " varsayilanli " & ft & " turunun DIZI alani" & SemFiWhere(ps, f)
+                    Return 0
+                End If
+                If SemFiEmitRecord(ps, ft, "THIS." & fn, code, 0, f, errText) = 0 Then Return 0
+            End If
+        End If
+        f = ps.ast.nodes(f).nextSibling
+    Loop
+    Return 1
+End Function
+
+' --- Faz B (taban kurucu cagrilari yazildiktan sonra): kurucu govdelerine ornek alani varsayilanlari --------
+Private Function SemNormalizeFieldInitCtors(ByRef ps As ParseState, ByRef errText As String) As Integer
+    If gSemFiCount = 0 Then Return 1
+    SemVcIndexRefresh   ' S-766 (semantic_value_copy.fbs)
+    Dim originalCount As Integer = ps.ast.count
+    For i As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
+        Dim c As Integer = ps.ast.nodes(i).firstChild
+        Do While c <> -1
+            Dim nextC As Integer = ps.ast.nodes(c).nextSibling
+            If ps.ast.nodes(c).kindId = UXB_AST_KIND_CLASS_CONSTRUCTOR_DECL Then
+                Dim code As String = ""
+                If SemFiClassInitCode(ps, i, code, errText) = 0 Then Return 0
+                If code = "" Then Exit Do
+                Dim firstSt As Integer = SemBaseCtorFirstStatement(ps, c)
+                Dim prev As Integer
+                If firstSt >= 0 AndAlso ps.ast.nodes(firstSt).kindId = UXB_AST_KIND_EXPR_STMT AndAlso _
+                   ps.ast.nodes(firstSt).left >= 0 AndAlso UCase(Trim(ps.ast.nodes(ps.ast.nodes(firstSt).left).symbolName)) = "SUPER.CONSTRUCTOR" Then
+                    prev = firstSt                                  ' taban kurucudan hemen sonra
+                ElseIf firstSt >= 0 Then
+                    prev = SemRpPrevSibling(ps, c, firstSt)          ' ilk deyimden once
+                Else
+                    prev = -1
+                    Dim lastCh As Integer = ps.ast.nodes(c).firstChild
+                    Do While lastCh <> -1
+                        prev = lastCh
+                        lastCh = ps.ast.nodes(lastCh).nextSibling
+                    Loop
+                End If
+                If SemFiGraftAt(ps, c, prev, c, code, errText) < 0 Then Return 0
+            End If
+            c = nextC
+        Loop
+    Next i
+    Return 1
+End Function
+
+#endif

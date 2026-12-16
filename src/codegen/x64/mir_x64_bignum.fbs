@@ -1,0 +1,309 @@
+#ifndef UXB_MIR_X64_BIGNUM_FBS
+#define UXB_MIR_X64_BIGNUM_FBS
+
+' S-760 (2026-12-12): native BIGINT / BIGF / BIGD / BALL for the MIR-x64 back end.
+' A big value rides in its ordinary 8-byte slot as a pointer to its CANONICAL decimal text -- the same text
+' the AST and MIR interpreters print. Creation, arithmetic and comparison are calls into uxb_bigfp.dll
+' (runtime_ext\bigfp\uxb_biginit_bridge_adim44.c), which parses the texts, computes with GMP/MPFR and hands
+' back a fresh immutable text; assignment therefore just copies the pointer. Before this BIGINIT called a
+' symbol no DLL exported (link failure), passed the kind NAME as the value, and `x + x` would have added the
+' two pointers. The operation set and the mixing rule are the interpreters' (interp_extnum_runtime.fbs,
+' exec_eval_text_helpers.fbs): + - * / everywhere, \ and MOD for BIGINT only; an integer or float operand
+' is widened to the big kind, a string operand or a different big kind is an error.
+' Precision: the default of the kind (BIGF/BALL 256 bits, BIGD 80 digits) or BIGINIT's third argument.
+
+Function MIRX64BigKindOfType(ByRef typeText As String) As String
+    Dim t As String = UCase(Trim(typeText))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Dim p As Integer = InStr(t, "(")
+    If p > 1 Then t = Trim(Left(t, p - 1))
+    Select Case t
+    Case "BIGI", "BIGINT", "BIGINTEGER": Return "BIGI"
+    Case "BIGF", "BIGFLOAT": Return "BIGF"
+    Case "BIGD", "BIGDECIMAL": Return "BIGD"
+    Case "BALL": Return "BALL"
+    End Select
+    Return ""
+End Function
+
+Function MIRX64OperandBigKind(ByRef cg As MIRX64Context, ByRef operandText As String) As String
+    If MIRX64IsQuotedStringLiteral(operandText) <> 0 Then Return ""
+    Return MIRX64BigKindOfType(MIRX64ResolvedOperandType(cg, operandText))
+End Function
+
+Private Function MIRX64BigTypeNameOfKind(ByRef kindText As String) As String
+    If kindText = "BIGI" Then Return "BIGINT"
+    Return kindText
+End Function
+
+' A temp that receives a big result is typed by the kind (the lowering stamps BIGINIT's temp as BIGFLOAT
+' whatever the kind is); PRINT/compare/arithmetic of that temp read this type.
+Private Sub MIRX64BigStampResultType(ByRef cg As MIRX64Context, ByRef resultVar As String, ByRef kindText As String)
+    Dim idx As Integer
+    If MIRX64FindLocalIndex(cg, resultVar, idx) = 0 Then Exit Sub
+    If cg.locals(idx).hasDeclaredType <> 0 Then Exit Sub
+    cg.locals(idx).typeName = MIRX64BigTypeNameOfKind(kindText)
+End Sub
+
+Private Function MIRX64BigEmitKindLabel(ByRef cg As MIRX64Context, ByRef kindText As String, ByRef errText As String) As Integer
+    Dim kindLabel As String
+    If MIRX64EnsureStringLiteralLabel(cg, Chr(34) & kindText & Chr(34), kindLabel) = 0 Then
+        errText = "MIR x64 big-number: kind label failed"
+        Return 0
+    End If
+    MIRX64Emit cg, "    lea rcx, [rel " & kindLabel & "]"
+    Return 1
+End Function
+
+' Runtime error exit unless the check passes: by default rax <> 0 (a text came back); the comparison
+' passes checkInstr "cmp rax, 2" / okJump "jne" (2 = an operand text was not a valid value).
+Private Function MIRX64BigEmitFailUnlessRax(ByRef cg As MIRX64Context, ByRef message As String, ByRef errText As String, ByVal checkInstr As String = "test rax, rax", ByVal okJump As String = "jnz") As Integer
+    Dim okLabel As String = MIRX64NextLabel(cg, "big_ok")
+    Dim litLabel As String
+    If MIRX64EnsureStringLiteralLabel(cg, Chr(34) & message & Chr(34), litLabel) = 0 Then
+        errText = "MIR x64 big-number: error-message label failed"
+        Return 0
+    End If
+    MIRX64Emit cg, "    " & checkInstr
+    MIRX64Emit cg, "    " & okJump & " " & okLabel
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_runtime_error_exit"
+    MIRX64Emit cg, "    lea rcx, [rel " & litLabel & "]"
+    MIRX64Emit cg, "    sub rsp, 32"
+    MIRX64Emit cg, "    call __uxb_rt_runtime_error_exit"
+    MIRX64Emit cg, "    add rsp, 32"
+    MIRX64Emit cg, okLabel & ":"
+    Return 1
+End Function
+
+Private Function MIRX64BigIsPlainDecimal(ByRef s As String) As Integer
+    Dim t As String = Trim(s)
+    If t = "" Then Return 0
+    Dim i As Integer = 1
+    If Left(t, 1) = "-" Then i = 2
+    If i > Len(t) Then Return 0
+    For j As Integer = i To Len(t)
+        Dim c As Integer = Asc(Mid(t, j, 1))
+        If c < 48 OrElse c > 57 Then Return 0
+    Next j
+    Return 1
+End Function
+
+' rax = text of operandText as a value of kindText. allowString: BIGINIT's value argument is text.
+Private Function MIRX64BigLoadText(ByRef cg As MIRX64Context, ByRef operandText As String, ByRef kindText As String, ByVal allowString As Integer, ByRef errText As String) As Integer
+    Dim operandKind As String = MIRX64OperandBigKind(cg, operandText)
+    If operandKind <> "" Then
+        If operandKind <> kindText Then
+            errText = "MIR x64: external-number arithmetic requires matching kinds or an explicit cast"
+            Return 0
+        End If
+        Return MIRX64LoadOperandToReg(cg, operandText, "rax", errText)
+    End If
+    If MIRX64IsQuotedStringLiteral(operandText) <> 0 OrElse MIRX64OperandIsString(cg, operandText) <> 0 Then
+        If allowString = 0 Then
+            errText = "MIR x64: external-number arithmetic requires matching kinds or an explicit cast"
+            Return 0
+        End If
+        Return MIRX64LoadOperandToReg(cg, operandText, "rax", errText)
+    End If
+    If MIRX64BigIsPlainDecimal(operandText) <> 0 Then
+        Dim litLabel As String
+        If MIRX64EnsureStringLiteralLabel(cg, Chr(34) & Trim(operandText) & Chr(34), litLabel) = 0 Then
+            errText = "MIR x64 big-number: literal label failed"
+            Return 0
+        End If
+        MIRX64Emit cg, "    lea rax, [rel " & litLabel & "]"
+        Return 1
+    End If
+    If MIRX64OperandIsFloat(cg, operandText) <> 0 Then
+        If MIRX64LoadFloatOperandToXmm(cg, operandText, "xmm0", errText) = 0 Then Return 0
+        Dim floatSym As String = IIf(MIRX64OperandIsF32(cg, operandText) <> 0, "__uxb_rt_str_f32", "__uxb_rt_str_f64")
+        MIRX64EmitRuntimeExtern cg, floatSym
+        MIRX64Emit cg, "    sub rsp, 32"
+        MIRX64Emit cg, "    call " & floatSym
+        MIRX64Emit cg, "    add rsp, 32"
+        Return 1
+    End If
+    If MIRX64LoadOperandToReg(cg, operandText, "rax", errText) = 0 Then Return 0
+    MIRX64EmitRuntimeCall1Reg cg, IIf(MIRX64OperandIsU64(cg, operandText) <> 0, "__uxb_rt_str_u64", "__uxb_rt_str_i64"), "rax"
+    Return 1
+End Function
+
+' Loads two operand texts: on return r8 = left text, r9 = right text. The left text waits in a 16-byte
+' stack cell while the right one is made (that may call the runtime), which keeps rsp 16-aligned.
+Private Function MIRX64BigLoadTextPair(ByRef cg As MIRX64Context, ByRef leftOp As String, ByRef rightOp As String, ByRef kindText As String, ByRef errText As String) As Integer
+    If MIRX64BigLoadText(cg, leftOp, kindText, 0, errText) = 0 Then Return 0
+    MIRX64Emit cg, "    sub rsp, 16"
+    MIRX64Emit cg, "    mov qword [rsp], rax"
+    If MIRX64BigLoadText(cg, rightOp, kindText, 0, errText) = 0 Then Return 0
+    MIRX64Emit cg, "    mov r9, rax"
+    MIRX64Emit cg, "    mov r8, qword [rsp]"
+    MIRX64Emit cg, "    add rsp, 16"
+    Return 1
+End Function
+
+Private Function MIRX64BigOpCode(ByRef op As String) As Integer
+    Select Case op
+    Case "ADD", "FADD": Return 1
+    Case "SUB", "FSUB": Return 2
+    Case "MUL", "FMUL": Return 3
+    Case "DIV", "FDIV": Return 4
+    Case "IDIV": Return 5
+    Case "MOD": Return 6
+    End Select
+    Return 0
+End Function
+
+Private Function MIRX64BigEmitBinary(ByRef cg As MIRX64Context, ByRef kindText As String, ByRef op As String, ByRef leftOp As String, ByRef rightOp As String, ByRef resultVar As String, ByRef errText As String) As Integer
+    Dim opCode As Integer = MIRX64BigOpCode(op)
+    If opCode = 0 Then
+        errText = "MIR x64: external-number operation unsupported: " & op
+        Return 0
+    End If
+    If kindText <> "BIGI" AndAlso (opCode = 5 OrElse opCode = 6) Then
+        errText = "MIR x64: external-number operation unsupported: " & op
+        Return 0
+    End If
+    If MIRX64BigLoadTextPair(cg, leftOp, rightOp, kindText, errText) = 0 Then Return 0
+    MIRX64Emit cg, "    mov edx, " & LTrim(Str(opCode))
+    If MIRX64BigEmitKindLabel(cg, kindText, errText) = 0 Then Return 0
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_big_binop_text"
+    MIRX64Emit cg, "    sub rsp, 48"
+    MIRX64Emit cg, "    mov qword [rsp + 32], 0"
+    MIRX64Emit cg, "    call __uxb_rt_big_binop_text"
+    MIRX64Emit cg, "    add rsp, 48"
+    If MIRX64BigEmitFailUnlessRax(cg, kindText & " operation failed: " & op, errText) = 0 Then Return 0
+    If MIRX64StoreRegToVar(cg, "rax", resultVar, errText) = 0 Then Return 0
+    MIRX64BigStampResultType cg, resultVar, kindText
+    Return 1
+End Function
+
+Private Function MIRX64BigEmitCompare(ByRef cg As MIRX64Context, ByRef kindText As String, ByRef op As String, ByRef leftOp As String, ByRef rightOp As String, ByRef resultVar As String, ByRef errText As String) As Integer
+    Dim setInstr As String
+    Select Case op
+    Case "EQ": setInstr = "sete"
+    Case "NE": setInstr = "setne"
+    Case "LT": setInstr = "setl"
+    Case "LE": setInstr = "setle"
+    Case "GT": setInstr = "setg"
+    Case "GE": setInstr = "setge"
+    Case Else
+        errText = "MIR x64: external-number comparison unsupported: " & op
+        Return 0
+    End Select
+    If MIRX64BigLoadTextPair(cg, leftOp, rightOp, kindText, errText) = 0 Then Return 0
+    MIRX64Emit cg, "    mov rdx, r8"
+    MIRX64Emit cg, "    mov r8, r9"
+    MIRX64Emit cg, "    xor r9d, r9d"
+    If MIRX64BigEmitKindLabel(cg, kindText, errText) = 0 Then Return 0
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_big_cmp_text"
+    MIRX64Emit cg, "    sub rsp, 32"
+    MIRX64Emit cg, "    call __uxb_rt_big_cmp_text"
+    MIRX64Emit cg, "    add rsp, 32"
+    MIRX64Emit cg, "    movsxd rax, eax"
+    If MIRX64BigEmitFailUnlessRax(cg, kindText & " comparison failed: invalid operand", errText, "cmp rax, 2", "jne") = 0 Then Return 0
+    MIRX64Emit cg, "    cmp rax, 0"
+    MIRX64Emit cg, "    " & setInstr & " al"
+    MIRX64Emit cg, "    movzx rax, al"
+    MIRX64Emit cg, "    neg rax"
+    Return MIRX64StoreRegToVar(cg, "rax", resultVar, errText)
+End Function
+
+Private Function MIRX64BigEmitInit(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 3 OrElse Trim(ins.result) = "" Then
+        errText = "MIR x64 BIGINIT expects kind, value and optional precision"
+        Return 0
+    End If
+    Dim rawKind As String = Trim(ins.operands(1))
+    If MIRX64IsQuotedStringLiteral(rawKind) <> 0 Then rawKind = Mid(rawKind, 2, Len(rawKind) - 2)
+    Dim kindText As String = MIRX64BigKindOfType(rawKind)
+    If kindText = "" Then
+        errText = "MIR x64 BIGINIT unknown kind: " & UCase(rawKind)
+        Return 0
+    End If
+    If MIRX64BigLoadText(cg, ins.operands(2), kindText, 1, errText) = 0 Then Return 0
+    MIRX64Emit cg, "    sub rsp, 16"
+    MIRX64Emit cg, "    mov qword [rsp], rax"
+    If ins.operandCount > 3 Then
+        If MIRX64LoadOperandToReg(cg, ins.operands(3), "r8", errText) = 0 Then Return 0
+    Else
+        MIRX64Emit cg, "    xor r8d, r8d"
+    End If
+    MIRX64Emit cg, "    mov rdx, qword [rsp]"
+    MIRX64Emit cg, "    add rsp, 16"
+    If MIRX64BigEmitKindLabel(cg, kindText, errText) = 0 Then Return 0
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_biginit_text"
+    MIRX64Emit cg, "    sub rsp, 32"
+    MIRX64Emit cg, "    call __uxb_rt_biginit_text"
+    MIRX64Emit cg, "    add rsp, 32"
+    If MIRX64BigEmitFailUnlessRax(cg, "BIGINIT rejected value for " & kindText, errText) = 0 Then Return 0
+    If MIRX64StoreRegToVar(cg, "rax", ins.result, errText) = 0 Then Return 0
+    MIRX64BigStampResultType cg, ins.result, kindText
+    Return 1
+End Function
+
+' Entry from MIRX64EmitInstructionCore. handled = 0 leaves the instruction to the ordinary emitters.
+Function MIRX64TryEmitBigOpcode(ByRef ins As MIRIRInstruction, ByRef op As String, ByRef cg As MIRX64Context, ByRef handled As Integer, ByRef errText As String) As Integer
+    handled = 0
+    Select Case op
+    Case "CALL"
+        If ins.operandCount < 1 Then Return 1
+        Dim target As String = UCase(Trim(ins.operands(0)))
+        If target = "BIGINIT" Then
+            handled = 1
+            Return MIRX64BigEmitInit(ins, cg, errText)
+        End If
+        If (target = "STR" OrElse target = "STR$") AndAlso ins.operandCount >= 2 AndAlso Trim(ins.result) <> "" Then
+            If MIRX64OperandBigKind(cg, ins.operands(1)) = "" Then Return 1
+            handled = 1
+            If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+            If MIRX64StoreRegToVar(cg, "rax", ins.result, errText) = 0 Then Return 0
+            Dim strIdx As Integer
+            If MIRX64FindLocalIndex(cg, ins.result, strIdx) <> 0 AndAlso cg.locals(strIdx).hasDeclaredType = 0 Then cg.locals(strIdx).typeName = "STRING"
+            Return 1
+        End If
+        Return 1
+    Case "LOAD_CONST"
+        Dim constKind As String = MIRX64BigKindOfType(ins.resultType)
+        If constKind = "" OrElse ins.operandCount < 1 OrElse Trim(ins.result) = "" Then Return 1
+        handled = 1
+        Dim constLabel As String
+        Dim constText As String = Trim(ins.operands(0))
+        If MIRX64IsQuotedStringLiteral(constText) = 0 Then constText = Chr(34) & constText & Chr(34)
+        If MIRX64EnsureStringLiteralLabel(cg, constText, constLabel) = 0 Then
+            errText = "MIR x64 big-number: constant label failed"
+            Return 0
+        End If
+        MIRX64Emit cg, "    lea rdx, [rel " & constLabel & "]"
+        MIRX64Emit cg, "    xor r8d, r8d"
+        If MIRX64BigEmitKindLabel(cg, constKind, errText) = 0 Then Return 0
+        MIRX64EmitRuntimeExtern cg, "__uxb_rt_biginit_text"
+        MIRX64Emit cg, "    sub rsp, 32"
+        MIRX64Emit cg, "    call __uxb_rt_biginit_text"
+        MIRX64Emit cg, "    add rsp, 32"
+        If MIRX64BigEmitFailUnlessRax(cg, "BIGINIT rejected value for " & constKind, errText) = 0 Then Return 0
+        If MIRX64StoreRegToVar(cg, "rax", ins.result, errText) = 0 Then Return 0
+        MIRX64BigStampResultType cg, ins.result, constKind
+        Return 1
+    Case "NEG", "FNEG"
+        If ins.operandCount < 1 OrElse Trim(ins.result) = "" Then Return 1
+        Dim negKind As String = MIRX64OperandBigKind(cg, ins.operands(0))
+        If negKind = "" Then Return 1
+        handled = 1
+        Return MIRX64BigEmitBinary(cg, negKind, "SUB", "0", ins.operands(0), ins.result, errText)
+    Case "ADD", "SUB", "MUL", "DIV", "IDIV", "MOD", "FADD", "FSUB", "FMUL", "FDIV", "EQ", "NE", "LT", "LE", "GT", "GE"
+        If ins.operandCount < 2 OrElse Trim(ins.result) = "" Then Return 1
+        Dim leftKind As String = MIRX64OperandBigKind(cg, ins.operands(0))
+        Dim rightKind As String = MIRX64OperandBigKind(cg, ins.operands(1))
+        If leftKind = "" AndAlso rightKind = "" Then Return 1
+        handled = 1
+        Dim kindText As String = IIf(leftKind <> "", leftKind, rightKind)
+        Select Case op
+        Case "EQ", "NE", "LT", "LE", "GT", "GE"
+            Return MIRX64BigEmitCompare(cg, kindText, op, ins.operands(0), ins.operands(1), ins.result, errText)
+        End Select
+        Return MIRX64BigEmitBinary(cg, kindText, op, ins.operands(0), ins.operands(1), ins.result, errText)
+    End Select
+    Return 1
+End Function
+
+#endif

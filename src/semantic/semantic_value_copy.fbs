@@ -1,0 +1,1240 @@
+#ifndef UXB_SEMANTIC_VALUE_COPY_FBS
+#define UXB_SEMANTIC_VALUE_COPY_FBS
+
+' S-228 / degerle kopya ailesi (CLAUDE_CODEX_YOKLUGU_CALISMA_20261119.md §10).
+' Butun-dizi atamasi `b = a` her motorda farkli ve sessizce yanlisti (MIR/WASM takma ad: b, a'nin hucrelerini
+' paylasiyordu; AST/x64 hic kopyalamiyordu; JS calisma hatasi). Deger anlami tek yerde, on uctaki AST'de kurulur:
+' atama, ayni kaynagin dilde yazilmis karsiligina acilir; boylece alti motor ayni (zaten dogru calisan) ogeler-arasi
+' atama, LBOUND/UBOUND, REDIM ve THROW yollarini kullanir.
+'   * Hedef sabit sinirliysa: her boyutta LBOUND/UBOUND esit olmali, degilse calisma aninda THROW (sessiz kesme yok).
+'   * Hedef dinamikse (DIM b() ...): once kaynagin sinirlariyla REDIM, sonra kopya.
+'   * Ogeler sirayla `b(i..) = a(i..)` ile kopyalanir: oge turu donusumu, metin sahipligi ve kayit ogesi kurallari
+'     olagan oge atamasininkilerdir.
+'   * `a = a` etkisizdir.
+
+Private Function SemVcDimBounds(ByRef ps As ParseState, ByVal declNode As Integer) As Integer
+    Dim ch As Integer = ps.ast.nodes(declNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_DIM_BOUNDS Then Return ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return -1
+End Function
+
+' S-766 (2026-12-16): bu dosyanin bildirim aramalari her atamada BUTUN AST'yi iki kez sondan basa tariyor ve her
+' dugumde UCase(kind) ayiriyordu: 1024 atamali programda ANLAM ~27 sn (gprof: zamanin %31'i fb_StrUcase2).
+' Simdi adaylar ast_name_index.fbs'ten gelir (grup 0 DIM/REDIM/PARAM_DECL, grup 5 TYPE_STMT), AYNI sirayla
+' (bildirim aramasi sondan basa, kayit aramasi bastan sona) gezilir ve her aday eskisi gibi tur/ad/sahip
+' denetiminden gecer -- sonuc eski taramayla birebir aynidir. Dizin dugum sayisi ya da gUxbAstEpoch degisince
+' yeniden kurulur; bu dosyanin gecitleri basta SemVcIndexRefresh ile epoch'u artirir ki onceki bir gecidin sayiyi
+' degistirmeden yaptigi yeniden adlandirma (ornegin statik yerel) bayat aday birakmasin. Dizin kullanilamazsa
+' (cok buyuk program) eski tam tarama calisir.
+Private Sub SemVcIndexRefresh()
+    gUxbAstEpoch += 1
+End Sub
+
+' Ad + baglam dugumu icin gorunur ilk DIM_DECL/PARAM_DECL (once ayni rutin, sonra global); yoksa -1.
+' nameText buyuk harfli ve kirpilmis olmali.
+Private Function SemVcVisibleDecl(ByRef ps As ParseState, ByVal contextNode As Integer, ByRef nameText As String) As Integer
+    Dim owner As Integer = SemStaticRoutineOwner(ps, contextNode)
+    Dim useIndex As Integer = UXBAstNameIndexEnsure(ps)
+    Dim pass As Integer, i As Integer, e As Integer
+    For pass = 0 To 1
+        If useIndex <> 0 Then
+            e = UXBAstNameIndexLast(0, nameText)
+        Else
+            i = ps.ast.count
+        End If
+        Do
+            If useIndex <> 0 Then
+                If e = -1 Then Exit Do
+                i = UXBAstNameIndexNode(e)
+                e = UXBAstNameIndexPrev(e)
+            Else
+                i -= 1
+                If i < 0 Then Exit Do
+            End If
+            Dim dk As String = UCase(ps.ast.nodes(i).kind)
+            If dk <> "DIM_DECL" And dk <> "PARAM_DECL" Then Continue Do
+            If UCase(Trim(ps.ast.nodes(i).value)) <> nameText Then Continue Do
+            Dim declOwner As Integer = SemStaticRoutineOwner(ps, i)
+            If (pass = 0 And declOwner <> owner) Or (pass = 1 And declOwner <> -1) Then Continue Do
+            Return i
+        Loop
+    Next pass
+    Return -1
+End Function
+
+' Bir IDENT'in gorunur dizi bildirimi (once ayni rutin, sonra global; SemMidReceiverType ile ayni kural).
+' Dizi degilse ya da bulunamazsa -1.
+Private Function SemVcArrayDecl(ByRef ps As ParseState, ByVal identNode As Integer) As Integer
+    If identNode < 0 Then Return -1
+    Dim k As Integer = ps.ast.nodes(identNode).kindId
+    If k <> UXB_AST_KIND_IDENTIFIER And k <> UXB_AST_KIND_LONG_IDENTIFIER Then Return -1
+    Dim nameText As String = UCase(Trim(ps.ast.nodes(identNode).value))
+    If nameText = "" Then Return -1
+    Dim i As Integer = SemVcVisibleDecl(ps, identNode, nameText)
+    If i < 0 Then Return -1
+    If UCase(ps.ast.nodes(i).kind) = "PARAM_DECL" Then Return -1
+    If SemVcDimBounds(ps, i) < 0 Then Return -1
+    Return i
+End Function
+
+' Dilde yazilmis deyimleri ayristirip `owner` altina ekler (SemMidAppendHelper'in dugum tasima kurali; konum `origin`).
+Private Function SemVcGraft(ByRef ps As ParseState, ByVal owner As Integer, ByVal origin As Integer, ByRef code As String, ByRef errText As String) As Integer
+    Dim lx As LexerState
+    Dim helper As ParseState
+    Dim declaredCount As Integer = gDeclaredTypeCount
+    Dim referencedCount As Integer = gReferencedTypeCount
+    Dim declaredNames(Any) As String, referencedNames(Any) As String
+    Dim i As Integer
+    If declaredCount > 0 Then ReDim declaredNames(declaredCount - 1)
+    If referencedCount > 0 Then ReDim referencedNames(referencedCount - 1)
+    For i = 0 To declaredCount - 1: declaredNames(i) = gDeclaredTypeNames(i): Next i
+    For i = 0 To referencedCount - 1: referencedNames(i) = gReferencedTypeNames(i): Next i
+    LexerInit lx, code
+    ParserInit helper, lx
+    Dim parsed As Integer = ParseProgram(helper)
+    gDeclaredTypeCount = declaredCount: gReferencedTypeCount = referencedCount
+    If declaredCount > 0 Then ReDim gDeclaredTypeNames(declaredCount - 1)
+    If referencedCount > 0 Then ReDim gReferencedTypeNames(referencedCount - 1)
+    For i = 0 To declaredCount - 1: gDeclaredTypeNames(i) = declaredNames(i): Next i
+    For i = 0 To referencedCount - 1: gReferencedTypeNames(i) = referencedNames(i): Next i
+    If parsed = 0 Then errText = "semantic: degerle kopya acilimi ayristirilamadi: " & helper.lastError: Return 0
+    Dim offset As Integer = ps.ast.count - 1
+    Dim lineNo As Integer = ps.ast.nodes(origin).lineNo
+    Dim colNo As Integer = ps.ast.nodes(origin).colNo
+    Dim sourceFile As String = ps.ast.nodes(origin).sourceFile
+    For i = 1 To helper.ast.count - 1
+        Dim result As Integer = ASTNewNode(ps.ast, helper.ast.nodes(i).kind, "", "", 0, 0)
+        ps.ast.nodes(result) = helper.ast.nodes(i)
+        With ps.ast.nodes(result)
+            If .left >= 0 Then .left += offset
+            If .right >= 0 Then .right += offset
+            If .firstChild >= 0 Then .firstChild += offset
+            If .nextSibling >= 0 Then .nextSibling += offset
+            If .parent >= 0 Then .parent += offset
+            .lineNo = lineNo: .colNo = colNo: .sourceFile = sourceFile
+        End With
+    Next i
+    Dim st As Integer = helper.ast.nodes(helper.rootNode).firstChild
+    Do While st <> -1
+        Dim nextSt As Integer = helper.ast.nodes(st).nextSibling
+        Dim moved As Integer = st + offset
+        ps.ast.nodes(moved).nextSibling = -1
+        ps.ast.nodes(moved).parent = -1
+        ASTAddChild ps.ast, owner, moved
+        st = nextSt
+    Loop
+    Return 1
+End Function
+
+Private Function SemNormalizeArrayCopies(ByRef ps As ParseState, ByRef errText As String) As Integer
+    SemVcIndexRefresh
+    Dim sourceCount As Integer = ps.ast.count
+    Dim i As Integer
+    For i = 0 To sourceCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_ASSIGN_STMT Then Continue For
+        Dim opText As String = Trim(ps.ast.nodes(i).op)
+        If opText <> "=" And opText <> "" Then Continue For
+        Dim lhs As Integer = ps.ast.nodes(i).left
+        Dim rhs As Integer = ps.ast.nodes(i).right
+        Dim dstDecl As Integer = SemVcArrayDecl(ps, lhs)
+        If dstDecl < 0 Then Continue For
+        Dim srcDecl As Integer = SemVcArrayDecl(ps, rhs)
+        If srcDecl < 0 Then Continue For   ' dizi degiskeni olmayan kaynak: bu acilimin kapsami disi (mevcut kurallar)
+        Dim dstName As String = Trim(ps.ast.nodes(lhs).value)
+        Dim srcName As String = Trim(ps.ast.nodes(rhs).value)
+        Dim srcDims As Integer = SemChildCount(ps, SemVcDimBounds(ps, srcDecl))
+        Dim dstDims As Integer = SemChildCount(ps, SemVcDimBounds(ps, dstDecl))
+        Dim dstDynamic As Integer = IIf(dstDims = 0, 1, 0)
+        If srcDims = 0 Then srcDims = IIf(dstDims > 0, dstDims, 1)
+        If dstDims = 0 Then dstDims = srcDims
+        If srcDims <> dstDims Then
+            errText = "semantic: S-228: butun-dizi atamasinda boyut sayilari farkli: " & dstName & " (" & dstDims & ") = " & srcName & " (" & srcDims & ")"
+            Return 0
+        End If
+        ' Donusturulecek dugum: ASSIGN -> etkisiz kosullu blok (MID atamasindaki kap bicimi).
+        ps.ast.nodes(i).kind = "IF_STMT"
+        ps.ast.nodes(i).op = "ARRAY_COPY"
+        ps.ast.nodes(i).value = ""
+        ps.ast.nodes(i).left = -1
+        ps.ast.nodes(i).right = -1
+        ps.ast.nodes(i).firstChild = -1
+        Dim alwaysNode As Integer = SemStaticNode(ps, i, "NUMBER", "1")
+        ASTAddChild ps.ast, i, alwaysNode
+        If UCase(dstName) = UCase(srcName) Then Continue For
+        Dim tag As String = "_UXB_AC_" & LTrim(Str(i)) & "_"
+        Dim d As Integer, code As String, dimText As String, idxText As String
+        Dim nl As String = Chr(10)
+        For d = 1 To srcDims
+            If d > 1 Then idxText &= ", "
+            idxText &= tag & d
+            dimText = IIf(srcDims = 1, "", ", " & d)
+            code &= "DIM " & tag & d & " AS I64" & nl
+        Next d
+        If dstDynamic <> 0 Then
+            code &= "REDIM " & dstName & "("
+            For d = 1 To srcDims
+                dimText = IIf(srcDims = 1, "", ", " & d)
+                If d > 1 Then code &= ", "
+                code &= "LBOUND(" & srcName & dimText & ") TO UBOUND(" & srcName & dimText & ")"
+            Next d
+            code &= ")"
+            Dim elemType As String = ""
+            Dim tch As Integer = ps.ast.nodes(dstDecl).firstChild
+            Do While tch <> -1
+                If ps.ast.nodes(tch).kindId = UXB_AST_KIND_TYPE_REF Then elemType = Trim(ps.ast.nodes(tch).value): Exit Do
+                tch = ps.ast.nodes(tch).nextSibling
+            Loop
+            If elemType <> "" Then code &= " AS " & elemType
+            code &= nl
+        Else
+            For d = 1 To srcDims
+                dimText = IIf(srcDims = 1, "", ", " & d)
+                code &= "IF LBOUND(" & dstName & dimText & ") <> LBOUND(" & srcName & dimText & ") OR UBOUND(" & dstName & dimText & ") <> UBOUND(" & srcName & dimText & ") THEN THROW " & Chr(34) & "array assignment " & dstName & " = " & srcName & ": bounds differ in dimension " & d & Chr(34) & nl
+            Next d
+        End If
+        For d = 1 To srcDims
+            dimText = IIf(srcDims = 1, "", ", " & d)
+            code &= "FOR " & tag & d & " = LBOUND(" & srcName & dimText & ") TO UBOUND(" & srcName & dimText & ")" & nl
+        Next d
+        code &= dstName & "(" & idxText & ") = " & srcName & "(" & idxText & ")" & nl
+        For d = srcDims To 1 Step -1
+            code &= "NEXT " & tag & d & nl
+        Next d
+        If SemVcGraft(ps, i, i, code, errText) = 0 Then Return 0
+    Next i
+    Return 1
+End Function
+
+' ---------------------------------------------------------------------------------------------------------------
+' S-227b: butun-kayit atamasinin oge/alan bicimleri (`t = k(0)`, `k(1) = t`, `k(0) = k(1)`, `c.a = b`) motorlarda
+' sessizce yanlisti (alanlar 0 kaliyor ya da yalniz bir yon calisiyordu). Degisken-degisken (`b = a`) bicimi her
+' motorda dogru oldugu icin dokunulmaz. Oge/alan bicimi alan alan atamaya acilir; indis ifadeleri bir kez
+' degerlendirilir (MID atamasinin yakalama kurali: once kaynak, sonra hedef). Ic ice TYPE alanlari ozyinelemeli
+' acilir; dizi alani tasiyan kaydin oge-bicimi kopyasi acik derleme hatasidir (sessiz kopya yok).
+
+Private Function SemVcFindRecord(ByRef ps As ParseState, ByRef typeName As String) As Integer
+    Dim t As String = UCase(Trim(typeName))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    If t = "" Then Return -1
+    Dim i As Integer
+    If UXBAstNameIndexEnsure(ps) <> 0 Then
+        ' S-766: yalniz bu adli TYPE_STMT dugumleri, bastan sona (eski taramayla ayni ilk eslesme)
+        Dim e As Integer = UXBAstNameIndexFirst(5, t)
+        Do While e <> -1
+            i = UXBAstNameIndexNode(e)
+            If UCase(ps.ast.nodes(i).kind) = "TYPE_STMT" AndAlso UCase(Trim(ps.ast.nodes(i).value)) = t Then Return i
+            e = UXBAstNameIndexNext(e)
+        Loop
+        Return -1
+    End If
+    For i = 0 To ps.ast.count - 1
+        If UCase(ps.ast.nodes(i).kind) = "TYPE_STMT" AndAlso UCase(Trim(ps.ast.nodes(i).value)) = t Then Return i
+    Next i
+    Return -1
+End Function
+
+Private Function SemVcTypeRefOf(ByRef ps As ParseState, ByVal declNode As Integer) As String
+    Dim ch As Integer = ps.ast.nodes(declNode).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_TYPE_REF Then Return UCase(Trim(ps.ast.nodes(ch).value))
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return ""
+End Function
+
+' Ad + baglam dugumu icin gorunur DIM_DECL/PARAM_DECL (once ayni rutin, sonra global).
+Private Function SemVcDeclOf(ByRef ps As ParseState, ByVal contextNode As Integer, ByRef nameRaw As String) As Integer
+    Dim nameText As String = UCase(Trim(nameRaw))
+    If nameText = "" Then Return -1
+    Return SemVcVisibleDecl(ps, contextNode, nameText)
+End Function
+
+' Ifadenin kayit turu (TYPE adi) ve bicimi: 1 = duz degisken, 2 = dizi ogesi / alan; kayit degilse "".
+Private Function SemVcRecordTypeOf(ByRef ps As ParseState, ByVal expr As Integer, ByRef formOut As Integer) As String
+    formOut = 0
+    If expr < 0 Then Return ""
+    Dim k As String = UCase(Trim(ps.ast.nodes(expr).kind))
+    Dim decl As Integer, t As String
+    Select Case k
+    Case "IDENT", "IDENTIFIER"
+        decl = SemVcDeclOf(ps, expr, ps.ast.nodes(expr).value)
+        If decl < 0 Then Return ""
+        If SemVcDimBounds(ps, decl) >= 0 Then Return ""
+        t = SemVcTypeRefOf(ps, decl)
+        If SemVcFindRecord(ps, t) < 0 Then Return ""
+        formOut = 1
+        Return t
+    Case "CALL_EXPR"
+        decl = SemVcDeclOf(ps, expr, ps.ast.nodes(expr).value)
+        If decl < 0 Then Return ""
+        If UCase(ps.ast.nodes(decl).kind) <> "DIM_DECL" OrElse SemVcDimBounds(ps, decl) < 0 Then Return ""
+        t = SemVcTypeRefOf(ps, decl)
+        If SemVcFindRecord(ps, t) < 0 Then Return ""
+        formOut = 2
+        Return t
+    Case "FIELD_EXPR"
+        Dim innerForm As Integer
+        Dim rt As String = SemVcRecordTypeOf(ps, ps.ast.nodes(expr).left, innerForm)
+        If rt = "" Then Return ""
+        Dim rec As Integer = SemVcFindRecord(ps, rt)
+        Dim f As Integer = ps.ast.nodes(rec).firstChild
+        Do While f <> -1
+            If UCase(ps.ast.nodes(f).kind) = "TYPE_FIELD" AndAlso UCase(Trim(ps.ast.nodes(f).value)) = UCase(Trim(ps.ast.nodes(expr).value)) Then
+                If SemVcDimBounds(ps, f) >= 0 Then Return ""
+                t = SemVcTypeRefOf(ps, f)
+                If SemVcFindRecord(ps, t) < 0 Then Return ""
+                formOut = 2
+                Return t
+            End If
+            f = ps.ast.nodes(f).nextSibling
+        Loop
+    End Select
+    Return ""
+End Function
+
+' Agactan cikarilan alt agac: havuzu tarayan sonraki gecisler (step3 kapisi) onu kapsamda gormesin diye
+' ust baglarini kopar (dugumler havuzda kalir; ayirma yok).
+Private Sub SemRpDetach(ByRef ps As ParseState, ByVal node As Integer)
+    If node < 0 Then Exit Sub
+    ps.ast.nodes(node).parent = -1
+    ps.ast.nodes(node).nextSibling = -1
+    ps.ast.nodes(node).kind = "REMOVED_" & ps.ast.nodes(node).kind
+    SemRpDetach ps, ps.ast.nodes(node).left
+    SemRpDetach ps, ps.ast.nodes(node).right
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        Dim nx As Integer = ps.ast.nodes(ch).nextSibling
+        SemRpDetach ps, ch
+        ch = nx
+    Loop
+End Sub
+
+' Forward declaration: array-aware record copies are implemented before the
+' generic path builder below.
+Declare Function SemRpChain(ByRef ps As ParseState, ByVal origin As Integer, ByVal baseNode As Integer, ByRef path As String) As Integer
+
+' `dst = src` (kayit turu recType) alan alan: her olcekli alan icin bir ASSIGN; ic ice kayit alanlari ozyinelemeli.
+Private Function SemVcEmitFieldCopies(ByRef ps As ParseState, ByVal owner As Integer, ByVal dst As Integer, ByVal src As Integer, ByRef recType As String, ByVal depth As Integer, ByRef errText As String) As Integer
+    If depth > 64 Then errText = "semantic: S-227b: kayit ic ice derinligi asildi: " & recType: Return 0
+    Dim rec As Integer = SemVcFindRecord(ps, recType)
+    If rec < 0 Then errText = "semantic: S-227b: kayit turu bulunamadi: " & recType: Return 0
+    Dim f As Integer = ps.ast.nodes(rec).firstChild
+    Do While f <> -1
+        If UCase(ps.ast.nodes(f).kind) = "TYPE_FIELD" Then
+            Dim fieldName As String = Trim(ps.ast.nodes(f).value)
+            If SemVcDimBounds(ps, f) >= 0 Then
+                ' Fixed scalar array fields must participate in record copies too.
+                ' Expand each element so RETURN r and hidden-result copies do not
+                ' silently drop the array payload.
+                Dim boundsNode As Integer = SemVcDimBounds(ps, f)
+                Dim rangeNode As Integer = ps.ast.nodes(boundsNode).firstChild
+                If rangeNode < 0 OrElse ps.ast.nodes(rangeNode).nextSibling <> -1 OrElse ps.ast.nodes(rangeNode).kindId <> UXB_AST_KIND_RANGE_EXPR Then
+                    errText = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ") yalnız tek sabit boyutta desteklenir"
+                    Return 0
+                End If
+                Dim loNode As Integer = ps.ast.nodes(rangeNode).left
+                Dim hiNode As Integer = ps.ast.nodes(rangeNode).right
+                If loNode < 0 Or hiNode < 0 OrElse ps.ast.nodes(loNode).kindId <> UXB_AST_KIND_NUMBER OrElse ps.ast.nodes(hiNode).kindId <> UXB_AST_KIND_NUMBER Then
+                    errText = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ") sabit NUMBER sinirlari ister"
+                    Return 0
+                End If
+                Dim lo As Integer = CInt(Val(ps.ast.nodes(loNode).value))
+                Dim hi As Integer = CInt(Val(ps.ast.nodes(hiNode).value))
+                If hi < lo Or hi - lo > 1024 Then
+                    errText = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ") araligi gecersiz veya fazla buyuk"
+                    Return 0
+                End If
+                Dim arrayType As String = SemVcTypeRefOf(ps, f)
+                For ai As Integer = lo To hi
+                    Dim dElem As Integer = SemRpChain(ps, owner, SemMidCloneExpr(ps, dst), fieldName & "(" & LTrim(Str(ai)) & ")")
+                    Dim sElem As Integer = SemRpChain(ps, owner, SemMidCloneExpr(ps, src), fieldName & "(" & LTrim(Str(ai)) & ")")
+                    If SemVcFindRecord(ps, arrayType) >= 0 Then
+                        If SemVcEmitFieldCopies(ps, owner, dElem, sElem, arrayType, depth + 1, errText) = 0 Then Return 0
+                        SemRpDetach ps, dElem
+                        SemRpDetach ps, sElem
+                    Else
+                        Dim ea As Integer = SemStaticNode(ps, owner, "ASSIGN_STMT", "", "=")
+                        ASTSetLeft ps.ast, ea, dElem
+                        ASTSetRight ps.ast, ea, sElem
+                        ASTAddChild ps.ast, owner, ea
+                    End If
+                Next ai
+                f = ps.ast.nodes(f).nextSibling
+                Continue Do
+            End If
+            Dim dField As Integer = SemStaticNode(ps, owner, "FIELD_EXPR", fieldName, ".")
+            ASTSetLeft ps.ast, dField, SemMidCloneExpr(ps, dst)
+            Dim sField As Integer = SemStaticNode(ps, owner, "FIELD_EXPR", fieldName, ".")
+            ASTSetLeft ps.ast, sField, SemMidCloneExpr(ps, src)
+            Dim ft As String = SemVcTypeRefOf(ps, f)
+            If SemVcFindRecord(ps, ft) >= 0 Then
+                If SemVcEmitFieldCopies(ps, owner, dField, sField, ft, depth + 1, errText) = 0 Then Return 0
+                SemRpDetach ps, dField   ' yalnizca klon kaynagiydi
+                SemRpDetach ps, sField
+            Else
+                Dim a As Integer = SemStaticNode(ps, owner, "ASSIGN_STMT", "", "=")
+                ASTSetLeft ps.ast, a, dField
+                ASTSetRight ps.ast, a, sField
+                ASTAddChild ps.ast, owner, a
+            End If
+        End If
+        f = ps.ast.nodes(f).nextSibling
+    Loop
+    Return 1
+End Function
+
+Private Function SemNormalizeRecordElementCopies(ByRef ps As ParseState, ByRef errText As String) As Integer
+    SemVcIndexRefresh
+    Dim sourceCount As Integer = ps.ast.count
+    Dim i As Integer
+    For i = 0 To sourceCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_ASSIGN_STMT Then Continue For
+        Dim opText As String = Trim(ps.ast.nodes(i).op)
+        If opText <> "=" And opText <> "" Then Continue For
+        Dim lhs As Integer = ps.ast.nodes(i).left
+        Dim rhs As Integer = ps.ast.nodes(i).right
+        Dim lf As Integer, rf As Integer
+        Dim lt As String = SemVcRecordTypeOf(ps, lhs, lf)
+        If lt = "" Then Continue For
+        Dim rt As String = SemVcRecordTypeOf(ps, rhs, rf)
+        If rt = "" Or rt <> lt Then Continue For
+        If lf = 1 And rf = 1 Then Continue For
+        ps.ast.nodes(i).kind = "IF_STMT"
+        ps.ast.nodes(i).op = "RECORD_COPY"
+        ps.ast.nodes(i).value = ""
+        ps.ast.nodes(i).left = -1
+        ps.ast.nodes(i).right = -1
+        ps.ast.nodes(i).firstChild = -1
+        ps.ast.nodes(lhs).parent = i
+        ps.ast.nodes(rhs).parent = i
+        Dim alwaysNode As Integer = SemStaticNode(ps, i, "NUMBER", "1")
+        ASTAddChild ps.ast, i, alwaysNode
+        ' Indisler bir kez: once kaynak, sonra hedef (atamanin olagan degerlendirme sirasi).
+        If SemMidCaptureTarget(ps, i, rhs, errText) = 0 Then Return 0
+        If SemMidCaptureTarget(ps, i, lhs, errText) = 0 Then Return 0
+        If SemVcEmitFieldCopies(ps, i, lhs, rhs, lt, 0, errText) = 0 Then Return 0
+    Next i
+    Return 1
+End Function
+
+' ---------------------------------------------------------------------------------------------------------------
+' S-229: kayit (TYPE) parametresi. MIR tabanli motorlar kayit degiskenini yaprak alanlarina duzlestirir ("A.X",
+' "A.Y" olcekli hucreleri); kaydin kendisinin bir bellek kimligi yoktur, bu yuzden kayit bir cagri sinirini
+' gecemiyordu (alici tarafta "P.X" tanimsiz sozde-degisken: MIR/JS sessiz 0/NaN, x64/WASM derlemiyordu).
+' Cozum: on ucta skaler yer degistirme (SROA). Kayit parametresi yaprak alan basina bir olcekli parametreye acilir:
+'   BYVAL p AS N  ->  _UXB_RP_P_1 AS <yaprak1>, ...  + govde basinda  DIM p AS N : p.<yol> = _UXB_RP_P_k
+'   BYREF p AS N  ->  BYREF _UXB_RP_P_k AS <yaprakk>; govdede p.<yol> dogrudan yaprak parametreye yeniden adlanir
+'   cagri  T(a)   ->  T(a.<yol1>, a.<yol2>, ...)   (BYREF'te her yaprak alanin kendisi baglanir: takma ad korunur)
+' Bellek: yigin/gizli ayirma yok; bedel yaprak sayisi kadar olcekli arguman. Kayit argumani yalnizca degisken,
+' dizi ogesi ya da alan olabilir; indisinde rutin cagrisi (yan etki) varsa acik hata (cift degerlendirme yok).
+' Kapsam disi (acik hata/dokunulmaz): dizi alanli kayit, rutin adresi alinmasi, LIB/CDECL/STDCALL dis bildirimler.
+
+Private Function SemRpLeaves(ByRef ps As ParseState, ByRef recType As String, ByRef prefix As String, paths() As String, types() As String, ByRef count As Integer, ByVal depth As Integer, ByRef errText As String) As Integer
+    If depth > 64 Then errText = "semantic: S-229: kayit ic ice derinligi asildi: " & recType: Return 0
+    Dim rec As Integer = SemVcFindRecord(ps, recType)
+    If rec < 0 Then errText = "semantic: S-229: kayit turu bulunamadi: " & recType: Return 0
+    Dim f As Integer = ps.ast.nodes(rec).firstChild
+    Do While f <> -1
+        If UCase(ps.ast.nodes(f).kind) = "TYPE_FIELD" Then
+            Dim fieldName As String = UCase(Trim(ps.ast.nodes(f).value))
+            Dim path As String = IIf(prefix = "", fieldName, prefix & "." & fieldName)
+            If SemVcDimBounds(ps, f) >= 0 Then
+                ' First supported aggregate-array slice: one fixed numeric range.
+                ' Dynamic, multidimensional, and non-literal bounds remain fail-closed.
+                Dim boundsNode As Integer = SemVcDimBounds(ps, f)
+                Dim rangeNode As Integer = ps.ast.nodes(boundsNode).firstChild
+                If rangeNode < 0 OrElse ps.ast.nodes(rangeNode).nextSibling <> -1 OrElse ps.ast.nodes(rangeNode).kindId <> UXB_AST_KIND_RANGE_EXPR Then
+                    errText = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ") yalnız tek sabit boyutta desteklenir"
+                    Return 0
+                End If
+                Dim loNode As Integer = ps.ast.nodes(rangeNode).left
+                Dim hiNode As Integer = ps.ast.nodes(rangeNode).right
+                If loNode < 0 Or hiNode < 0 OrElse ps.ast.nodes(loNode).kindId <> UXB_AST_KIND_NUMBER OrElse ps.ast.nodes(hiNode).kindId <> UXB_AST_KIND_NUMBER Then
+                    errText = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ") sabit NUMBER sinirlari ister"
+                    Return 0
+                End If
+                Dim lo As Integer = CInt(Val(ps.ast.nodes(loNode).value))
+                Dim hi As Integer = CInt(Val(ps.ast.nodes(hiNode).value))
+                If hi < lo Or hi - lo > 1024 Then
+                    errText = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ") araligi gecersiz veya fazla buyuk"
+                    Return 0
+                End If
+                Dim arrayType As String = SemVcTypeRefOf(ps, f)
+                For ai As Integer = lo To hi
+                    Dim elemPath As String = path & "(" & LTrim(Str(ai)) & ")"
+                    If SemVcFindRecord(ps, arrayType) >= 0 Then
+                        If SemRpLeaves(ps, arrayType, elemPath, paths(), types(), count, depth + 1, errText) = 0 Then Return 0
+                    Else
+                        If count > UBound(paths) Then ReDim Preserve paths(count * 2 + 7): ReDim Preserve types(count * 2 + 7)
+                        paths(count) = elemPath
+                        types(count) = arrayType
+                        count += 1
+                    End If
+                Next ai
+                f = ps.ast.nodes(f).nextSibling
+                Continue Do
+            End If
+            Dim ft As String = SemVcTypeRefOf(ps, f)
+            If SemVcFindRecord(ps, ft) >= 0 Then
+                If SemRpLeaves(ps, ft, path, paths(), types(), count, depth + 1, errText) = 0 Then Return 0
+            Else
+                If count > UBound(paths) Then ReDim Preserve paths(count * 2 + 7): ReDim Preserve types(count * 2 + 7)
+                paths(count) = path: types(count) = ft
+                count += 1
+            End If
+        End If
+        f = ps.ast.nodes(f).nextSibling
+    Loop
+    Return 1
+End Function
+
+' AST ifadesinin yeniden kurulacak noktasal metni. S-229 yaprak yolu icindeki
+' sabit dizi indislerinde parser'in CALL_EXPR.value sozlesmesini korumak icin
+' kullanilir (orn. p.vals(0), yalnizca vals degil).
+Private Function SemRpExprText(ByRef ps As ParseState, ByVal node As Integer) As String
+    If node < 0 Then Return ""
+    Dim k As String = UCase(Trim(ps.ast.nodes(node).kind))
+    Select Case k
+    Case "IDENT", "IDENTIFIER", "CALL_EXPR"
+        Return Trim(ps.ast.nodes(node).value)
+    Case "FIELD_EXPR"
+        Dim b As String = SemRpExprText(ps, ps.ast.nodes(node).left)
+        If b = "" Then Return Trim(ps.ast.nodes(node).value)
+        Return b & "." & Trim(ps.ast.nodes(node).value)
+    End Select
+    Return Trim(ps.ast.nodes(node).value)
+End Function
+
+' Noktali yolu (`I.A`) `base` uzerine FIELD_EXPR zinciri olarak kurar.
+Private Function SemRpChain(ByRef ps As ParseState, ByVal origin As Integer, ByVal baseNode As Integer, ByRef path As String) As Integer
+    Dim cur As Integer = baseNode
+    Dim startPos As Integer = 1
+    Do
+        Dim dotPos As Integer = InStr(startPos, path, ".")
+        Dim part As String = IIf(dotPos = 0, Mid(path, startPos), Mid(path, startPos, dotPos - startPos))
+        Dim openPos As Integer = InStr(part, "(")
+        If openPos > 0 AndAlso Right(part, 1) = ")" Then
+            Dim fieldPart As String = Left(part, openPos - 1)
+            Dim indexText As String = Mid(part, openPos + 1, Len(part) - openPos - 1)
+            Dim callText As String = SemRpExprText(ps, cur)
+            If callText <> "" Then callText &= "."
+            callText &= fieldPart
+            Dim ae As Integer = SemStaticNode(ps, origin, "CALL_EXPR", callText, ".")
+            ASTSetLeft ps.ast, ae, cur
+            ASTAddChild ps.ast, ae, SemStaticNode(ps, ae, "NUMBER", indexText)
+            cur = ae
+        Else
+            Dim fe As Integer = SemStaticNode(ps, origin, "FIELD_EXPR", part, ".")
+            ASTSetLeft ps.ast, fe, cur
+            cur = fe
+        End If
+        If dotPos = 0 Then Exit Do
+        startPos = dotPos + 1
+    Loop
+    Return cur
+End Function
+
+' FIELD_EXPR zincirinin kokunu ve noktali yolunu verir (kok FIELD_EXPR olmayan ilk alici).
+Private Function SemRpChainPath(ByRef ps As ParseState, ByVal node As Integer, ByRef rootOut As Integer) As String
+    Dim path As String = UCase(Trim(ps.ast.nodes(node).value))
+    Dim cur As Integer = ps.ast.nodes(node).left
+    Do While cur <> -1 AndAlso ps.ast.nodes(cur).kindId = UXB_AST_KIND_FIELD_EXPR
+        path = UCase(Trim(ps.ast.nodes(cur).value)) & "." & path
+        cur = ps.ast.nodes(cur).left
+    Loop
+    rootOut = cur
+    Return path
+End Function
+
+' Ifade agacinda kullanici rutini/yontem cagrisi var mi (dizi indislemesi sayilmaz).
+Private Function SemRpHasCall(ByRef ps As ParseState, ByVal node As Integer) As Integer
+    If node < 0 Then Return 0
+    Dim k As Integer = ps.ast.nodes(node).kindId
+    If k = UXB_AST_KIND_CALL_EXPR Then
+        If ps.ast.nodes(node).left <> -1 Then Return 1
+        If SemVcDeclOf(ps, node, ps.ast.nodes(node).value) < 0 Then Return 1
+    End If
+    If SemRpHasCall(ps, ps.ast.nodes(node).left) Then Return 1
+    If SemRpHasCall(ps, ps.ast.nodes(node).right) Then Return 1
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        If SemRpHasCall(ps, ch) Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
+
+' `node` icin `parent` cocuk zincirindeki onceki kardes (-1: ilk cocuk).
+Private Function SemRpPrevSibling(ByRef ps As ParseState, ByVal parentNode As Integer, ByVal node As Integer) As Integer
+    Dim prev As Integer = -1
+    Dim ch As Integer = ps.ast.nodes(parentNode).firstChild
+    Do While ch <> -1 And ch <> node
+        prev = ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return prev
+End Function
+
+' `parentNode` altinda `prev`'den sonraya (prev = -1: basa) `first..last` kardes zincirini ekler.
+Private Sub SemRpSpliceAfter(ByRef ps As ParseState, ByVal parentNode As Integer, ByVal prev As Integer, ByVal first As Integer, ByVal last As Integer)
+    Dim it As Integer = first
+    Do
+        ps.ast.nodes(it).parent = parentNode
+        If it = last Then Exit Do
+        it = ps.ast.nodes(it).nextSibling
+    Loop
+    If prev = -1 Then
+        ps.ast.nodes(last).nextSibling = ps.ast.nodes(parentNode).firstChild
+        ps.ast.nodes(parentNode).firstChild = first
+    Else
+        ps.ast.nodes(last).nextSibling = ps.ast.nodes(prev).nextSibling
+        ps.ast.nodes(prev).nextSibling = first
+    End If
+End Sub
+
+Type SemRpParam
+    routine As Integer
+    paramNode As Integer
+    ordinal As Integer
+    nameKey As String
+    routineKey As String
+    byRef As Integer
+    recType As String
+    leafFirst As Integer
+    leafCount As Integer
+End Type
+
+Private Function SemRpIsRoutine(ByRef kindText As String) As Integer
+    Select Case UCase(Trim(kindText))
+    Case "SUB_STMT", "FUNCTION_STMT", "DECLARE_SUB_STMT", "DECLARE_FUNCTION_STMT": Return 1
+    End Select
+    Return 0
+End Function
+
+' BYREF kayit parametresinin govdedeki kullanimlarini yaprak parametrelere yeniden adlar.
+Private Function SemRpRenameByRef(ByRef ps As ParseState, ByVal node As Integer, ByRef rp As SemRpParam, leafPaths() As String, ByRef errText As String) As Integer
+    If node < 0 Then Return 1
+    Dim k As Integer = ps.ast.nodes(node).kindId
+    If k = UXB_AST_KIND_FIELD_EXPR Then
+        Dim root As Integer
+        Dim path As String = SemRpChainPath(ps, node, root)
+        If root <> -1 Then
+            Dim rk As Integer = ps.ast.nodes(root).kindId
+            If (rk = UXB_AST_KIND_IDENTIFIER Or rk = UXB_AST_KIND_LONG_IDENTIFIER) AndAlso UCase(Trim(ps.ast.nodes(root).value)) = rp.nameKey AndAlso SemVcDeclOf(ps, root, ps.ast.nodes(root).value) = rp.paramNode Then
+                Dim j As Integer
+                For j = 0 To rp.leafCount - 1
+                    If leafPaths(rp.leafFirst + j) = path Then
+                        SemRpDetach ps, ps.ast.nodes(node).left
+                        ps.ast.nodes(node).kind = "IDENT"
+                        ps.ast.nodes(node).value = "_UXB_RP_" & rp.nameKey & "_" & LTrim(Str(j + 1))
+                        ps.ast.nodes(node).op = ""
+                        ps.ast.nodes(node).left = -1
+                        Return 1
+                    End If
+                Next j
+                ' Ara kayit (p.ic) butun olarak: atama/cagri acilimlari bunu zaten alanlarina bolmus olmali.
+                errText = "semantic: S-229: BYREF kayit parametresi " & rp.nameKey & " icin " & rp.nameKey & "." & path & " burada butun kayit olarak kullanilamaz; alanlarini kullanin"
+                Return 0
+            End If
+        End If
+    ElseIf k = UXB_AST_KIND_IDENTIFIER Or k = UXB_AST_KIND_LONG_IDENTIFIER Then
+        If UCase(Trim(ps.ast.nodes(node).value)) = rp.nameKey AndAlso SemVcDeclOf(ps, node, ps.ast.nodes(node).value) = rp.paramNode Then
+            errText = "semantic: S-229: BYREF kayit parametresi " & rp.nameKey & " burada butun kayit olarak kullanilamaz (atama ve kayit parametreli cagri disinda); alanlarini kullanin"
+            Return 0
+        End If
+    End If
+    If SemRpRenameByRef(ps, ps.ast.nodes(node).left, rp, leafPaths(), errText) = 0 Then Return 0
+    If SemRpRenameByRef(ps, ps.ast.nodes(node).right, rp, leafPaths(), errText) = 0 Then Return 0
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        If ps.ast.nodes(ch).kindId <> UXB_AST_KIND_PARAM_DECL Then
+            If SemRpRenameByRef(ps, ch, rp, leafPaths(), errText) = 0 Then Return 0
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 1
+End Function
+
+Private Function SemNormalizeRecordParams(ByRef ps As ParseState, ByRef errText As String) As Integer
+    SemVcIndexRefresh
+    Dim rps(Any) As SemRpParam
+    Dim rpCount As Integer = 0
+    Dim leafPaths(Any) As String, leafTypes(Any) As String
+    ReDim leafPaths(7): ReDim leafTypes(7)
+    Dim leafTotal As Integer = 0
+    Dim i As Integer, j As Integer
+
+    ' 1) Kayit parametrelerini topla.
+    For i = 0 To ps.ast.count - 1
+        If SemRpIsRoutine(ps.ast.nodes(i).kind) = 0 Then Continue For
+        If InStr(UCase(ps.ast.nodes(i).typeName), "LIB=") > 0 Then Continue For
+        Dim conv As String = UCase(Trim(ps.ast.nodes(i).op))
+        If conv = "CDECL" Or conv = "STDCALL" Then Continue For
+        Dim ordinal As Integer = 0
+        Dim ch As Integer = ps.ast.nodes(i).firstChild
+        Do While ch <> -1
+            If ps.ast.nodes(ch).kindId = UXB_AST_KIND_PARAM_DECL Then
+                Dim pt As String = SemVcTypeRefOf(ps, ch)
+                If InStr(pt, "[") = 0 AndAlso SemVcFindRecord(ps, pt) >= 0 Then
+                    If rpCount > UBound(rps) Then ReDim Preserve rps(rpCount * 2 + 3)
+                    With rps(rpCount)
+                        .routine = i: .paramNode = ch: .ordinal = ordinal
+                        .nameKey = UCase(Trim(ps.ast.nodes(ch).value))
+                        .routineKey = SemScopedRoutineName(ps, i, ps.ast.nodes(i).value)
+                        .byRef = IIf(UCase(Trim(ps.ast.nodes(ch).op)) = "BYREF", 1, 0)
+                        .recType = pt
+                        .leafFirst = leafTotal
+                    End With
+                    Dim before As Integer = leafTotal
+                    If SemRpLeaves(ps, pt, "", leafPaths(), leafTypes(), leafTotal, 0, errText) = 0 Then Return 0
+                    rps(rpCount).leafCount = leafTotal - before
+                    If rps(rpCount).leafCount = 0 Then errText = "semantic: S-229: alansiz kayit parametresi: " & pt: Return 0
+                    rpCount += 1
+                End If
+                ordinal += 1
+            End If
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+    Next i
+    If rpCount = 0 Then Return 1
+
+    ' 2) BYREF kayit parametresinin butun-kayit atamalari (p = x, x = p) -> alan alan.
+    Dim sourceCount As Integer = ps.ast.count
+    For i = 0 To sourceCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_ASSIGN_STMT Then Continue For
+        Dim opText As String = Trim(ps.ast.nodes(i).op)
+        If opText <> "=" And opText <> "" Then Continue For
+        Dim lhs As Integer = ps.ast.nodes(i).left
+        Dim rhs As Integer = ps.ast.nodes(i).right
+        Dim lf As Integer, rf As Integer
+        Dim lt As String = SemVcRecordTypeOf(ps, lhs, lf)
+        If lt = "" Then Continue For
+        Dim rt As String = SemVcRecordTypeOf(ps, rhs, rf)
+        If rt <> lt Or lf <> 1 Or rf <> 1 Then Continue For
+        Dim touches As Integer = 0
+        For j = 0 To rpCount - 1
+            If rps(j).byRef = 0 Then Continue For
+            Dim ld As Integer = SemVcDeclOf(ps, lhs, ps.ast.nodes(lhs).value)
+            Dim rd As Integer = SemVcDeclOf(ps, rhs, ps.ast.nodes(rhs).value)
+            If ld = rps(j).paramNode Or rd = rps(j).paramNode Then touches = 1: Exit For
+        Next j
+        If touches = 0 Then Continue For
+        ps.ast.nodes(i).kind = "IF_STMT"
+        ps.ast.nodes(i).op = "RECORD_COPY"
+        ps.ast.nodes(i).value = ""
+        ps.ast.nodes(i).left = -1
+        ps.ast.nodes(i).right = -1
+        ps.ast.nodes(i).firstChild = -1
+        ASTAddChild ps.ast, i, SemStaticNode(ps, i, "NUMBER", "1")
+        If SemVcEmitFieldCopies(ps, i, lhs, rhs, lt, 0, errText) = 0 Then Return 0
+        SemRpDetach ps, lhs
+        SemRpDetach ps, rhs
+    Next i
+
+    ' 3) Cagri noktalari: kayit argumani -> yaprak alan argumanlari.
+    sourceCount = ps.ast.count
+    For i = 0 To sourceCount - 1
+        Dim ck As Integer = ps.ast.nodes(i).kindId
+        If ck <> UXB_AST_KIND_CALL_STMT And ck <> UXB_AST_KIND_CALL_EXPR Then Continue For
+        Dim callKey As String = UCase(Trim(ps.ast.nodes(i).value))
+        ' Rutin adresi: dolayli cagri yaprak acilimini goremez.
+        If (callKey = "CODEPTR" Or callKey = "PROCPTR") AndAlso ps.ast.nodes(i).firstChild <> -1 Then
+            Dim target As String = SemScopedRoutineName(ps, i, ps.ast.nodes(ps.ast.nodes(i).firstChild).value)
+            For j = 0 To rpCount - 1
+                If rps(j).routineKey = target Or UCase(Trim(ps.ast.nodes(rps(j).routine).value)) = target Then
+                    errText = "semantic: S-229: kayit parametreli rutinin (" & target & ") adresi alinamaz"
+                    Return 0
+                End If
+            Next j
+            Continue For
+        End If
+        If ps.ast.nodes(i).left <> -1 Then Continue For
+        If SemVcDeclOf(ps, i, ps.ast.nodes(i).value) >= 0 Then Continue For   ' dizi indislemesi
+        Dim scoped As String = SemScopedRoutineName(ps, i, ps.ast.nodes(i).value)
+        Dim prevArg As Integer = -1
+        Dim arg As Integer = ps.ast.nodes(i).firstChild
+        Dim argOrdinal As Integer = 0
+        Do While arg <> -1
+            Dim nextArg As Integer = ps.ast.nodes(arg).nextSibling
+            Dim hit As Integer = -1
+            For j = 0 To rpCount - 1
+                If rps(j).ordinal <> argOrdinal Then Continue For
+                If rps(j).routineKey = scoped Or (InStr(callKey, ".") = 0 AndAlso UCase(Trim(ps.ast.nodes(rps(j).routine).value)) = callKey AndAlso InStr(rps(j).routineKey, ".") = 0) Then hit = j: Exit For
+            Next j
+            If hit >= 0 Then
+                Dim af As Integer
+                Dim at As String = SemVcRecordTypeOf(ps, arg, af)
+                If at <> rps(hit).recType Then
+                    errText = "semantic: S-229: " & scoped & " parametresi " & rps(hit).nameKey & " icin " & rps(hit).recType & " kaydi (degisken, dizi ogesi ya da alan) beklenir"
+                    Return 0
+                End If
+                If SemRpHasCall(ps, arg) Then
+                    errText = "semantic: S-229: " & scoped & " kayit argumaninin indisinde rutin cagrisi var (cift degerlendirilirdi); indisi once bir degiskene atayin"
+                    Return 0
+                End If
+                Dim firstLeaf As Integer = -1, lastLeaf As Integer = -1
+                For k As Integer = 0 To rps(hit).leafCount - 1
+                    Dim leafNode As Integer = SemRpChain(ps, arg, SemMidCloneExpr(ps, arg), leafPaths(rps(hit).leafFirst + k))
+                    If firstLeaf = -1 Then firstLeaf = leafNode Else ps.ast.nodes(lastLeaf).nextSibling = leafNode
+                    lastLeaf = leafNode
+                Next k
+                ps.ast.nodes(lastLeaf).nextSibling = nextArg
+                If prevArg = -1 Then ps.ast.nodes(i).firstChild = firstLeaf Else ps.ast.nodes(prevArg).nextSibling = firstLeaf
+                Dim it As Integer = firstLeaf
+                Do While it <> nextArg
+                    ps.ast.nodes(it).parent = i
+                    it = ps.ast.nodes(it).nextSibling
+                Loop
+                SemRpDetach ps, arg
+                prevArg = lastLeaf
+            Else
+                prevArg = arg
+            End If
+            argOrdinal += 1
+            arg = nextArg
+        Loop
+    Next i
+
+    ' 4) Rutin imzalari ve govdeleri.
+    For j = 0 To rpCount - 1
+        Dim r As Integer = rps(j).routine
+        Dim pn As Integer = rps(j).paramNode
+        If rps(j).byRef <> 0 Then
+            If SemRpRenameByRef(ps, r, rps(j), leafPaths(), errText) = 0 Then Return 0
+        End If
+        Dim firstP As Integer = -1, lastP As Integer = -1
+        For k As Integer = 0 To rps(j).leafCount - 1
+            Dim np As Integer = SemStaticNode(ps, pn, "PARAM_DECL", "_UXB_RP_" & rps(j).nameKey & "_" & LTrim(Str(k + 1)), ps.ast.nodes(pn).op)
+            ps.ast.nodes(np).typeName = leafTypes(rps(j).leafFirst + k)
+            ps.ast.nodes(np).flags = ps.ast.nodes(pn).flags
+            ASTAddChild ps.ast, np, SemStaticNode(ps, pn, "TYPE_REF", leafTypes(rps(j).leafFirst + k))
+            If firstP = -1 Then firstP = np Else ps.ast.nodes(lastP).nextSibling = np
+            lastP = np
+        Next k
+        Dim prevP As Integer = SemRpPrevSibling(ps, r, pn)
+        ps.ast.nodes(lastP).nextSibling = ps.ast.nodes(pn).nextSibling
+        If prevP = -1 Then ps.ast.nodes(r).firstChild = firstP Else ps.ast.nodes(prevP).nextSibling = firstP
+        Dim itp As Integer = firstP
+        Do
+            ps.ast.nodes(itp).parent = r
+            If itp = lastP Then Exit Do
+            itp = ps.ast.nodes(itp).nextSibling
+        Loop
+        SemRpDetach ps, pn
+
+        ' BYVAL govde: yerel kopya; bildirim (DECLARE_*) govdesizdir.
+        Dim rk As Integer = ps.ast.nodes(r).kindId
+        If rps(j).byRef = 0 And (rk = UXB_AST_KIND_SUB_STMT Or rk = UXB_AST_KIND_FUNCTION_STMT) Then
+            Dim anchor As Integer = -1
+            Dim c As Integer = ps.ast.nodes(r).firstChild
+            Do While c <> -1
+                Dim cKind As String = UCase(Trim(ps.ast.nodes(c).kind))
+                If cKind = "PARAM_DECL" Or cKind = "RETURN_TYPE" Or cKind = "GENERIC_PARAM" Then anchor = c
+                c = ps.ast.nodes(c).nextSibling
+            Loop
+            Dim dimNode As Integer = SemStaticNode(ps, r, "DIM_STMT")
+            Dim declNode As Integer = SemStaticNode(ps, r, "DIM_DECL", rps(j).nameKey)
+            ASTAddChild ps.ast, declNode, SemStaticNode(ps, r, "TYPE_REF", rps(j).recType)
+            ASTAddChild ps.ast, dimNode, declNode
+            Dim lastS As Integer = dimNode
+            For k As Integer = 0 To rps(j).leafCount - 1
+                Dim a As Integer = SemStaticNode(ps, r, "ASSIGN_STMT", "", "=")
+                ASTSetLeft ps.ast, a, SemRpChain(ps, r, SemStaticNode(ps, r, "IDENT", rps(j).nameKey), leafPaths(rps(j).leafFirst + k))
+                ASTSetRight ps.ast, a, SemStaticNode(ps, r, "IDENT", "_UXB_RP_" & rps(j).nameKey & "_" & LTrim(Str(k + 1)))
+                ps.ast.nodes(lastS).nextSibling = a
+                lastS = a
+            Next k
+            SemRpSpliceAfter ps, r, anchor, dimNode, lastS
+        End If
+    Next j
+    Return 1
+End Function
+
+' ---------------------------------------------------------------------------------------------------------------
+' S-227: kayit donduren FUNCTION. Ayni kok neden (S-229): MIR tabanli motorlarda kaydin bellek kimligi yok, sonuc kaydi
+' cagri sinirini gecemiyordu (gate: UXB_RECORD_RETURN_UNSUPPORTED). SROA ile gizli cikis parametreleri:
+'   FUNCTION F(args) AS N  ->  SUB F(args, BYREF _UXB_RR_1 AS <yaprak1>, ...)
+'     govde basi: DIM _UXB_RV AS N ; `F = e` / `F.x = e` (ad atamasi) -> _UXB_RV
+'     RETURN e      ->  _UXB_RV = e : _UXB_RR_k = _UXB_RV.<yol_k> ... : RETURN   (EXIT FUNCTION ve govde sonu da yazar)
+'   v = F(a)        ->  F(a, v.<yol_1>, ..., v.<yol_k>)            (dogrudan hedefe; ara kopya yok)
+'   ifade icinde    ->  DIM _UXB_RT_n AS N : F(a, _UXB_RT_n.<yol>...) deyimden once; cagri yerine _UXB_RT_n
+' Ifade bicimi yalniz ASSIGN/CALL/PRINT/RETURN deyimlerinde (degerlendirme bir kez ve kosulsuz); dongu/IF kosulu ve
+' DIM ilk degeri gibi baglamlarda acik hata. Sinif yontemleri/ozellikleri: gate kurali surer.
+
+Type SemRrFunc
+    routine As Integer
+    routineKey As String
+    nameKey As String
+    recType As String
+    leafFirst As Integer
+    leafCount As Integer
+End Type
+
+Private Function SemRrIsStmtKind(ByRef k As String) As Integer
+    Select Case k
+    Case "ASSIGN_STMT", "CALL_STMT", "PRINT_STMT", "RETURN_STMT", "DIM_STMT", "IF_STMT", "EXPR_STMT": Return 1
+    End Select
+    Return 0
+End Function
+
+' Yaprak cikis atamalari (_UXB_RR_k = _UXB_RV.<yol>) zinciri; first/last dondurur.
+Private Sub SemRrCopyOut(ByRef ps As ParseState, ByVal origin As Integer, ByRef rf As SemRrFunc, leafPaths() As String, ByRef firstOut As Integer, ByRef lastOut As Integer)
+    firstOut = -1: lastOut = -1
+    For k As Integer = 0 To rf.leafCount - 1
+        Dim a As Integer = SemStaticNode(ps, origin, "ASSIGN_STMT", "", "=")
+        ASTSetLeft ps.ast, a, SemStaticNode(ps, origin, "IDENT", "_UXB_RR_" & LTrim(Str(k + 1)))
+        ASTSetRight ps.ast, a, SemRpChain(ps, origin, SemStaticNode(ps, origin, "IDENT", "_UXB_RV"), leafPaths(rf.leafFirst + k))
+        If firstOut = -1 Then firstOut = a Else ps.ast.nodes(lastOut).nextSibling = a
+        lastOut = a
+    Next k
+End Sub
+
+' Direct return-source copy used for fixed array leaves. The array-backed
+' temporary `_UXB_RV` is a scalarized record carrier; copying an inline array
+' through that carrier is not yet storage-stable in every interpreter. When
+' RETURN has an addressable record variable (RETURN r), bind each hidden leaf
+' directly to r.<path> so the source inline-field storage is preserved.
+Private Sub SemRrCopyOutSource(ByRef ps As ParseState, ByVal origin As Integer, ByRef rf As SemRrFunc, leafPaths() As String, ByVal sourceNode As Integer, ByRef firstOut As Integer, ByRef lastOut As Integer)
+    firstOut = -1: lastOut = -1
+    For k As Integer = 0 To rf.leafCount - 1
+        Dim a As Integer = SemStaticNode(ps, origin, "ASSIGN_STMT", "", "=")
+        ASTSetLeft ps.ast, a, SemStaticNode(ps, origin, "IDENT", "_UXB_RR_" & LTrim(Str(k + 1)))
+        ASTSetRight ps.ast, a, SemRpChain(ps, origin, SemMidCloneExpr(ps, sourceNode), leafPaths(rf.leafFirst + k))
+        If firstOut = -1 Then firstOut = a Else ps.ast.nodes(lastOut).nextSibling = a
+        lastOut = a
+    Next k
+End Sub
+
+' `F` adinin govdedeki sonuc-degiskeni kullanimlari (tanimli yerel/parametre degilse) -> _UXB_RV.
+Private Function SemRrRenameResult(ByRef ps As ParseState, ByVal node As Integer, ByRef rf As SemRrFunc) As Integer
+    If node < 0 Then Return 1
+    Dim k As String = UCase(Trim(ps.ast.nodes(node).kind))
+    If (k = "IDENT" Or k = "IDENTIFIER") AndAlso UCase(Trim(ps.ast.nodes(node).value)) = rf.nameKey Then
+        If SemVcDeclOf(ps, node, ps.ast.nodes(node).value) < 0 Then ps.ast.nodes(node).value = "_UXB_RV"
+    End If
+    If k = "RETURN_STMT" Or k = "IF_STMT" Then
+        ' govde yuruyusu bunlari ayrica isler (yalnizca ifade alt agaclari burada)
+    End If
+    SemRrRenameResult ps, ps.ast.nodes(node).left, rf
+    SemRrRenameResult ps, ps.ast.nodes(node).right, rf
+    If k <> "IF_STMT" AndAlso SemStaticRoutineKind(k) = 0 Then
+        Dim ch As Integer = ps.ast.nodes(node).firstChild
+        Do While ch <> -1
+            Dim ck As Integer = ps.ast.nodes(ch).kindId
+            If ck <> UXB_AST_KIND_RETURN_STMT Then SemRrRenameResult ps, ch, rf
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+    End If
+    Return 1
+End Function
+
+' Govdede: RETURN [e] ve ad atamasi.
+Private Function SemRrRewriteBody(ByRef ps As ParseState, ByVal node As Integer, ByRef rf As SemRrFunc, leafPaths() As String, ByRef errText As String) As Integer
+    If node < 0 Then Return 1
+    Dim ch As Integer = ps.ast.nodes(node).firstChild
+    Do While ch <> -1
+        Dim nx As Integer = ps.ast.nodes(ch).nextSibling
+        Dim ck As String = UCase(Trim(ps.ast.nodes(ch).kind))
+        If ck = "PARAM_DECL" Or ck = "RETURN_TYPE" Then ch = nx: Continue Do
+        If SemStaticRoutineKind(ck) <> 0 Then ch = nx: Continue Do   ' ic ice rutin (varsa) kendi isini yapar
+        If ck = "RETURN_STMT" Then
+            Dim valueNode As Integer = ps.ast.nodes(ch).firstChild
+            Dim directReturnSource As Integer = -1
+            ' RETURN_STMT -> kap: [_UXB_RV = e] + cikis yazimi + RETURN (SUB)
+            ps.ast.nodes(ch).kind = "IF_STMT"
+            ps.ast.nodes(ch).op = "RECORD_RETURN"
+            ps.ast.nodes(ch).firstChild = -1
+            ASTAddChild ps.ast, ch, SemStaticNode(ps, ch, "NUMBER", "1")
+            If valueNode >= 0 Then
+                ps.ast.nodes(valueNode).nextSibling = -1
+                Dim vf As Integer
+                Dim vt As String = SemVcRecordTypeOf(ps, valueNode, vf)
+                If vt <> "" AndAlso vt <> rf.recType Then
+                    errText = "semantic: S-227: " & rf.nameKey & " " & rf.recType & " dondurur; RETURN ifadesi " & vt
+                    Return 0
+                End If
+                If vf = 2 Then
+                    If SemVcEmitFieldCopies(ps, ch, SemStaticNode(ps, ch, "IDENT", "_UXB_RV"), valueNode, rf.recType, 0, errText) = 0 Then Return 0
+                    SemRpDetach ps, valueNode
+                Else
+                    ' Keep an addressable RETURN variable for direct leaf copy;
+                    ' this avoids routing inline array fields through `_UXB_RV`.
+                    If vf = 1 Then directReturnSource = SemMidCloneExpr(ps, valueNode)
+                    Dim asg As Integer = SemStaticNode(ps, ch, "ASSIGN_STMT", "", "=")
+                    ASTSetLeft ps.ast, asg, SemStaticNode(ps, ch, "IDENT", "_UXB_RV")
+                    ASTSetRight ps.ast, asg, valueNode
+                    ASTAddChild ps.ast, ch, asg
+                End If
+            End If
+            Dim f1 As Integer, l1 As Integer
+            If directReturnSource >= 0 Then
+                SemRrCopyOutSource ps, ch, rf, leafPaths(), directReturnSource, f1, l1
+            Else
+                SemRrCopyOut ps, ch, rf, leafPaths(), f1, l1
+            End If
+            Dim lastC As Integer = ps.ast.nodes(ch).firstChild
+            Do While ps.ast.nodes(lastC).nextSibling <> -1: lastC = ps.ast.nodes(lastC).nextSibling: Loop
+            SemRpSpliceAfter ps, ch, lastC, f1, l1
+            ASTAddChild ps.ast, ch, SemStaticNode(ps, ch, "RETURN_STMT", "", "SUB")
+        Else
+            If SemRrRenameResult(ps, ch, rf) = 0 Then Return 0
+            If SemRrRewriteBody(ps, ch, rf, leafPaths(), errText) = 0 Then Return 0
+        End If
+        ch = nx
+    Loop
+    Return 1
+End Function
+
+
+' CALL_EXPR'in arguman zincirini yeni bir CALL_STMT'e tasir ve cikis yapraklarini ekler.
+Private Function SemRrBuildCall(ByRef ps As ParseState, ByVal callExpr As Integer, ByVal intoNode As Integer, ByVal targetBase As Integer, ByRef rf As SemRrFunc, leafPaths() As String) As Integer
+    ps.ast.nodes(intoNode).kind = "CALL_STMT"
+    ps.ast.nodes(intoNode).value = ps.ast.nodes(callExpr).value
+    ps.ast.nodes(intoNode).op = ""
+    ps.ast.nodes(intoNode).left = -1
+    ps.ast.nodes(intoNode).right = -1
+    Dim args As Integer = ps.ast.nodes(callExpr).firstChild
+    ps.ast.nodes(intoNode).firstChild = args
+    Dim lastA As Integer = -1
+    Dim it As Integer = args
+    Do While it <> -1
+        ps.ast.nodes(it).parent = intoNode
+        lastA = it
+        it = ps.ast.nodes(it).nextSibling
+    Loop
+    ps.ast.nodes(callExpr).firstChild = -1
+    For k As Integer = 0 To rf.leafCount - 1
+        Dim leafNode As Integer = SemRpChain(ps, intoNode, SemMidCloneExpr(ps, targetBase), leafPaths(rf.leafFirst + k))
+        If lastA = -1 Then ps.ast.nodes(intoNode).firstChild = leafNode Else ps.ast.nodes(lastA).nextSibling = leafNode
+        ps.ast.nodes(leafNode).parent = intoNode
+        lastA = leafNode
+    Next k
+    Return 1
+End Function
+
+Private Function SemNormalizeRecordReturns(ByRef ps As ParseState, ByRef errText As String) As Integer
+    SemVcIndexRefresh
+    Dim rfs(Any) As SemRrFunc
+    Dim rfCount As Integer = 0
+    Dim leafPaths(Any) As String, leafTypes(Any) As String
+    ReDim leafPaths(7): ReDim leafTypes(7)
+    Dim leafTotal As Integer = 0
+    Dim i As Integer, j As Integer
+
+    ' A) Kayit donduren FUNCTION'lari topla (DECLARE_FUNCTION oncu bildirimi de).
+    For i = 0 To ps.ast.count - 1
+        Dim rk0 As Integer = ps.ast.nodes(i).kindId
+        If rk0 <> UXB_AST_KIND_FUNCTION_STMT And rk0 <> UXB_AST_KIND_DECLARE_FUNCTION_STMT Then Continue For
+        If InStr(UCase(ps.ast.nodes(i).typeName), "LIB=") > 0 Then Continue For
+        Dim rt As Integer = -1
+        Dim c As Integer = ps.ast.nodes(i).firstChild
+        Do While c <> -1
+            If ps.ast.nodes(c).kindId = UXB_AST_KIND_RETURN_TYPE Then rt = c: Exit Do
+            c = ps.ast.nodes(c).nextSibling
+        Loop
+        If rt < 0 Then Continue For
+        Dim recT As String = UCase(Trim(ps.ast.nodes(rt).value))
+        If SemVcFindRecord(ps, recT) < 0 Then Continue For
+        If rfCount > UBound(rfs) Then ReDim Preserve rfs(rfCount * 2 + 3)
+        With rfs(rfCount)
+            .routine = i
+            .routineKey = SemScopedRoutineName(ps, i, ps.ast.nodes(i).value)
+            .nameKey = UCase(Trim(ps.ast.nodes(i).value))
+            .recType = recT
+            .leafFirst = leafTotal
+        End With
+        Dim before As Integer = leafTotal
+        If SemRpLeaves(ps, recT, "", leafPaths(), leafTypes(), leafTotal, 0, errText) = 0 Then
+            errText = "semantic: S-227: kayit sonucu " & recT & " acilamadi: " & errText
+            Return 0
+        End If
+        rfs(rfCount).leafCount = leafTotal - before
+        rfCount += 1
+    Next i
+    If rfCount = 0 Then Return 1
+
+    ' B) Imza + govde.
+    For j = 0 To rfCount - 1
+        Dim r As Integer = rfs(j).routine
+        Dim isDecl As Integer = IIf(ps.ast.nodes(r).kindId = UXB_AST_KIND_DECLARE_FUNCTION_STMT, 1, 0)
+        ' RETURN_TYPE'i cikar, son parametreden sonra cikis parametrelerini ekle
+        Dim anchor As Integer = -1, rtNode As Integer = -1
+        Dim c2 As Integer = ps.ast.nodes(r).firstChild
+        Do While c2 <> -1
+            Dim k2 As String = UCase(Trim(ps.ast.nodes(c2).kind))
+            If k2 = "PARAM_DECL" Or k2 = "GENERIC_PARAM" Then anchor = c2
+            If k2 = "RETURN_TYPE" Then rtNode = c2
+            c2 = ps.ast.nodes(c2).nextSibling
+        Loop
+        Dim prevRt As Integer = SemRpPrevSibling(ps, r, rtNode)
+        If prevRt = -1 Then ps.ast.nodes(r).firstChild = ps.ast.nodes(rtNode).nextSibling Else ps.ast.nodes(prevRt).nextSibling = ps.ast.nodes(rtNode).nextSibling
+        SemRpDetach ps, rtNode
+        Dim firstP As Integer = -1, lastP As Integer = -1
+        For k As Integer = 0 To rfs(j).leafCount - 1
+            Dim np As Integer = SemStaticNode(ps, r, "PARAM_DECL", "_UXB_RR_" & LTrim(Str(k + 1)), "BYREF")
+            ps.ast.nodes(np).typeName = leafTypes(rfs(j).leafFirst + k)
+            ASTAddChild ps.ast, np, SemStaticNode(ps, r, "TYPE_REF", leafTypes(rfs(j).leafFirst + k))
+            If firstP = -1 Then firstP = np Else ps.ast.nodes(lastP).nextSibling = np
+            lastP = np
+        Next k
+        SemRpSpliceAfter ps, r, anchor, firstP, lastP
+        ps.ast.nodes(r).kind = IIf(isDecl <> 0, "DECLARE_SUB_STMT", "SUB_STMT")
+        If isDecl <> 0 Then Continue For
+
+        ' govde: on ek DIM _UXB_RV AS N
+        Dim dimNode As Integer = SemStaticNode(ps, r, "DIM_STMT")
+        Dim declNode As Integer = SemStaticNode(ps, r, "DIM_DECL", "_UXB_RV")
+        ASTAddChild ps.ast, declNode, SemStaticNode(ps, r, "TYPE_REF", rfs(j).recType)
+        ASTAddChild ps.ast, dimNode, declNode
+        SemRpSpliceAfter ps, r, lastP, dimNode, dimNode
+        If SemRrRewriteBody(ps, r, rfs(j), leafPaths(), errText) = 0 Then Return 0
+        ' govde sonu: cikis yazimi
+        Dim f2 As Integer, l2 As Integer
+        SemRrCopyOut ps, r, rfs(j), leafPaths(), f2, l2
+        Dim lastS As Integer = ps.ast.nodes(r).firstChild
+        Do While ps.ast.nodes(lastS).nextSibling <> -1: lastS = ps.ast.nodes(lastS).nextSibling: Loop
+        SemRpSpliceAfter ps, r, lastS, f2, l2
+    Next j
+
+    ' C) Cagri noktalari.
+    Dim tmpSeq As Integer = 0
+    Dim sourceCount As Integer = ps.ast.count
+    For i = 0 To sourceCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR Then Continue For
+        If ps.ast.nodes(i).left <> -1 Then Continue For
+        If ps.ast.nodes(i).parent < 0 Then Continue For
+        If SemVcDeclOf(ps, i, ps.ast.nodes(i).value) >= 0 Then Continue For
+        Dim callKey As String = UCase(Trim(ps.ast.nodes(i).value))
+        Dim scoped As String = SemScopedRoutineName(ps, i, ps.ast.nodes(i).value)
+        Dim hit As Integer = -1
+        For j = 0 To rfCount - 1
+            If rfs(j).routineKey = scoped Or (InStr(callKey, ".") = 0 AndAlso rfs(j).nameKey = callKey AndAlso InStr(rfs(j).routineKey, ".") = 0) Then hit = j: Exit For
+        Next j
+        If hit < 0 Then Continue For
+        Dim par As Integer = ps.ast.nodes(i).parent
+        Dim pk As Integer = ps.ast.nodes(par).kindId
+        ' A record-return call in a DIM initializer needs the destination
+        ' variable to exist before the hidden BYREF leaf outputs are written.
+        ' Do not route it through the generic temporary-before-statement path:
+        ' that path runs the call before DIM and loses the generated record
+        ' storage.  Keep the initializer as a harmless zero/default and place
+        ' the lowered call immediately after the DIM statement, targeting the
+        ' declared variable itself.
+        If pk = UXB_AST_KIND_INIT_EXPR Then
+            Dim initDecl As Integer = ps.ast.nodes(par).parent
+            If initDecl >= 0 AndAlso ps.ast.nodes(initDecl).kindId = UXB_AST_KIND_DIM_DECL Then
+                Dim initDim As Integer = ps.ast.nodes(initDecl).parent
+                If initDim >= 0 AndAlso ps.ast.nodes(initDim).kindId = UXB_AST_KIND_DIM_STMT Then
+                    Dim initCall As Integer = SemStaticNode(ps, initDim, "CALL_STMT", ps.ast.nodes(i).value)
+                    Dim initTarget As Integer = SemStaticNode(ps, initDim, "IDENT", ps.ast.nodes(initDecl).value)
+                    SemRrBuildCall ps, i, initCall, initTarget, rfs(hit), leafPaths()
+                    ps.ast.nodes(par).kind = "NUMBER"
+                    ps.ast.nodes(par).value = "0"
+                    ps.ast.nodes(par).op = ""
+                    ps.ast.nodes(par).left = -1
+                    ps.ast.nodes(par).right = -1
+                    ps.ast.nodes(par).firstChild = -1
+                    Dim initContainer As Integer = ps.ast.nodes(initDim).parent
+                    If initContainer >= 0 Then SemRpSpliceAfter ps, initContainer, initDim, initCall, initCall
+                    Continue For
+                End If
+            End If
+        End If
+        ' (a) v = F(...)
+        If pk = UXB_AST_KIND_ASSIGN_STMT AndAlso ps.ast.nodes(par).right = i AndAlso (Trim(ps.ast.nodes(par).op) = "=" Or Trim(ps.ast.nodes(par).op) = "") Then
+            Dim lhs As Integer = ps.ast.nodes(par).left
+            Dim lf As Integer
+            Dim lt As String = SemVcRecordTypeOf(ps, lhs, lf)
+            If lt <> rfs(hit).recType AndAlso Not (UCase(Trim(ps.ast.nodes(lhs).value)) = "_UXB_RV" AndAlso lf = 0) Then
+                errText = "semantic: S-227: " & scoped & " " & rfs(hit).recType & " dondurur; atama hedefi ayni turden kayit olmali"
+                Return 0
+            End If
+            If SemRpHasCall(ps, lhs) Then
+                errText = "semantic: S-227: " & scoped & " sonucunun hedef indisinde rutin cagrisi var; indisi once bir degiskene atayin"
+                Return 0
+            End If
+            SemRrBuildCall ps, i, par, lhs, rfs(hit), leafPaths()
+            SemRpDetach ps, lhs
+            SemRpDetach ps, i
+            Continue For
+        End If
+        ' (b) ifade icinde: deyimden once gecici kayda cagir
+        Dim stmtNode As Integer = par
+        Dim prevUp As Integer = i
+        Do While stmtNode >= 0
+            Dim sk As String = UCase(Trim(ps.ast.nodes(stmtNode).kind))
+            If Right(sk, 5) = "_STMT" Or SemStaticRoutineKind(sk) <> 0 Then Exit Do
+            prevUp = stmtNode
+            stmtNode = ps.ast.nodes(stmtNode).parent
+        Loop
+        If stmtNode < 0 OrElse SemRrIsStmtKind(UCase(Trim(ps.ast.nodes(stmtNode).kind))) = 0 OrElse ps.ast.nodes(stmtNode).parent < 0 Then
+            errText = "semantic: S-227: kayit donduren " & scoped & " cagrisi bu baglamda (kosul/DIM ilk degeri) desteklenmiyor; sonucu once bir kayit degiskenine atayin"
+            Return 0
+        End If
+        tmpSeq += 1
+        Dim tmpName As String = "_UXB_RT_" & LTrim(Str(tmpSeq))
+        Dim tDim As Integer = SemStaticNode(ps, stmtNode, "DIM_STMT")
+        Dim tDecl As Integer = SemStaticNode(ps, stmtNode, "DIM_DECL", tmpName)
+        ASTAddChild ps.ast, tDecl, SemStaticNode(ps, stmtNode, "TYPE_REF", rfs(hit).recType)
+        ASTAddChild ps.ast, tDim, tDecl
+        Dim tCall As Integer = SemStaticNode(ps, stmtNode, "CALL_STMT", ps.ast.nodes(i).value)
+        Dim tBase As Integer = SemStaticNode(ps, stmtNode, "IDENT", tmpName)
+        SemRrBuildCall ps, i, tCall, tBase, rfs(hit), leafPaths()
+        ps.ast.nodes(tDim).nextSibling = tCall
+        Dim sp As Integer = ps.ast.nodes(stmtNode).parent
+        SemRpSpliceAfter ps, sp, SemRpPrevSibling(ps, sp, stmtNode), tDim, tCall
+        ' cagri dugumu yerinde IDENT tmp olur
+        ps.ast.nodes(i).kind = "IDENT"
+        ps.ast.nodes(i).value = tmpName
+        ps.ast.nodes(i).op = ""
+    Next i
+    Return 1
+End Function
+
+' S-159-L (AST-x64) + tek bicim: kalan duz-degisken butun-kayit atamalari (`a = b`, S-227'nin `_UXB_RV = r`'si) da
+' alan alan atamaya iner. MIR tabanli motorlar zaten yaprak hucrelerle calistigindan bedel ayni; eski AST-x64 yolu
+' butun-kayit atamasini hic desteklemiyordu. Dizi alanli kayitlar motorlarin yerel butun-kopya yolunda kalir.
+Private Function SemNormalizePlainRecordCopies(ByRef ps As ParseState, ByRef errText As String) As Integer
+    SemVcIndexRefresh
+    Dim sourceCount As Integer = ps.ast.count
+    Dim paths(Any) As String, types(Any) As String
+    For i As Integer = 0 To sourceCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_ASSIGN_STMT Then Continue For
+        If ps.ast.nodes(i).parent < 0 Then Continue For
+        Dim opText As String = Trim(ps.ast.nodes(i).op)
+        If opText <> "=" And opText <> "" Then Continue For
+        Dim lhs As Integer = ps.ast.nodes(i).left
+        Dim rhs As Integer = ps.ast.nodes(i).right
+        Dim lf As Integer, rf As Integer
+        Dim lt As String = SemVcRecordTypeOf(ps, lhs, lf)
+        If lt = "" Or lf <> 1 Then Continue For
+        Dim rt As String = SemVcRecordTypeOf(ps, rhs, rf)
+        If rt <> lt Or rf <> 1 Then Continue For
+        If UCase(Trim(ps.ast.nodes(lhs).value)) = UCase(Trim(ps.ast.nodes(rhs).value)) Then Continue For
+        ReDim paths(3): ReDim types(3)
+        Dim cnt As Integer = 0, probeErr As String
+        If SemRpLeaves(ps, lt, "", paths(), types(), cnt, 0, probeErr) = 0 Then Continue For   ' dizi alanli: yerel yol
+        ps.ast.nodes(i).kind = "IF_STMT"
+        ps.ast.nodes(i).op = "RECORD_COPY"
+        ps.ast.nodes(i).value = ""
+        ps.ast.nodes(i).left = -1
+        ps.ast.nodes(i).right = -1
+        ps.ast.nodes(i).firstChild = -1
+        ASTAddChild ps.ast, i, SemStaticNode(ps, i, "NUMBER", "1")
+        For k As Integer = 0 To cnt - 1
+            Dim a As Integer = SemStaticNode(ps, i, "ASSIGN_STMT", "", "=")
+            ASTSetLeft ps.ast, a, SemRpChain(ps, i, SemMidCloneExpr(ps, lhs), paths(k))
+            ASTSetRight ps.ast, a, SemRpChain(ps, i, SemMidCloneExpr(ps, rhs), paths(k))
+            ASTAddChild ps.ast, i, a
+        Next k
+        SemRpDetach ps, lhs
+        SemRpDetach ps, rhs
+    Next i
+    Return 1
+End Function
+
+#endif

@@ -62,6 +62,62 @@ Dim Shared gStiRoutineGlobals(Any) As String ' rutin dugumu -> dokundugu program
 Dim Shared gStiSyncGlobals As String         ' "|AD|"
 Dim Shared gStiGlobalOrder As String         ' "|AD1|AD2|..." bildirim sirasi
 
+' S-766 (2026-12-16): analiz suresince agac degismez; ad aramalari (rutin, sinif, DECLARE) her cagrida butun AST'yi
+' UCase ile tariyordu -- 2048 yerel DIM'li bir islevde her DIM bir sinif aramasi yapiyor, .s10 8 sn suruyordu.
+' Analiz basinda bir kez, kaynak sirasiyla, ilgili dugumlerin listesi ve buyuk harfli adlari kurulur; aramalar
+' ayni sirayla bu listeleri gezer (sonuc eski taramayla birebir ayni). Liste yalniz SemValidateSpawnIsolation
+' icinde gecerlidir; disarida (gStiListsValid = 0) eski tam tarama calisir.
+Dim Shared gStiListsValid As Integer
+Dim Shared gStiListsCount As Integer          ' listelerin kuruldugu ps.ast.count
+Dim Shared gStiRtNode() As Integer            ' rutin dugumleri (UXBTaskIsRoutineKind)
+Dim Shared gStiRtKind() As String
+Dim Shared gStiRtName() As String             ' UCase(Trim(value))
+Dim Shared gStiRtSym() As String              ' UCase(Trim(symbolName))
+Dim Shared gStiRtCount As Integer
+Dim Shared gStiClsNode() As Integer           ' CLASS_STMT dugumleri
+Dim Shared gStiClsName() As String
+Dim Shared gStiClsCount As Integer
+Dim Shared gStiDeclNode() As Integer          ' DECLARE_SUB_STMT / DECLARE_FUNCTION_STMT dugumleri
+Dim Shared gStiDeclName() As String
+Dim Shared gStiDeclLib() As Integer           ' typeName "LIB=..." ise 1
+Dim Shared gStiDeclCount As Integer
+
+Private Sub StiListsBuild(ByRef ps As ParseState)
+    Dim n As Integer = ps.ast.count
+    gStiRtCount = 0: gStiClsCount = 0: gStiDeclCount = 0
+    gStiListsValid = 0
+    If n <= 0 Then Exit Sub
+    ReDim gStiRtNode(n - 1): ReDim gStiRtKind(n - 1): ReDim gStiRtName(n - 1): ReDim gStiRtSym(n - 1)
+    ReDim gStiClsNode(n - 1): ReDim gStiClsName(n - 1)
+    ReDim gStiDeclNode(n - 1): ReDim gStiDeclName(n - 1): ReDim gStiDeclLib(n - 1)
+    Dim i As Integer
+    For i = 0 To n - 1
+        Dim k As String = UCase(Trim(ps.ast.nodes(i).kind))
+        If UXBTaskIsRoutineKind(k) <> 0 Then
+            gStiRtNode(gStiRtCount) = i
+            gStiRtKind(gStiRtCount) = k
+            gStiRtName(gStiRtCount) = UCase(Trim(ps.ast.nodes(i).value))
+            gStiRtSym(gStiRtCount) = UCase(Trim(ps.ast.nodes(i).symbolName))
+            gStiRtCount += 1
+        ElseIf k = "CLASS_STMT" Then
+            gStiClsNode(gStiClsCount) = i
+            gStiClsName(gStiClsCount) = UCase(Trim(ps.ast.nodes(i).value))
+            gStiClsCount += 1
+        ElseIf k = "DECLARE_SUB_STMT" Or k = "DECLARE_FUNCTION_STMT" Then
+            gStiDeclNode(gStiDeclCount) = i
+            gStiDeclName(gStiDeclCount) = UCase(Trim(ps.ast.nodes(i).value))
+            gStiDeclLib(gStiDeclCount) = IIf(Left(UCase(Trim(ps.ast.nodes(i).typeName)), 4) = "LIB=", 1, 0)
+            gStiDeclCount += 1
+        End If
+    Next i
+    gStiListsCount = n
+    gStiListsValid = 1
+End Sub
+
+Private Function StiListsUsable(ByRef ps As ParseState) As Integer
+    Return IIf(gStiListsValid <> 0 AndAlso gStiListsCount = ps.ast.count, 1, 0)
+End Function
+
 Private Function StiSetHas(ByRef setText As String, ByVal nameRaw As String) As Integer
     Dim n As String = UCase(Trim(nameRaw))
     If n = "" Then Return 0
@@ -99,6 +155,12 @@ Private Function StiFindClassNode(ByRef ps As ParseState, ByVal nameRaw As Strin
     Dim n As String = UCase(Trim(nameRaw))
     If n = "" Then Return -1
     Dim i As Integer
+    If StiListsUsable(ps) <> 0 Then
+        For i = 0 To gStiClsCount - 1
+            If gStiClsName(i) = n Then Return gStiClsNode(i)
+        Next i
+        Return -1
+    End If
     For i = 0 To ps.ast.count - 1
         If ps.ast.nodes(i).kindId = UXB_AST_KIND_CLASS_STMT AndAlso UCase(Trim(ps.ast.nodes(i).value)) = n Then Return i
     Next i
@@ -139,6 +201,12 @@ Private Function StiClassFamily(ByRef ps As ParseState, ByVal classRaw As String
         hop += 1
     Loop
     Dim i As Integer
+    If StiListsUsable(ps) <> 0 Then
+        For i = 0 To gStiClsCount - 1
+            If StiClassDerivesFrom(ps, ps.ast.nodes(gStiClsNode(i)).value, c) <> 0 Then StiSetAdd fam, ps.ast.nodes(gStiClsNode(i)).value
+        Next i
+        Return fam
+    End If
     For i = 0 To ps.ast.count - 1
         If ps.ast.nodes(i).kindId = UXB_AST_KIND_CLASS_STMT Then
             If StiClassDerivesFrom(ps, ps.ast.nodes(i).value, c) <> 0 Then StiSetAdd fam, ps.ast.nodes(i).value
@@ -191,6 +259,18 @@ Private Function StiAddEdgesToNamedRoutines(ByRef ps As ParseState, ByVal fromId
     If n = "" Then Return 0
     Dim found As Integer = 0
     Dim i As Integer
+    If StiListsUsable(ps) <> 0 Then
+        For i = 0 To gStiRtCount - 1
+            Dim lk As String = gStiRtKind(i)
+            If classMembersOnly <> 0 And StiIsClassMemberKind(lk) = 0 Then Continue For
+            If classMembersOnly = 0 And StiIsClassMemberKind(lk) <> 0 Then Continue For
+            If gStiRtName(i) = n Or gStiRtSym(i) = n Then
+                StiAddEdge fromIdx, gStiRtNode(i)
+                found += 1
+            End If
+        Next i
+        Return found
+    End If
     For i = 0 To ps.ast.count - 1
         Dim k As String = UCase(Trim(ps.ast.nodes(i).kind))
         If UXBTaskIsRoutineKind(k) = 0 Then Continue For
@@ -210,6 +290,14 @@ Private Sub StiAddClassFamilyEdges(ByRef ps As ParseState, ByVal fromIdx As Inte
     If StiFindClassNode(ps, classRaw) = -1 Then Exit Sub
     Dim fam As String = StiClassFamily(ps, classRaw)
     Dim i As Integer
+    If StiListsUsable(ps) <> 0 Then
+        ' sinif uyesi turlerinin hepsi rutin turudur (UXBTaskIsRoutineKind): liste ayni sirayla tum adaylari tasir
+        For i = 0 To gStiRtCount - 1
+            If StiIsClassMemberKind(gStiRtKind(i)) = 0 Then Continue For
+            If StiSetHas(fam, StiEnclosingClassName(ps, gStiRtNode(i))) <> 0 Then StiAddEdge fromIdx, gStiRtNode(i)
+        Next i
+        Exit Sub
+    End If
     For i = 0 To ps.ast.count - 1
         If StiIsClassMemberKind(UCase(Trim(ps.ast.nodes(i).kind))) = 0 Then Continue For
         If StiSetHas(fam, StiEnclosingClassName(ps, i)) <> 0 Then StiAddEdge fromIdx, i
@@ -219,9 +307,15 @@ End Sub
 Private Function StiExternDeclareExists(ByRef ps As ParseState, ByVal nameRaw As String) As Integer
     Dim n As String = UCase(Trim(nameRaw))
     Dim i As Integer
+    If StiListsUsable(ps) <> 0 Then
+        For i = 0 To gStiDeclCount - 1
+            If gStiDeclName(i) = n AndAlso gStiDeclLib(i) <> 0 Then Return 1
+        Next i
+        Return 0
+    End If
     For i = 0 To ps.ast.count - 1
-        Dim k As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If k <> "DECLARE_SUB_STMT" And k <> "DECLARE_FUNCTION_STMT" Then Continue For
+        Dim k As Integer = ps.ast.nodes(i).kindId
+        If k <> UXB_AST_KIND_DECLARE_SUB_STMT And k <> UXB_AST_KIND_DECLARE_FUNCTION_STMT Then Continue For
         If UCase(Trim(ps.ast.nodes(i).value)) <> n Then Continue For
         If Left(UCase(Trim(ps.ast.nodes(i).typeName)), 4) = "LIB=" Then Return 1
     Next i
@@ -421,9 +515,9 @@ Private Function StiFieldRootIdent(ByRef ps As ParseState, ByVal fieldNode As In
     If cur = -1 Then cur = ps.ast.nodes(fieldNode).firstChild
     Dim guard As Integer = 0
     Do While cur <> -1 And guard < 64
-        Dim k As String = UCase(Trim(ps.ast.nodes(cur).kind))
-        If k = "IDENT" Or k = "IDENTIFIER" Then Return cur
-        If k <> "FIELD_EXPR" Then Return -1
+        Dim k As Integer = ps.ast.nodes(cur).kindId
+        If k = UXB_AST_KIND_IDENTIFIER Or k = UXB_AST_KIND_LONG_IDENTIFIER Then Return cur
+        If k <> UXB_AST_KIND_FIELD_EXPR Then Return -1
         Dim nxt As Integer = ps.ast.nodes(cur).left
         If nxt = -1 Then nxt = ps.ast.nodes(cur).firstChild
         cur = nxt
@@ -504,9 +598,15 @@ Private Sub StiScanRoutine(ByRef ps As ParseState, ByVal r As Integer)
             ' Ozellik (PROPERTY) erisimi govde calistirir.
             If member <> "" Then
                 Dim pi As Integer
-                For pi = 0 To ps.ast.count - 1
-                    If ps.ast.nodes(pi).kindId = UXB_AST_KIND_CLASS_PROPERTY_DECL AndAlso UCase(Trim(ps.ast.nodes(pi).value)) = member Then StiAddEdge r, pi
-                Next pi
+                If StiListsUsable(ps) <> 0 Then
+                    For pi = 0 To gStiRtCount - 1
+                        If gStiRtKind(pi) = "CLASS_PROPERTY_DECL" AndAlso gStiRtName(pi) = member Then StiAddEdge r, gStiRtNode(pi)
+                    Next pi
+                Else
+                    For pi = 0 To ps.ast.count - 1
+                        If ps.ast.nodes(pi).kindId = UXB_AST_KIND_CLASS_PROPERTY_DECL AndAlso UCase(Trim(ps.ast.nodes(pi).value)) = member Then StiAddEdge r, pi
+                    Next pi
+                End If
             End If
 
         Case "CALL_EXPR", "CALL_STMT"
@@ -524,8 +624,8 @@ Private Sub StiScanRoutine(ByRef ps As ParseState, ByVal r As Integer)
                 ' ATOMIC metodu (LOAD/STORE/ADD/SUB/EXCHANGE/CAS) degiskenin kendisine erisimdir; alici
                 ' adi (IDENT) ayrica taranir ve global ise senkron kumesine girer.
                 Dim recvNode As Integer = ps.ast.nodes(i).left
-                Dim recvKindA As String = UCase(Trim(ps.ast.nodes(recvNode).kind))
-                If (recvKindA = "IDENT" Or recvKindA = "IDENTIFIER") AndAlso UXBAtomicDeclFor(ps, ps.ast.nodes(recvNode).value, recvNode) <> -1 Then recvIsTask = 1
+                Dim recvKindA As Integer = ps.ast.nodes(recvNode).kindId
+                If (recvKindA = UXB_AST_KIND_IDENTIFIER Or recvKindA = UXB_AST_KIND_LONG_IDENTIFIER) AndAlso UXBAtomicDeclFor(ps, ps.ast.nodes(recvNode).value, recvNode) <> -1 Then recvIsTask = 1
                 If recvIsTask = 0 Then
                     If UXBLibraryTypeFindCallOwner(callName, ownerIdx, ownerType, ownerMember) <> 0 Then
                         StiAddEffect r, STI_E_LIBTYPE, "kutuphane tipi cagrisi " & callName
@@ -602,9 +702,16 @@ End Sub
 Private Function StiFindSpawnTarget(ByRef ps As ParseState, ByVal nameRaw As String) As Integer
     Dim n As String = UCase(Trim(nameRaw))
     Dim i As Integer
+    If StiListsUsable(ps) <> 0 Then
+        For i = 0 To gStiRtCount - 1
+            If gStiRtKind(i) <> "THREAD_STMT" And gStiRtKind(i) <> "PARALEL_STMT" Then Continue For
+            If gStiRtName(i) = n Or gStiRtSym(i) = n Then Return gStiRtNode(i)
+        Next i
+        Return -1
+    End If
     For i = 0 To ps.ast.count - 1
-        Dim k As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If k <> "THREAD_STMT" And k <> "PARALEL_STMT" Then Continue For
+        Dim k As Integer = ps.ast.nodes(i).kindId
+        If k <> UXB_AST_KIND_THREAD_STMT And k <> UXB_AST_KIND_PARALEL_STMT Then Continue For
         If UCase(Trim(ps.ast.nodes(i).value)) = n Or UCase(Trim(ps.ast.nodes(i).symbolName)) = n Then Return i
     Next i
     Return -1
@@ -643,7 +750,9 @@ Function SemValidateSpawnIsolation(ByRef ps As ParseState, ByRef errText As Stri
         UXBAstOwnerIndexBegin ps
         ownsOwnerIndex = 1
     End If
+    StiListsBuild ps   ' S-766: rutin/sinif/DECLARE listeleri (analiz suresince agac degismez)
     gStiAnalyzedOk = SemValidateSpawnIsolationCore(ps, errText)
+    gStiListsValid = 0
     If ownsOwnerIndex <> 0 Then UXBAstOwnerIndexEnd
     gStiAnalyzedErr = errText
     gStiAnalyzedStamp = StiAnalysisStamp(ps)
@@ -665,8 +774,8 @@ Function SemValidateSpawnIsolationCore(ByRef ps As ParseState, ByRef errText As 
     ' R3: TASK OF <T> -- her yerde (SPAWN olmasa da), T gorev sinirindan gecebilmeli.
     Dim i As Integer
     For i = 0 To n - 1
-        Dim tk As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If tk <> "TYPE_REF" Or UCase(Trim(ps.ast.nodes(i).role)) <> "TASK_RESULT_TYPE" Then Continue For
+        Dim tk As Integer = ps.ast.nodes(i).kindId
+        If tk <> UXB_AST_KIND_TYPE_REF Or UCase(Trim(ps.ast.nodes(i).role)) <> "TASK_RESULT_TYPE" Then Continue For
         If UXBLibraryTypeRegistryFind(ps.ast.nodes(i).value) >= 0 Then
             errText = "semantic: TASK OF " & UCase(Trim(ps.ast.nodes(i).value)) & " -- henuz uygulanmadi: S-146 adim 5 (kutuphane tipinin gorev sozlesmesi taskTransfer/threadSafety, Codex ile) -- satir " & LTrim(Str(ps.ast.nodes(i).lineNo))
             Return 0
@@ -718,10 +827,10 @@ Function SemValidateSpawnIsolationCore(ByRef ps As ParseState, ByRef errText As 
     ' Ad referansi olmayan dugumler: FIELD_EXPR uye adlari; SPAWN'in kendi gorev cagrisi
     ' (hedef ayri bir gorevdir -- kendi basina denetlenir; argumanlari yine taranir).
     For i = 0 To n - 1
-        Dim sk As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If sk = "FIELD_EXPR" Then
+        Dim sk As Integer = ps.ast.nodes(i).kindId
+        If sk = UXB_AST_KIND_FIELD_EXPR Then
             If ps.ast.nodes(i).right <> -1 Then gStiSkip(ps.ast.nodes(i).right) = 1
-        ElseIf sk = "SPAWN_EXPR" Then
+        ElseIf sk = UXB_AST_KIND_SPAWN_EXPR Then
             If ps.ast.nodes(i).left <> -1 Then gStiSkip(ps.ast.nodes(i).left) = 1
         End If
     Next i
@@ -754,8 +863,8 @@ Function SemValidateSpawnIsolationCore(ByRef ps As ParseState, ByRef errText As 
             ' Program duzeyinde DIM'siz atama ortuk global olusturur.
             Dim lhs As Integer = ps.ast.nodes(i).left
             If lhs <> -1 Then
-                Dim lk As String = UCase(Trim(ps.ast.nodes(lhs).kind))
-                If lk = "IDENT" Or lk = "IDENTIFIER" Then StiSetAdd gStiGlobals, ps.ast.nodes(lhs).value
+                Dim lk As Integer = ps.ast.nodes(lhs).kindId
+                If lk = UXB_AST_KIND_IDENTIFIER Or lk = UXB_AST_KIND_LONG_IDENTIFIER Then StiSetAdd gStiGlobals, ps.ast.nodes(lhs).value
             End If
         End Select
     Next i
@@ -847,14 +956,14 @@ Function SemValidateSpawnIsolationCore(ByRef ps As ParseState, ByRef errText As 
 
         Dim pc As Integer = ps.ast.nodes(target).firstChild
         Do While pc <> -1
-            Dim pk As String = UCase(Trim(ps.ast.nodes(pc).kind))
-            If pk = "PARAM_DECL" Then
+            Dim pk As Integer = ps.ast.nodes(pc).kindId
+            If pk = UXB_AST_KIND_PARAM_DECL Then
                 Dim pType As String = StiTypeRefOf(ps, pc)
                 If StiTypeArgTransferable(pType) = 0 Then
                     errText = "semantic: SPAWN hedefi " & StiRoutineTitle(ps, target) & ": parametre '" & Trim(ps.ast.nodes(pc).value) & "' tipi " & StiTypeLabel(pType) & " gorev sinirindan gecemiyor -- " & StiTypeStepText(pType)
                     Return 0
                 End If
-            ElseIf pk = "RETURN_TYPE" Then
+            ElseIf pk = UXB_AST_KIND_RETURN_TYPE Then
                 If StiTypeTransferable(ps.ast.nodes(pc).value) = 0 Then
                     errText = "semantic: SPAWN hedefi " & StiRoutineTitle(ps, target) & ": sonuc tipi " & StiTypeLabel(ps.ast.nodes(pc).value) & " gorev sinirindan gecemiyor -- " & StiTypeStepText(ps.ast.nodes(pc).value)
                     Return 0
@@ -871,22 +980,22 @@ Function SemValidateSpawnIsolationCore(ByRef ps As ParseState, ByRef errText As 
 
     ' Senkron global icin henuz uygulanmamis adimlar (sessiz yaris yerine acik tani).
     For i = 0 To n - 1
-        Dim dk As String = UCase(Trim(ps.ast.nodes(i).kind))
+        Dim dk As Integer = ps.ast.nodes(i).kindId
         ' Ham adres kilidi atlar: UNSAFE disinda VARPTR(ortak global) adim 7'ye aittir.
-        If dk = "CALL_EXPR" AndAlso ps.ast.nodes(i).left = -1 AndAlso UCase(Trim(ps.ast.nodes(i).value)) = "VARPTR" Then
+        If dk = UXB_AST_KIND_CALL_EXPR AndAlso ps.ast.nodes(i).left = -1 AndAlso UCase(Trim(ps.ast.nodes(i).value)) = "VARPTR" Then
             Dim vpArg As Integer = ps.ast.nodes(i).firstChild
             If vpArg <> -1 Then
-                Dim vpk As String = UCase(Trim(ps.ast.nodes(vpArg).kind))
+                Dim vpk As Integer = ps.ast.nodes(vpArg).kindId
                 Dim vpName As String = ""
-                If vpk = "IDENT" Or vpk = "IDENTIFIER" Then vpName = ps.ast.nodes(vpArg).value
-                If vpk = "CALL_EXPR" Or vpk = "INDEX_EXPR" Then vpName = ps.ast.nodes(vpArg).value
+                If vpk = UXB_AST_KIND_IDENTIFIER Or vpk = UXB_AST_KIND_LONG_IDENTIFIER Then vpName = ps.ast.nodes(vpArg).value
+                If vpk = UXB_AST_KIND_CALL_EXPR Or vpk = UXB_AST_KIND_INDEX_EXPR Then vpName = ps.ast.nodes(vpArg).value
                 If vpName <> "" AndAlso StiSetHas(gStiSyncGlobals, vpName) <> 0 AndAlso StiInsideUnsafe(ps, i) = 0 AndAlso UXBTaskEnclosingRoutine(ps, StiFindDeclAny(ps, vpName, i)) = -1 Then
                     errText = "semantic: gorevlerle paylasilan global '" & UCase(Trim(vpName)) & "' icin VARPTR -- henuz uygulanmadi: S-146 adim 7 (isaretci/MemoryRef paylasimi); ham adresle erisim sorumlulugu UNSAFE ... END UNSAFE ile alinabilir -- satir " & LTrim(Str(ps.ast.nodes(i).lineNo))
                     Return 0
                 End If
             End If
         End If
-        If dk = "DIM_DECL" AndAlso gStiRoutineOf(i) = -1 AndAlso StiSetHas(gStiSyncGlobals, ps.ast.nodes(i).value) <> 0 Then
+        If dk = UXB_AST_KIND_DIM_DECL AndAlso gStiRoutineOf(i) = -1 AndAlso StiSetHas(gStiSyncGlobals, ps.ast.nodes(i).value) <> 0 Then
             Dim gType As String = StiTypeRefOf(ps, i)
             ' S-146 adim 3: TASK/TASKGROUP tutamaci globali gorevler arasi paylasilabilir (deger = kimlik;
             ' erisim otomatik kilitli). Bekleme cevrimi calisma zamaninda TASK_WAIT_CYCLE tanisidir.
@@ -901,27 +1010,39 @@ Function SemValidateSpawnIsolationCore(ByRef ps As ParseState, ByRef errText As 
             End If
         End If
         ' Senkron global BYREF parametreye verilirse cagrilan rutin ona kilitsiz yazar.
-        If (dk = "CALL_EXPR" Or dk = "CALL_STMT") AndAlso ps.ast.nodes(i).left = -1 Then
+        If (dk = UXB_AST_KIND_CALL_EXPR Or dk = UXB_AST_KIND_CALL_STMT) AndAlso ps.ast.nodes(i).left = -1 Then
             Dim calleeName As String = UCase(Trim(ps.ast.nodes(i).value))
             Dim ri As Integer
-            For ri = 0 To n - 1
-                Dim rk As String = UCase(Trim(ps.ast.nodes(ri).kind))
-                If rk <> "SUB_STMT" And rk <> "FUNCTION_STMT" Then Continue For
-                If UCase(Trim(ps.ast.nodes(ri).value)) <> calleeName Then Continue For
+            ' S-766: SUB/FUNCTION adaylari analiz basinda kurulan rutin listesinden, ayni (kaynak) sirayla.
+            Dim rli As Integer = -1
+            Dim useRl As Integer = StiListsUsable(ps)
+            ri = -1
+            Do
+                If useRl <> 0 Then
+                    rli += 1
+                    If rli >= gStiRtCount Then Exit Do
+                    ri = gStiRtNode(rli)
+                Else
+                    ri += 1
+                    If ri >= n Then Exit Do
+                End If
+                Dim rk As Integer = ps.ast.nodes(ri).kindId
+                If rk <> UXB_AST_KIND_SUB_STMT And rk <> UXB_AST_KIND_FUNCTION_STMT Then Continue Do
+                If UCase(Trim(ps.ast.nodes(ri).value)) <> calleeName Then Continue Do
                 Dim prm As Integer = ps.ast.nodes(ri).firstChild
                 Dim arg As Integer = ps.ast.nodes(i).firstChild
                 Do While prm <> -1 And arg <> -1
                     If ps.ast.nodes(prm).kindId <> UXB_AST_KIND_PARAM_DECL Then Exit Do
-                    Dim ak As String = UCase(Trim(ps.ast.nodes(arg).kind))
-                    If UCase(Trim(ps.ast.nodes(prm).op)) = "BYREF" AndAlso (ak = "IDENT" Or ak = "IDENTIFIER") AndAlso StiSetHas(gStiSyncGlobals, ps.ast.nodes(arg).value) <> 0 Then
+                    Dim ak As Integer = ps.ast.nodes(arg).kindId
+                    If UCase(Trim(ps.ast.nodes(prm).op)) = "BYREF" AndAlso (ak = UXB_AST_KIND_IDENTIFIER Or ak = UXB_AST_KIND_LONG_IDENTIFIER) AndAlso StiSetHas(gStiSyncGlobals, ps.ast.nodes(arg).value) <> 0 Then
                         errText = "semantic: gorevlerle paylasilan global '" & UCase(Trim(ps.ast.nodes(arg).value)) & "' BYREF parametreye (" & calleeName & "." & Trim(ps.ast.nodes(prm).value) & ") veriliyor -- henuz uygulanmadi: S-146 adim 4 (BYREF omur/paylasim) -- satir " & LTrim(Str(ps.ast.nodes(i).lineNo))
                         Return 0
                     End If
                     prm = ps.ast.nodes(prm).nextSibling
                     arg = ps.ast.nodes(arg).nextSibling
                 Loop
-                Exit For
-            Next ri
+                Exit Do
+            Loop
         End If
     Next i
     Return 1
@@ -935,8 +1056,8 @@ Function StiFindDeclAny(ByRef ps As ParseState, ByVal nameRaw As String, ByVal u
     Dim fallback As Integer = -1
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
-        Dim k As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If k <> "DIM_DECL" And k <> "PARAM_DECL" Then Continue For
+        Dim k As Integer = ps.ast.nodes(i).kindId
+        If k <> UXB_AST_KIND_DIM_DECL And k <> UXB_AST_KIND_PARAM_DECL Then Continue For
         If UCase(Trim(ps.ast.nodes(i).value)) <> wanted Then Continue For
         Dim declRoutine As Integer = UXBTaskEnclosingRoutine(ps, i)
         If declRoutine = useRoutine Then Return i
@@ -1030,9 +1151,9 @@ Function StiValidateAtomic(ByRef ps As ParseState, ByRef errText As String) As I
     gStiLockedNames = "|"
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
-        Dim k As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If k = "LOCK_TARGET" Then StiSetAdd gStiLockedNames, ps.ast.nodes(i).value
-        If k = "DIM_DECL" AndAlso UCase(Trim(ps.ast.nodes(i).op)) = "ATOMIC" Then
+        Dim k As Integer = ps.ast.nodes(i).kindId
+        If k = UXB_AST_KIND_LOCK_TARGET Then StiSetAdd gStiLockedNames, ps.ast.nodes(i).value
+        If k = UXB_AST_KIND_DIM_DECL AndAlso UCase(Trim(ps.ast.nodes(i).op)) = "ATOMIC" Then
             Dim aType As String = UXBAtomicDeclType(ps, i)
             Dim tk As Integer = StiAtomicTypeKind(aType)
             If tk = 0 Then
@@ -1044,12 +1165,12 @@ Function StiValidateAtomic(ByRef ps As ParseState, ByRef errText As String) As I
     Next i
     ' ATOMIC alicili metot cagrilari.
     For i = 0 To ps.ast.count - 1
-        Dim ck As String = UCase(Trim(ps.ast.nodes(i).kind))
-        If ck <> "CALL_EXPR" And ck <> "CALL_STMT" Then Continue For
+        Dim ck As Integer = ps.ast.nodes(i).kindId
+        If ck <> UXB_AST_KIND_CALL_EXPR And ck <> UXB_AST_KIND_CALL_STMT Then Continue For
         Dim recv As Integer = ps.ast.nodes(i).left
         If recv < 0 Then Continue For
-        Dim rk As String = UCase(Trim(ps.ast.nodes(recv).kind))
-        If rk <> "IDENT" And rk <> "IDENTIFIER" Then Continue For
+        Dim rk As Integer = ps.ast.nodes(recv).kindId
+        If rk <> UXB_AST_KIND_IDENTIFIER And rk <> UXB_AST_KIND_LONG_IDENTIFIER Then Continue For
         Dim decl As Integer = UXBAtomicDeclFor(ps, ps.ast.nodes(recv).value, recv)
         If decl = -1 Then Continue For
         Dim callName As String = UCase(Trim(ps.ast.nodes(i).value))

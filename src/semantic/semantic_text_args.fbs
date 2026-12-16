@@ -1,0 +1,123 @@
+#ifndef UXB_SEMANTIC_TEXT_ARGS_FBS
+#define UXB_SEMANTIC_TEXT_ARGS_FBS
+
+' ===========================================================================
+' S-290 / S-292: metin islevlerinin konum/uzunluk argumani sozlesmesi -- TEK yer, alti motor.
+' Kilavuz V2 K9.1 ("metin indeksleri 1'den baslar"), Ilke 1 (motorlar ayni sonuc), Ilke 2 (sessiz kirpma yok).
+'
+'   MID(s, b[, n])     b >= 1, n >= 0      INSTR(b, a, t)  b >= 1
+'   LEFT(s, n)         n >= 0              RIGHT(s, n)     n >= 0
+'   Gecerli ama metnin disinda kalan deger hata DEGILDIR: MID(s, LEN+5) = "", INSTR(LEN+5, ..) = 0.
+'
+' Indirgeme (motorlardan once):
+'   * tamsayi sabiti gecersizse        -> derleme hatasi (calistirmaya gerek yok)
+'   * tamsayi sabiti gecerliyse        -> dokunulmaz (sifir maliyet)
+'   * degisken/ifade (tamsayi | kayan) -> _UXB_TA_<ISLEV>_<ARG>_I|F(arg); yardimci gecersizde THROW eder,
+'     gecerlide degeri aynen dondurur. Degerlendirme sirasi ve sayisi degismez (arguman yerinde sarilir).
+' THROW metni MID atamasi yardimcisiyla ayni bicim ("MID start must be >= 1"): alti motorda yakalanabilir,
+' yakalanmazsa her motor iletiyi yazar. Gizli tahsis yok; yardimci basina bir karsilastirma.
+' MID atama hedefi (MID(s,b,n) = x) burada degil semantic_mid_assignment.fbs'de denetlenir.
+' Ic yardimcilar (_UXB_*) bu gecisten SONRA uretilir; argumanlari kanitli gecerlidir, sarilmaz.
+' ===========================================================================
+
+Private Function SemTaFuncKey(ByRef nameRaw As String) As String
+    Select Case UCase(Trim(nameRaw))
+    Case "MID", "MID$": Return "MID"
+    Case "LEFT", "LEFT$": Return "LEFT"
+    Case "RIGHT", "RIGHT$": Return "RIGHT"
+    Case "INSTR": Return "INSTR"
+    End Select
+    Return ""
+End Function
+
+Private Function SemTaMessage(ByRef fnKey As String, ByRef argKey As String) As String
+    If argKey = "START" Then Return fnKey & " start must be >= 1"
+    Return fnKey & " length must be >= 0"
+End Function
+
+Private Function SemTaGuardArg(ByRef ps As ParseState, ByVal arg As Integer, ByRef fnKey As String, ByRef argKey As String, ByRef needList As String, ByRef errText As String) As Integer
+    If arg < 0 Then Return 1
+    Dim minValue As LongInt = IIf(argKey = "START", 1, 0)
+    Dim neg As Integer, mag As ULongInt, numNode As Integer
+    If SemTnLiteral(ps, arg, neg, mag, numNode) <> 0 Then
+        Dim bad As Integer = 0
+        If neg <> 0 AndAlso mag <> 0 Then bad = 1
+        If minValue = 1 AndAlso mag = 0 Then bad = 1
+        If bad <> 0 Then
+            errText = "semantic: " & SemTaMessage(fnKey, argKey) & " (UXB_ARG_RANGE, satir " & LTrim(Str(ps.ast.nodes(arg).lineNo)) & ")"
+            Return 0
+        End If
+        Return 1
+    End If
+    Dim baseType As String
+    Dim valueClass As String = SemTnPlainClass(ps, arg, baseType)
+    Dim suffix As String
+    Select Case valueClass
+    Case "INT": suffix = "I"
+    Case "FLOAT": suffix = "F"
+    Case Else: Return 1       ' metin/bilinmeyen tip: tip denetimi baska gecisin isi
+    End Select
+    Dim helperName As String = "_UXB_TA_" & fnKey & "_" & argKey & "_" & suffix
+    If InStr(needList, "|" & helperName & "|") = 0 Then needList &= helperName & "|"
+    SemTnWrap ps, arg, helperName
+    Return 1
+End Function
+
+Private Function SemTaHelperCode(ByRef helperName As String) As String
+    ' _UXB_TA_<FN>_<ARG>_<I|F>
+    Dim rest As String = Mid(helperName, 9)
+    Dim p1 As Integer = InStr(rest, "_")
+    Dim fnKey As String = Left(rest, p1 - 1)
+    Dim tail As String = Mid(rest, p1 + 1)
+    Dim p2 As Integer = InStr(tail, "_")
+    Dim argKey As String = Left(tail, p2 - 1)
+    Dim isFloat As Integer = IIf(Mid(tail, p2 + 1) = "F", 1, 0)
+    Dim nl As String = Chr(10)
+    ' Kayan arguman dilin standart kayan->tamsayi donusumuyle (S-506: sifira dogru kirpma) I64'e iner ve
+    ' denetim donusturulmus deger uzerinde yapilir: motorlar ayni tamsayiyi alir (x64'te F64 bitlerinin
+    ' tamsayi sanilmasi, eski AST-x64'te yuvarlama farki bu yuzden olusmaz).
+    Dim s As String = "FUNCTION " & helperName & "(v AS " & IIf(isFloat <> 0, "F64", "I64") & ") AS I64" & nl
+    s &= "DIM r AS I64 = " & IIf(isFloat <> 0, "I64(v)", "v") & nl
+    s &= "IF r < " & IIf(argKey = "START", "1", "0") & " THEN THROW " & Chr(34) & SemTaMessage(fnKey, argKey) & Chr(34) & nl
+    s &= "RETURN r" & nl & "END FUNCTION" & nl
+    Return s
+End Function
+
+Private Function SemNormalizeTextArgs(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim originalCount As Integer = ps.ast.count
+    Dim needList As String = "|"
+    For i As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR Then Continue For
+        Dim fnKey As String = SemTaFuncKey(ps.ast.nodes(i).value)
+        If fnKey = "" Then Continue For
+        Dim parent As Integer = ps.ast.nodes(i).parent
+        If parent >= 0 AndAlso ps.ast.nodes(parent).kindId = UXB_AST_KIND_ASSIGN_STMT AndAlso ps.ast.nodes(parent).left = i Then Continue For
+        Dim a(0 To 3) As Integer
+        Dim n As Integer = 0
+        Dim ch As Integer = ps.ast.nodes(i).firstChild
+        Do While ch <> -1 AndAlso n < 4
+            a(n) = ch: n += 1
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+        Select Case fnKey
+        Case "MID"
+            If n >= 2 AndAlso SemTaGuardArg(ps, a(1), fnKey, "START", needList, errText) = 0 Then Return 0
+            If n >= 3 AndAlso SemTaGuardArg(ps, a(2), fnKey, "LENGTH", needList, errText) = 0 Then Return 0
+        Case "LEFT", "RIGHT"
+            If n >= 2 AndAlso SemTaGuardArg(ps, a(1), fnKey, "LENGTH", needList, errText) = 0 Then Return 0
+        Case "INSTR"
+            If n = 3 AndAlso SemTaGuardArg(ps, a(0), fnKey, "START", needList, errText) = 0 Then Return 0
+        End Select
+    Next i
+    If needList = "|" Then Return 1
+    Dim code As String = ""
+    Dim rest As String = Mid(needList, 2)
+    Do While rest <> ""
+        Dim bar As Integer = InStr(rest, "|")
+        code &= SemTaHelperCode(Left(rest, bar - 1))
+        rest = Mid(rest, bar + 1)
+    Loop
+    Return SemGeneratedRoutinesAppend(ps, code, "TEXTARG", errText)
+End Function
+
+#endif

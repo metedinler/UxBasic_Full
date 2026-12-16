@@ -1,0 +1,193 @@
+#ifndef UXB_X64_CODEGEN_BIGNUM_FBS
+#define UXB_X64_CODEGEN_BIGNUM_FBS
+
+' S-760 (2026-12-12): BIGINT / BIGF / BIGD / BALL in the legacy AST-x64 back end -- the same model as the
+' MIR-x64 back end (src/codegen/x64/mir_x64_bignum.fbs): a big value is a pointer to its canonical text
+' (BIGINIT already returned that text here), arithmetic and comparison are calls into uxb_bigfp.dll
+' (__uxb_rt_big_binop_text / __uxb_rt_big_cmp_text). Before this PRINT x printed the text POINTER as a
+' number (a different "value" on every run) and `x + x` added two pointers -- silently wrong.
+' Mixing rule (as in the interpreters): an integer/float operand widens to the big kind; a string or a
+' different big kind is an error.
+
+Declare Sub X64BigEmitBinopCall(ByRef cg As X64CodegenContext, ByRef kindLabel As String, ByRef kindText As String, ByVal opCode As Integer, ByRef opKey As String)
+
+Private Function X64BigKindOfTypeName(ByRef typeName As String) As String
+    Dim t As String = X64Upper(Trim(typeName))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Dim p As Integer = InStr(t, "(")
+    If p > 1 Then t = Trim(Left(t, p - 1))
+    Select Case t
+    Case "BIGI", "BIGINT", "BIGINTEGER": Return "BIGI"
+    Case "BIGF", "BIGFLOAT": Return "BIGF"
+    Case "BIGD", "BIGDECIMAL": Return "BIGD"
+    Case "BALL": Return "BALL"
+    End Select
+    Return ""
+End Function
+
+Private Function X64BigOpCode(ByRef opKey As String) As Integer
+    Select Case X64Upper(Trim(opKey))
+    Case "+", "ADD": Return 1
+    Case "-", "SUB": Return 2
+    Case "*", "MUL": Return 3
+    Case "/", "DIV": Return 4
+    Case "\", "IDIV": Return 5
+    Case "MOD", "%": Return 6
+    End Select
+    Return 0
+End Function
+
+Private Function X64BigBinaryOperands(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef lhs As Integer, ByRef rhs As Integer) As Integer
+    lhs = ps.ast.nodes(nodeIdx).left
+    rhs = ps.ast.nodes(nodeIdx).right
+    If lhs = -1 Then lhs = X64ChildAt(ps, nodeIdx, 0)
+    If rhs = -1 Then rhs = X64ChildAt(ps, nodeIdx, 1)
+    Return IIf(lhs >= 0 AndAlso rhs >= 0 AndAlso lhs <> nodeIdx AndAlso rhs <> nodeIdx, 1, 0)
+End Function
+
+' The big kind an expression evaluates to ("" = not a big number).
+Private Function X64BigExprKind(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext) As String
+    If nodeIdx < 0 OrElse nodeIdx >= ps.ast.count Then Return ""
+    Dim stamped As String = X64BigKindOfTypeName(ps.ast.nodes(nodeIdx).typeName)
+    If stamped <> "" Then Return stamped
+    Dim k As String = X64Upper(Trim(ps.ast.nodes(nodeIdx).kind))
+    Select Case k
+    Case "IDENT", "IDENTIFIER", "VAR", "NAME", "VAR_REF"
+        Dim varName As String = Trim(ps.ast.nodes(nodeIdx).value)
+        If varName = "" Then Return ""
+        Dim t As String
+        If X64TryGetVarType(cg, varName, t) <> 0 Then Return X64BigKindOfTypeName(t)
+        If X64FindDeclaredTypeName(ps, varName, t) <> 0 Then Return X64BigKindOfTypeName(t)
+        Return ""
+    Case "CALL_EXPR", "CALL"
+        If X64Upper(Trim(ps.ast.nodes(nodeIdx).value)) <> "BIGINIT" Then Return ""
+        Dim kindNode As Integer = X64ChildAt(ps, nodeIdx, 0)
+        If kindNode < 0 Then Return ""
+        Dim kindText As String = Trim(ps.ast.nodes(kindNode).value)
+        If Left(kindText, 1) = Chr(34) AndAlso Right(kindText, 1) = Chr(34) AndAlso Len(kindText) >= 2 Then kindText = Mid(kindText, 2, Len(kindText) - 2)
+        Return X64BigKindOfTypeName(kindText)
+    Case "UNARY"
+        Dim op As String = X64Upper(Trim(ps.ast.nodes(nodeIdx).op))
+        If op <> "-" AndAlso op <> "+" AndAlso op <> "" Then Return ""
+        Dim operand As Integer = ps.ast.nodes(nodeIdx).left
+        If operand = -1 Then operand = ps.ast.nodes(nodeIdx).right
+        If operand = -1 Then operand = X64ChildAt(ps, nodeIdx, 0)
+        If operand = nodeIdx Then Return ""
+        Return X64BigExprKind(ps, operand, cg)
+    Case "BINARY", "BINARY_EXPR", "BINOP", "OP", "ADD", "SUB", "MUL", "DIV"
+        Dim opKey As String = X64Upper(Trim(ps.ast.nodes(nodeIdx).op))
+        If opKey = "" Then opKey = k
+        If X64BigOpCode(opKey) = 0 Then Return ""
+        Dim lhs As Integer, rhs As Integer
+        If X64BigBinaryOperands(ps, nodeIdx, lhs, rhs) = 0 Then Return ""
+        Dim leftKind As String = X64BigExprKind(ps, lhs, cg)
+        If leftKind <> "" Then Return leftKind
+        Return X64BigExprKind(ps, rhs, cg)
+    End Select
+    Return ""
+End Function
+
+Private Sub X64BigEmitFailUnless(ByRef cg As X64CodegenContext, ByRef checkInstr As String, ByRef okJump As String, ByRef message As String)
+    Dim okLabel As String = X64NextLabel(cg, "big_ok")
+    Dim messageLabel As String = X64NextLabel(cg, "big_error")
+    X64EmitData cg, messageLabel & ": db ""uXBasic runtime error: " & message & """, 10, 0"
+    X64EmitText cg, "    " & checkInstr
+    X64EmitText cg, "    " & okJump & " " & okLabel
+    X64EmitText cg, "    lea rcx, [rel " & messageLabel & "]"
+    X64EmitText cg, "    and rsp, -16"
+    X64EmitText cg, "    sub rsp, 32"
+    X64EmitText cg, "    call printf"
+    X64EmitText cg, "    mov ecx, 1"
+    X64EmitText cg, "    call exit"
+    X64EmitLabel cg, okLabel
+End Sub
+
+' rax = the text of nodeIdx as a value of kindText.
+Private Function X64EmitBigOperandText(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef kindText As String, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    Dim nodeKind As String = X64BigExprKind(ps, nodeIdx, cg)
+    If nodeKind <> "" Then
+        If nodeKind <> kindText Then
+            errText = "x64-codegen: external-number arithmetic requires matching kinds or an explicit cast"
+            Return 0
+        End If
+        Return X64EmitExprToRax(ps, nodeIdx, cg, errText)
+    End If
+    If X64RuntimeExprIsStringLike(ps, nodeIdx, cg) <> 0 Then
+        errText = "x64-codegen: external-number arithmetic requires matching kinds or an explicit cast"
+        Return 0
+    End If
+    Dim floatKind As Integer = X64InferFloatKindOfExpr(ps, nodeIdx, cg)
+    If floatKind = UXF_F32 OrElse floatKind = UXF_F64 Then
+        If X64EmitExprToXmm0As(ps, nodeIdx, cg, floatKind, errText) = 0 Then Return 0
+        X64EmitFloatToStrBuf cg, IIf(floatKind = UXF_F32, 1, 0)
+        Return 1
+    End If
+    If X64EmitExprToRax(ps, nodeIdx, cg, errText) = 0 Then Return 0
+    X64EmitCall1 cg, "__uxb_rt_str_i64"
+    Return 1
+End Function
+
+' Arithmetic (+ - * / \ MOD) or comparison with at least one big operand; result in rax
+' (a text pointer, or -1/0 for a comparison).
+Private Function X64EmitBigBinaryToRax(ByRef ps As ParseState, ByVal lhs As Integer, ByVal rhs As Integer, ByRef opKeyRaw As String, ByRef kindText As String, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    Dim opKey As String = X64Upper(Trim(opKeyRaw))
+    Dim isCompare As Integer = X64BinaryOpIsComparison(opKey)
+    Dim opCode As Integer = X64BigOpCode(opKey)
+    If isCompare = 0 Then
+        If opCode = 0 OrElse (kindText <> "BIGI" AndAlso opCode >= 5) Then
+            errText = "x64-codegen: external-number operation unsupported: " & opKey
+            Return 0
+        End If
+    End If
+    If X64EmitBigOperandText(ps, lhs, kindText, cg, errText) = 0 Then Return 0
+    X64EmitText cg, "    push rax"
+    If X64EmitBigOperandText(ps, rhs, kindText, cg, errText) = 0 Then
+        X64EmitText cg, "    add rsp, 8"
+        Return 0
+    End If
+    Dim kindLabel As String = X64CreateCStringConstant(cg, kindText, "big_kind")
+    If isCompare <> 0 Then
+        X64EmitText cg, "    mov r8, rax"
+        X64EmitText cg, "    pop rdx"
+        X64EmitText cg, "    xor r9d, r9d"
+        X64EmitText cg, "    lea rcx, [rel " & kindLabel & "]"
+        X64EmitCall0 cg, "__uxb_rt_big_cmp_text"
+        X64EmitText cg, "    movsxd rax, eax"
+        X64BigEmitFailUnless cg, "cmp rax, 2", "jne", kindText & " comparison failed: invalid operand"
+        X64EmitSetFromSignedCompareResult cg, opKey
+        Return 1
+    End If
+    X64EmitText cg, "    mov r9, rax"
+    X64EmitText cg, "    pop r8"
+    X64BigEmitBinopCall cg, kindLabel, kindText, opCode, opKey
+    Return 1
+End Function
+
+' rcx/rdx are set here; r8 = left text, r9 = right text already. Result text in rax.
+Private Sub X64BigEmitBinopCall(ByRef cg As X64CodegenContext, ByRef kindLabel As String, ByRef kindText As String, ByVal opCode As Integer, ByRef opKey As String)
+    X64EmitText cg, "    lea rcx, [rel " & kindLabel & "]"
+    X64EmitText cg, "    mov edx, " & X64ToStr(opCode)
+    ' Five arguments: the fifth (precision 0 = the kind's default) sits above the 32-byte shadow area; the
+    ' old RSP is kept above it (X64EmitCallRaw keeps it at [rsp+32], which is the fifth argument's cell).
+    X64EmitText cg, "    mov r11, rsp"
+    X64EmitText cg, "    sub rsp, 56"
+    X64EmitText cg, "    and rsp, -16"
+    X64EmitText cg, "    mov qword [rsp + 48], r11"
+    X64EmitText cg, "    mov qword [rsp + 32], 0"
+    X64EmitText cg, "    call __uxb_rt_big_binop_text"
+    X64EmitText cg, "    mov rsp, qword [rsp + 48]"
+    X64BigEmitFailUnless cg, "test rax, rax", "jnz", kindText & " operation failed: " & opKey
+End Sub
+
+' -x for a big operand: 0 - x.
+Private Function X64EmitBigNegateToRax(ByRef ps As ParseState, ByVal operand As Integer, ByRef kindText As String, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    If X64EmitExprToRax(ps, operand, cg, errText) = 0 Then Return 0
+    Dim kindLabel As String = X64CreateCStringConstant(cg, kindText, "big_kind")
+    Dim zeroLabel As String = X64CreateCStringConstant(cg, "0", "big_zero")
+    X64EmitText cg, "    mov r9, rax"
+    X64EmitText cg, "    lea r8, [rel " & zeroLabel & "]"
+    X64BigEmitBinopCall cg, kindLabel, kindText, 2, "-"
+    Return 1
+End Function
+
+#endif

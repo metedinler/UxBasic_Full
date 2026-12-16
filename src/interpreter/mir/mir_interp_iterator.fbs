@@ -1,0 +1,236 @@
+#ifndef UXB_MIR_INTERP_ITERATOR_FBS
+#define UXB_MIR_INTERP_ITERATOR_FBS
+
+#include once "mir_interp_state.fbs"
+#include once "../common/interp_context.fbs"
+
+Private Function UXBMIRIteratorKindFromOperand(ByVal textValue As String) As String
+    Dim s As String = UCase(Trim(textValue))
+    If Len(s) >= 2 And Left(s, 1) = Chr(34) And Right(s, 1) = Chr(34) Then s = UCase(Mid(s, 2, Len(s) - 2))
+    Return s
+End Function
+
+Private Function UXBMIRIteratorSourceSlot(ByRef ctx As UXBInterpContext, ByRef source As UXBInterpValue) As Integer
+    Dim id As Integer = source.arrayId
+    If id < 0 Then id = source.handleId
+    If id < 0 Or id >= ctx.heap.slotCount Then Return -1
+    If ctx.heap.slots(id).active = 0 Then Return -1
+    Return id
+End Function
+
+Private Function UXBMIRIteratorExpectedSlotKind(ByVal kindText As String) As String
+    If Left(UCase(Trim(kindText)), 6) = "ARRAY:" Then Return "ARRAY"
+    Select Case UCase(Trim(kindText))
+    Case "ARRAY", "LIST", "DICT", "SET": Return UCase(Trim(kindText))
+    End Select
+    Return ""
+End Function
+
+Private Function UXBMIRIteratorUtf8Width(ByRef textValue As String, ByVal bytePos As Integer) As Integer
+    If bytePos < 0 Or bytePos >= Len(textValue) Then Return 0
+    Dim b As Integer = Asc(Mid(textValue, bytePos + 1, 1))
+    If b < 128 Then Return 1
+    If (b And 224) = 192 Then Return 2
+    If (b And 240) = 224 Then Return 3
+    If (b And 248) = 240 Then Return 4
+    Return 1
+End Function
+
+Private Function UXBMIRIteratorAlloc(ByRef st As UXBMIRInterpState) As Integer
+    Dim id As Integer = st.iteratorCount
+    If id = 0 Then ReDim st.iterators(0) Else ReDim Preserve st.iterators(id)
+    st.iteratorCount += 1
+    st.iterators(id).active = 1
+    st.iterators(id).closed = 0
+    st.iterators(id).sourceId = -1
+    st.iterators(id).sourceText = ""
+    st.iterators(id).cursor = 0
+    st.iterators(id).limit = 0
+    st.iterators(id).ownsSnapshot = 0
+    st.iterators(id).lastAuxValue = UXBInterpValueVoid()
+    Return id
+End Function
+
+Private Function UXBMIRIteratorHandle(ByRef st As UXBMIRInterpState, ByRef v As UXBInterpValue, ByRef itOut As UXBMIRIteratorState) As Integer
+    Dim id As Integer = CInt(v.intValue)
+    If id < 0 Or id >= st.iteratorCount Then Return 0
+    If st.iterators(id).active = 0 Then Return 0
+    itOut = st.iterators(id)
+    Return 1
+End Function
+
+Private Function UXBMIRIteratorError(ByVal textValue As String) As UXBInterpValue
+    Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "MIR iterator: " & textValue)
+End Function
+
+' K3 ABI:
+'   CREATE result <- (source, kind, policy)
+'   NEXT result <- (handle, hasValueTarget)
+'   CLOSE       <- (handle)
+' NEXT writes hasValueTarget explicitly, so end-of-sequence is not confused
+' with a valid zero/empty item.  The first provider lane is ARRAY/LIST/DICT/SET;
+' OBJECT remains an explicit provider error until its descriptor is registered.
+' Snapshot currently copies the provider storage into a private
+' heap slot; LIVE keeps the source slot and the entry limit.
+Function UXBMIRInterpExecIterator(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState) As UXBInterpValue
+    Dim op As String = UXBMIRStep4CanonicalOpcode(ins.opcode)
+    Select Case op
+    Case "MIR_ITER_CREATE"
+        If ins.operandCount <> 3 Then Return UXBMIRIteratorError("ITER_CREATE expects source, kind and policy")
+        Dim source As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(0))
+        Dim kindText As String = UXBMIRIteratorKindFromOperand(ins.operands(1))
+        Dim policyText As String = UXBMIRIteratorKindFromOperand(ins.operands(2))
+        Dim expectedKind As String = UXBMIRIteratorExpectedSlotKind(kindText)
+        If kindText = "STRING" Then expectedKind = "STRING"
+        If expectedKind = "" Then Return UXBMIRIteratorError("unsupported provider " & kindText)
+        Dim sourceId As Integer = -1
+        If expectedKind <> "STRING" Then
+            sourceId = UXBMIRIteratorSourceSlot(ctx, source)
+            If sourceId < 0 OrElse sourceId >= ctx.heap.slotCount OrElse UCase(Trim(ctx.heap.slots(sourceId).slotKind)) <> expectedKind Then Return UXBMIRIteratorError("source kind mismatch for " & expectedKind)
+        End If
+        If policyText <> "SNAPSHOT" And policyText <> "LIVE" Then Return UXBMIRIteratorError("invalid policy " & policyText)
+        Dim id As Integer = UXBMIRIteratorAlloc(st)
+        st.iterators(id).sourceKind = expectedKind
+        st.iterators(id).policy = policyText
+        st.iterators(id).sourceId = sourceId
+        If expectedKind = "STRING" Then
+            st.iterators(id).sourceText = UXBInterpValueToString(source)
+            st.iterators(id).limit = Len(st.iterators(id).sourceText)
+        Else
+            st.iterators(id).limit = ctx.heap.slots(sourceId).count
+        End If
+        If policyText = "SNAPSHOT" And expectedKind <> "STRING" Then
+            ' Preserve the provider element type when creating an ARRAY snapshot.
+            ' Native scalar arrays keep their values in rawData rather than in
+            ' values(); allocating the snapshot as type ARRAY silently dropped
+            ' that storage and made MIR NEXT return the default/handle value.
+            Dim snapshotTypeText As String = expectedKind
+            If expectedKind = "ARRAY" Then snapshotTypeText = ctx.heap.slots(sourceId).typeName
+            Dim copyId As Integer = UXBInterpHeapAlloc(ctx.heap, expectedKind, snapshotTypeText)
+            Dim copyCount As Integer = ctx.heap.slots(sourceId).count
+            If expectedKind = "ARRAY" Then
+                If copyCount > 0 Then
+                    If UXBInterpHeapSetArrayBounds(ctx.heap, copyId, ctx.heap.slots(sourceId).lowerBound, ctx.heap.slots(sourceId).upperBound) = 0 Then Return UXBMIRIteratorError("array snapshot bounds")
+                    For copyIndex As Integer = 0 To copyCount - 1
+                        ' Preserve aggregate/object handles byte-for-byte.  Going
+                        ' through the declared-element library copy path can
+                        ' collapse TYPE handles to the first materialized value;
+                        ' the snapshot owns the value cells and needs the same
+                        ' per-index identity as the source.
+                        Dim snapshotValue As UXBInterpValue = ctx.heap.slots(sourceId).values(copyIndex)
+                        ' objectId is not a validity sentinel for scalar/string
+                        ' values (their zero-initialized field may be 0).  Only
+                        ' an actual OBJECT value can request aggregate cloning.
+                        If snapshotValue.kind = UXB_VAL_OBJECT And snapshotValue.objectId >= 0 And snapshotValue.objectId < ctx.heap.slotCount Then
+                            ' TYPE array elements are mutable aggregates. Clone
+                            ' each element object so the snapshot has an
+                            ' independent, index-stable field map.
+                            Dim clonedId As Integer = UXBInterpHeapAlloc(ctx.heap, "OBJECT", snapshotValue.typeName)
+                            If clonedId >= 0 And clonedId < ctx.heap.slotCount Then
+                                Dim sourceObjectId As Integer = snapshotValue.objectId
+                                If sourceObjectId >= 0 And sourceObjectId < ctx.heap.slotCount Then
+                                    Dim fieldIndex As Integer
+                                    For fieldIndex = 0 To ctx.heap.slots(sourceObjectId).count - 1
+                                        UXBInterpHeapSetField ctx.heap, clonedId, ctx.heap.slots(sourceObjectId).names(fieldIndex), ctx.heap.slots(sourceObjectId).values(fieldIndex)
+                                    Next fieldIndex
+                                End If
+                                snapshotValue = UXBInterpValueHandle("OBJECT", clonedId)
+                                snapshotValue.typeName = ctx.heap.slots(sourceId).typeName
+                            End If
+                        End If
+                        ctx.heap.slots(copyId).values(copyIndex) = snapshotValue
+                        ctx.heap.slots(copyId).names(copyIndex) = ctx.heap.slots(sourceId).names(copyIndex)
+                        If ctx.heap.slots(copyId).isNativeScalar <> 0 And ctx.heap.slots(sourceId).isNativeScalar <> 0 Then
+                            Dim rawStart As Integer = copyIndex * ctx.heap.slots(sourceId).elemStride
+                            Dim rawByte As Integer
+                            For rawByte = 0 To ctx.heap.slots(sourceId).elemStride - 1
+                                ctx.heap.slots(copyId).rawData(rawStart + rawByte) = ctx.heap.slots(sourceId).rawData(rawStart + rawByte)
+                            Next rawByte
+                        End If
+                    Next copyIndex
+                End If
+            ElseIf copyCount > 0 Then
+                With ctx.heap.slots(copyId)
+                    ReDim .values(copyCount - 1)
+                    ReDim .names(copyCount - 1)
+                End With
+                Dim copyIndex As Integer
+                For copyIndex = 0 To copyCount - 1
+                    ctx.heap.slots(copyId).values(copyIndex) = ctx.heap.slots(sourceId).values(copyIndex)
+                    ctx.heap.slots(copyId).names(copyIndex) = ctx.heap.slots(sourceId).names(copyIndex)
+                Next copyIndex
+            End If
+            ctx.heap.slots(copyId).count = copyCount
+            st.iterators(id).sourceId = copyId
+            st.iterators(id).ownsSnapshot = 1
+        End If
+        Dim handleValue As UXBInterpValue = UXBInterpValueInt(id)
+        handleValue.typeName = "ITERATOR"
+        If ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, handleValue
+        Return handleValue
+
+    Case "MIR_ITER_NEXT"
+        If ins.operandCount <> 2 Then Return UXBMIRIteratorError("ITER_NEXT expects handle and hasValue target")
+        Dim handleValue As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(0))
+        Dim iterId As Integer = CInt(handleValue.intValue)
+        If iterId < 0 OrElse iterId >= st.iteratorCount OrElse st.iterators(iterId).active = 0 Then Return UXBMIRIteratorError("invalid or closed handle")
+        Dim hasValue As Integer = 0
+        Dim itemValue As UXBInterpValue = UXBInterpValueVoid()
+        If st.iterators(iterId).sourceKind = "STRING" Then
+            If st.iterators(iterId).cursor < st.iterators(iterId).limit Then
+                Dim cpWidth As Integer = UXBMIRIteratorUtf8Width(st.iterators(iterId).sourceText, st.iterators(iterId).cursor)
+                If cpWidth <= 0 Then cpWidth = 1
+                itemValue = UXBInterpValueString(Mid(st.iterators(iterId).sourceText, st.iterators(iterId).cursor + 1, cpWidth))
+                st.iterators(iterId).cursor += cpWidth
+                hasValue = 1
+            End If
+        ElseIf st.iterators(iterId).cursor < st.iterators(iterId).limit Then
+            Dim itemIndex As Integer = st.iterators(iterId).cursor
+            Dim sourceId As Integer = st.iterators(iterId).sourceId
+            If st.iterators(iterId).sourceKind = "ARRAY" Then
+                If UXBInterpHeapGetIndex(ctx.heap, sourceId, ctx.heap.slots(sourceId).lowerBound + itemIndex, itemValue) = 0 Then Return UXBMIRIteratorError("array element read")
+            ElseIf st.iterators(iterId).sourceKind = "DICT" Or st.iterators(iterId).sourceKind = "SET" Then
+                itemValue = UXBInterpValueString(ctx.heap.slots(sourceId).names(itemIndex))
+                If st.iterators(iterId).sourceKind = "DICT" Then st.iterators(iterId).lastAuxValue = ctx.heap.slots(sourceId).values(itemIndex)
+                If st.iterators(iterId).sourceKind = "SET" Then st.iterators(iterId).lastAuxValue = UXBInterpValueInt(itemIndex)
+            Else
+                itemValue = ctx.heap.slots(sourceId).values(itemIndex)
+            End If
+            st.iterators(iterId).cursor += 1
+            hasValue = 1
+        End If
+        UXBMIRInterpSetVar st, ins.operands(1), UXBInterpValueInt(hasValue)
+        If ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, itemValue
+        Return itemValue
+
+    Case "MIR_ITER_AUX"
+        If ins.operandCount <> 1 Then Return UXBMIRIteratorError("ITER_AUX expects handle")
+        Dim auxHandle As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(0))
+        Dim auxId As Integer = CInt(auxHandle.intValue)
+        If auxId < 0 OrElse auxId >= st.iteratorCount OrElse st.iterators(auxId).active = 0 Then Return UXBMIRIteratorError("invalid or closed handle")
+        If ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, st.iterators(auxId).lastAuxValue
+        Return st.iterators(auxId).lastAuxValue
+
+    Case "MIR_ITER_CLOSE"
+        If ins.operandCount <> 1 Then Return UXBMIRIteratorError("ITER_CLOSE expects handle")
+        Dim closeValue As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(0))
+        Dim closeId As Integer = CInt(closeValue.intValue)
+        If closeId < 0 Or closeId >= st.iteratorCount Then Return UXBInterpValueBool(1)
+        If st.iterators(closeId).active = 0 Then Return UXBInterpValueBool(1)
+        If st.iterators(closeId).ownsSnapshot <> 0 Then
+            Dim dropId As Integer = st.iterators(closeId).sourceId
+            If dropId >= 0 And dropId < ctx.heap.slotCount Then
+                ctx.heap.slots(dropId).active = 0
+                ctx.heap.slots(dropId).count = 0
+                Erase ctx.heap.slots(dropId).values
+                Erase ctx.heap.slots(dropId).names
+            End If
+        End If
+        st.iterators(closeId).active = 0
+        st.iterators(closeId).closed = 1
+        Return UXBInterpValueBool(1)
+    End Select
+    Return UXBMIRIteratorError("unknown opcode " & op)
+End Function
+
+#endif

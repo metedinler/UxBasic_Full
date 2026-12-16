@@ -1,0 +1,392 @@
+#ifndef UXB_SEMANTIC_CHECK_BLOCK_FBS
+#define UXB_SEMANTIC_CHECK_BLOCK_FBS
+
+#include once "../common/uxb_error_codes.fbs"
+
+' ===========================================================================
+' TIP-P5: CHECK ... END CHECK -- sozcuksel tasma denetimi (6105 INT_OVERFLOW).
+' Tasarim: doc/tasarim/UXB_TIP_P2_P6_TASARIM_VE_UYGULAMA_PLANI_20261118.md, bolum 5.
+'
+' Blok icinde tamsayi (I8..U64) islemleri denetimli uretilmis yardimcilara iner:
+'   a + b, a - b, a * b   -> _UXB_CK_ADD|SUB|MUL_<T>(a, b)
+'   a \ b, a MOD b        -> _UXB_CK_DIV|MOD_<T>(a, b)   (MIN \ -1 tasar; MIN MOD -1 = 0)
+'   -a                    -> _UXB_CK_NEG_<T>(a)
+'   x += y / -= / *=      -> x = _UXB_CK_<OP>_<tip(x)>(x, y)      (y x'in tipine denetimli cevrilir)
+'   x++ / x--             -> x = _UXB_CK_ADD|SUB_<T>(x, T(1))
+'   T(v)  (acik daraltma) -> _UXB_CK_TO_<T>_S|U(v)               (S: isaretli kaynak, U: isaretsiz)
+' Sonuc tipi T: ayni isaret -> genis olan; farkli isaret -> isaretli, isaretsiz genislik >= isaretli ise 2 kat
+' (en fazla 64). Literal islenen diger tarafin tipine uyar (sigarsa). Yardimcilar ayni genislikte on-denetim
+' yapar (genisletme yok): toplama/cikarma sinir farki, carpma tamsayi bolmesi (\ sifira dogru kirpar).
+' Blok disinda uretilen kod degismez (kabul olcutu: bloksuz program bayt esit). Blok BLOCK(value=CHECK)
+' olarak gelir ve indirgeme sonrasi ust deyim listesine acilir; motorlar BLOCK gormez.
+' Kapsam disi: FOR sayacinin cikis artimi (dongu sinirinda tasma beklenen davranis), TipN, kayan nokta.
+' ===========================================================================
+
+Private Function SemCkMaxText(ByRef t As String) As String
+    Select Case t
+    Case "I8": Return "127"
+    Case "U8": Return "255"
+    Case "I16": Return "32767"
+    Case "U16": Return "65535"
+    Case "I32": Return "2147483647"
+    Case "U32": Return "4294967295"
+    Case "I64": Return "9223372036854775807"
+    Case "U64": Return "18446744073709551615"
+    End Select
+    Return ""
+End Function
+
+Private Function SemCkMinText(ByRef t As String) As String
+    Select Case t
+    Case "I8": Return "-128"
+    Case "I16": Return "-32768"
+    Case "I32": Return "-2147483648"
+    Case "I64": Return "(-9223372036854775807 - 1)"
+    End Select
+    Return "0"
+End Function
+
+Private Function SemCkIsInt(ByRef t As String) As Integer
+    Return IIf(UXBTipNIntWidth(t) > 0 AndAlso Right(t, 1) <> "N", 1, 0)
+End Function
+
+' Sonuc tipi (bolum basindaki kural)
+Private Function SemCkPromote(ByRef a As String, ByRef b As String) As String
+    Dim wa As Integer = UXBTipNIntWidth(a), wb As Integer = UXBTipNIntWidth(b)
+    Dim sa As Integer = UXBTipNIntSigned(a), sb As Integer = UXBTipNIntSigned(b)
+    If sa = sb Then Return IIf(wa >= wb, a, b)
+    Dim ws As Integer = IIf(sa <> 0, wa, wb)
+    Dim wu As Integer = IIf(sa <> 0, wb, wa)
+    Dim w As Integer = ws
+    If wu >= ws Then w = wu * 2
+    If w > 64 Then w = 64
+    Return "I" & LTrim(Str(w))
+End Function
+
+' Literal tamsayi t tipine sigar mi (negOut/mag SemTnLiteral'den)
+Private Function SemCkLiteralFits(ByVal neg As Integer, ByVal mag As ULongInt, ByRef t As String) As Integer
+    Dim w As Integer = UXBTipNIntWidth(t)
+    If UXBTipNIntSigned(t) = 0 Then
+        If neg <> 0 AndAlso mag <> 0 Then Return 0
+        If w = 64 Then Return 1
+        Return IIf(mag <= (1ULL Shl w) - 1ULL, 1, 0)
+    End If
+    Dim lim As ULongInt = 1ULL Shl (w - 1)
+    If neg <> 0 Then Return IIf(mag <= lim, 1, 0)
+    Return IIf(mag <= lim - 1ULL, 1, 0)
+End Function
+
+' Ifadenin tamsayi tipi ("" = tamsayi degil). Uretilmis _UXB_CK_ cagrilari adlarindan okunur.
+Private Function SemCkTypeOf(ByRef ps As ParseState, ByVal node As Integer) As String
+    If node < 0 Then Return ""
+    Dim k As Integer = ps.ast.nodes(node).kindId
+    If k = UXB_AST_KIND_CALL_EXPR Then
+        Dim nm As String = UCase(Trim(ps.ast.nodes(node).value))
+        If Left(nm, 8) = "_UXB_CK_" Then
+            Dim rest As String = Mid(nm, 9)
+            Dim us As Integer = InStr(rest, "_")
+            Dim t As String = Mid(rest, us + 1)
+            If Left(rest, 3) = "TO_" Then t = Left(t, InStr(t, "_") - 1)
+            Return t
+        End If
+    End If
+    Dim b As String
+    If SemTnPlainClass(ps, node, b) <> "INT" Then Return ""
+    If SemCkIsInt(b) = 0 Then Return ""
+    Return b
+End Function
+
+Private Sub SemCkNeed(ByRef needList As String, ByRef helperName As String)
+    If InStr(needList, "|" & helperName & "|") = 0 Then needList &= helperName & "|"
+End Sub
+
+' Islenen node'u R tipine getirir: literal -> R(literal); guvenli genisletme -> dokunulmaz; aksi -> TO_R_S|U(node)
+Private Sub SemCkCoerce(ByRef ps As ParseState, ByVal node As Integer, ByRef srcT As String, ByRef r As String, ByRef needList As String)
+    If srcT = r Then Exit Sub
+    Dim neg As Integer, mag As ULongInt, nn As Integer
+    If SemTnLiteral(ps, node, neg, mag, nn) <> 0 Then
+        SemTnWrap ps, node, r
+        Exit Sub
+    End If
+    Dim ws As Integer = UXBTipNIntWidth(srcT), wr As Integer = UXBTipNIntWidth(r)
+    Dim ss As Integer = UXBTipNIntSigned(srcT), sr As Integer = UXBTipNIntSigned(r)
+    If ss = sr AndAlso ws < wr Then Exit Sub                ' ayni isaret, genisletme
+    If ss = 0 AndAlso sr <> 0 AndAlso ws < wr Then Exit Sub  ' isaretsiz -> daha genis isaretli
+    Dim h As String = "_UXB_CK_TO_" & r & IIf(ss <> 0, "_S", "_U")
+    SemCkNeed needList, h
+    SemTnWrap ps, node, h
+End Sub
+
+Private Function SemCkBinOpName(ByRef opRaw As String) As String
+    Select Case UCase(Trim(opRaw))
+    Case "+": Return "ADD"
+    Case "-": Return "SUB"
+    Case "*": Return "MUL"
+    Case "\": Return "DIV"
+    Case "MOD": Return "MOD"
+    End Select
+    Return ""
+End Function
+
+Private Function SemCkCompoundOp(ByRef opRaw As String) As String
+    Select Case UCase(Trim(opRaw))
+    Case "+=", "=+": Return "ADD"
+    Case "-=", "=-": Return "SUB"
+    Case "*=": Return "MUL"
+    Case "\=": Return "DIV"
+    End Select
+    Return ""
+End Function
+
+' Ardil (alt-ust) gezinme: cocuklar once denetimli hale gelir, ust dugum onlarin tipini adindan okur.
+Private Function SemCkVisit(ByRef ps As ParseState, ByVal node As Integer, ByRef needList As String, ByRef errText As String) As Integer
+    If node < 0 Then Return 1
+    Dim k As String = UCase(Trim(ps.ast.nodes(node).kind))
+    If SemStaticRoutineKind(k) <> 0 Then Return 1
+    If SemCkVisit(ps, ps.ast.nodes(node).left, needList, errText) = 0 Then Return 0
+    If SemCkVisit(ps, ps.ast.nodes(node).right, needList, errText) = 0 Then Return 0
+    Dim c As Integer = ps.ast.nodes(node).firstChild
+    Do While c >= 0
+        Dim nx As Integer = ps.ast.nodes(c).nextSibling
+        If SemCkVisit(ps, c, needList, errText) = 0 Then Return 0
+        c = nx
+    Loop
+
+    Select Case k
+    Case "BINARY"
+        Dim opName As String = SemCkBinOpName(ps.ast.nodes(node).op)
+        If opName = "" Then Return 1
+        Dim a As Integer = ps.ast.nodes(node).left, b As Integer = ps.ast.nodes(node).right
+        Dim ta As String = SemCkTypeOf(ps, a), tb As String = SemCkTypeOf(ps, b)
+        If ta = "" Or tb = "" Then Return 1
+        Dim r As String = SemCkPromote(ta, tb)
+        Dim negA As Integer, magA As ULongInt, nnA As Integer
+        Dim negB As Integer, magB As ULongInt, nnB As Integer
+        Dim litA As Integer = SemTnLiteral(ps, a, negA, magA, nnA)
+        Dim litB As Integer = SemTnLiteral(ps, b, negB, magB, nnB)
+        If litA <> 0 AndAlso litB <> 0 Then Return 1      ' iki literal: derleme zamani sabiti
+        If litB <> 0 AndAlso SemCkLiteralFits(negB, magB, ta) <> 0 Then r = ta
+        If litA <> 0 AndAlso SemCkLiteralFits(negA, magA, tb) <> 0 Then r = tb
+        SemCkCoerce ps, a, ta, r, needList
+        SemCkCoerce ps, b, tb, r, needList
+        Dim h As String = "_UXB_CK_" & opName & "_" & r
+        SemCkNeed needList, h
+        SemTnToCall ps, node, h, a, b
+    Case "UNARY"
+        If Trim(ps.ast.nodes(node).op) <> "-" Then Return 1
+        Dim u As Integer = ps.ast.nodes(node).left
+        Dim negx As Integer, magx As ULongInt, nnx As Integer
+        If SemTnLiteral(ps, node, negx, magx, nnx) <> 0 Then Return 1   ' -literal
+        Dim tu As String = SemCkTypeOf(ps, u)
+        If tu = "" Then Return 1
+        Dim hn As String = "_UXB_CK_NEG_" & tu
+        SemCkNeed needList, hn
+        SemTnToCall ps, node, hn, u, -1
+    Case "CALL_EXPR"
+        If Trim(ps.ast.nodes(node).op) <> "" Then Return 1
+        Dim castT As String = UCase(Trim(ps.ast.nodes(node).value))
+        If SemCkIsInt(castT) = 0 OrElse Len(castT) > 3 Then Return 1
+        Dim arg As Integer = ps.ast.nodes(node).firstChild
+        If arg < 0 OrElse ps.ast.nodes(arg).nextSibling >= 0 Then Return 1
+        If SemTnFindRoutine(ps, castT) >= 0 Then Return 1
+        Dim ts As String = SemCkTypeOf(ps, arg)
+        If ts = "" Or ts = castT Then Return 1
+        Dim negc As Integer, magc As ULongInt, nnc As Integer
+        If SemTnLiteral(ps, arg, negc, magc, nnc) <> 0 Then Return 1
+        Dim ws As Integer = UXBTipNIntWidth(ts), wc As Integer = UXBTipNIntWidth(castT)
+        Dim ss As Integer = UXBTipNIntSigned(ts), sc As Integer = UXBTipNIntSigned(castT)
+        If (ss = sc AndAlso ws < wc) OrElse (ss = 0 AndAlso sc <> 0 AndAlso ws < wc) Then Return 1
+        Dim ht As String = "_UXB_CK_TO_" & castT & IIf(ss <> 0, "_S", "_U")
+        SemCkNeed needList, ht
+        ps.ast.nodes(node).value = ht
+    Case "ASSIGN_STMT"
+        Dim cop As String = SemCkCompoundOp(ps.ast.nodes(node).op)
+        If cop = "" Then Return 1
+        Dim lhs As Integer = ps.ast.nodes(node).left, rhs As Integer = ps.ast.nodes(node).right
+        Dim tl As String = SemCkTypeOf(ps, lhs)
+        If tl = "" Then Return 1
+        Dim tr As String = SemCkTypeOf(ps, rhs)
+        If tr = "" Then Return 1
+        SemCkCoerce ps, rhs, tr, tl, needList
+        Dim lcopy As Integer = SemTnClone(ps, lhs)
+        Dim callNode As Integer = SemStaticNode(ps, node, "CALL_EXPR", "")
+        Dim hc As String = "_UXB_CK_" & cop & "_" & tl
+        SemCkNeed needList, hc
+        SemTnToCall ps, callNode, hc, lcopy, rhs
+        ps.ast.nodes(node).right = callNode
+        ps.ast.nodes(callNode).parent = node
+        ps.ast.nodes(node).op = "="
+    Case "INCDEC_STMT"
+        Dim op As String = Trim(ps.ast.nodes(node).op)
+        If op <> "++" And op <> "--" Then Return 1
+        Dim target As Integer = ps.ast.nodes(node).left
+        Dim tt As String = SemCkTypeOf(ps, target)
+        If tt = "" Then Return 1
+        Dim one As Integer = SemStaticNode(ps, node, "NUMBER", "1")
+        SemTnWrap ps, one, tt
+        Dim tcopy As Integer = SemTnClone(ps, target)
+        Dim incCall As Integer = SemStaticNode(ps, node, "CALL_EXPR", "")
+        Dim hi As String = "_UXB_CK_" & IIf(op = "++", "ADD", "SUB") & "_" & tt
+        SemCkNeed needList, hi
+        SemTnToCall ps, incCall, hi, tcopy, one
+        ps.ast.nodes(node).kind = "ASSIGN_STMT"
+        ps.ast.nodes(node).op = "="
+        ps.ast.nodes(node).right = incCall
+        ps.ast.nodes(incCall).parent = node
+    End Select
+    Return 1
+End Function
+
+Private Function SemCkHelperCode(ByRef nameUpper As String) As String
+    Dim nl As String = Chr(10)
+    Dim rest As String = Mid(nameUpper, 9)
+    Dim s As String
+    If Left(rest, 3) = "TO_" Then
+        Dim tail As String = Mid(rest, 4)
+        Dim t As String = Left(tail, InStr(tail, "_") - 1)
+        Dim srcSigned As Integer = IIf(Right(tail, 1) = "S", 1, 0)
+        Dim pt As String = IIf(srcSigned <> 0, "I64", "U64")
+        s = "FUNCTION " & nameUpper & "(x AS " & pt & ") AS " & t & nl
+        If srcSigned <> 0 Then
+            If t <> "I64" Then
+                If UXBTipNIntSigned(t) <> 0 Then
+                    s &= "DIM lo AS I64 = I64(" & SemCkMinText(t) & ")" & nl
+                    s &= "IF x < lo THEN THROW " & LTrim(Str(UXB_ERR_INT_OVERFLOW)) & nl
+                Else
+                    s &= "IF x < 0 THEN THROW " & LTrim(Str(UXB_ERR_INT_OVERFLOW)) & nl
+                End If
+                If t <> "U64" Then
+                    s &= "DIM hi AS I64 = I64(" & SemCkMaxText(t) & ")" & nl
+                    s &= "IF x > hi THEN THROW " & LTrim(Str(UXB_ERR_INT_OVERFLOW)) & nl
+                End If
+            End If
+        Else
+            If t <> "U64" Then
+                s &= "DIM hi AS U64 = U64(" & SemCkMaxText(t) & ")" & nl
+                s &= "IF x > hi THEN THROW " & LTrim(Str(UXB_ERR_INT_OVERFLOW)) & nl
+            End If
+        End If
+        s &= "RETURN " & t & "(x)" & nl & "END FUNCTION" & nl
+        Return s
+    End If
+    Dim us As Integer = InStr(rest, "_")
+    Dim op As String = Left(rest, us - 1)
+    Dim t2 As String = Mid(rest, us + 1)
+    Dim sg As Integer = UXBTipNIntSigned(t2)
+    Dim ov As String = "THROW " & LTrim(Str(UXB_ERR_INT_OVERFLOW))
+    Dim k As String = "DIM maxv AS " & t2 & " = " & t2 & "(" & SemCkMaxText(t2) & ")" & nl
+    If sg <> 0 Then k &= "DIM minv AS " & t2 & " = " & t2 & "(" & SemCkMinText(t2) & ")" & nl
+    Select Case op
+    Case "ADD"
+        s = "FUNCTION " & nameUpper & "(a AS " & t2 & ", b AS " & t2 & ") AS " & t2 & nl & k
+        s &= "IF b > 0 THEN" & nl & "IF a > maxv - b THEN " & ov & nl & "END IF" & nl
+        If sg <> 0 Then s &= "IF b < 0 THEN" & nl & "IF a < minv - b THEN " & ov & nl & "END IF" & nl
+        s &= "RETURN " & t2 & "(a + b)" & nl
+    Case "SUB"
+        s = "FUNCTION " & nameUpper & "(a AS " & t2 & ", b AS " & t2 & ") AS " & t2 & nl & k
+        If sg <> 0 Then
+            s &= "IF b > 0 THEN" & nl & "IF a < minv + b THEN " & ov & nl & "END IF" & nl
+            s &= "IF b < 0 THEN" & nl & "IF a > maxv + b THEN " & ov & nl & "END IF" & nl
+        Else
+            s &= "IF b > a THEN " & ov & nl
+        End If
+        s &= "RETURN " & t2 & "(a - b)" & nl
+    Case "MUL"
+        s = "FUNCTION " & nameUpper & "(a AS " & t2 & ", b AS " & t2 & ") AS " & t2 & nl & k
+        s &= "IF a = 0 OR b = 0 THEN RETURN " & t2 & "(0)" & nl
+        If sg <> 0 Then
+            s &= "IF a > 0 THEN" & nl
+            s &= "IF b > 0 THEN" & nl & "IF a > maxv \ b THEN " & ov & nl & "ELSE" & nl & "IF b < minv \ a THEN " & ov & nl & "END IF" & nl
+            s &= "ELSE" & nl
+            s &= "IF b > 0 THEN" & nl & "IF a < minv \ b THEN " & ov & nl & "ELSE" & nl & "IF b < maxv \ a THEN " & ov & nl & "END IF" & nl
+            s &= "END IF" & nl
+        Else
+            s &= "IF a > maxv \ b THEN " & ov & nl
+        End If
+        s &= "RETURN " & t2 & "(a * b)" & nl
+    Case "DIV"
+        ' tek tasma: MIN \ -1 (sifira bolme motorun mevcut calisma zamani hatasi kalir)
+        s = "FUNCTION " & nameUpper & "(a AS " & t2 & ", b AS " & t2 & ") AS " & t2 & nl & k
+        If sg <> 0 Then s &= "IF b = -1 THEN" & nl & "IF a = minv THEN " & ov & nl & "END IF" & nl
+        s &= "RETURN " & t2 & "(a \ b)" & nl
+    Case "MOD"
+        ' MIN MOD -1 matematikte 0; native idiv bu ciftte tuzaga dusmesin diye ayrica verilir
+        s = "FUNCTION " & nameUpper & "(a AS " & t2 & ", b AS " & t2 & ") AS " & t2 & nl & k
+        If sg <> 0 Then s &= "IF b = -1 THEN RETURN " & t2 & "(0)" & nl
+        s &= "RETURN " & t2 & "(a MOD b)" & nl
+    Case "NEG"
+        s = "FUNCTION " & nameUpper & "(a AS " & t2 & ") AS " & t2 & nl & k
+        If sg <> 0 Then
+            s &= "IF a = minv THEN " & ov & nl & "RETURN " & t2 & "(-a)" & nl
+        Else
+            s &= "IF a <> 0 THEN " & ov & nl & "RETURN a" & nl
+        End If
+    Case Else
+        Return ""
+    End Select
+    s &= "END FUNCTION" & nl
+    Return s
+End Function
+
+' BLOCK(CHECK) dugumunu ust listesine acar: cocuklar BLOCK'un yerine sirayla girer.
+Private Sub SemCkSplice(ByRef ps As ParseState, ByVal blockNode As Integer)
+    Dim parent As Integer = ps.ast.nodes(blockNode).parent
+    If parent < 0 Then Exit Sub
+    Dim firstIn As Integer = ps.ast.nodes(blockNode).firstChild
+    Dim lastIn As Integer = -1
+    Dim c As Integer = firstIn
+    Do While c >= 0
+        ps.ast.nodes(c).parent = parent
+        lastIn = c
+        c = ps.ast.nodes(c).nextSibling
+    Loop
+    Dim afterBlock As Integer = ps.ast.nodes(blockNode).nextSibling
+    Dim replacement As Integer = IIf(firstIn >= 0, firstIn, afterBlock)
+    If lastIn >= 0 Then ps.ast.nodes(lastIn).nextSibling = afterBlock
+    If ps.ast.nodes(parent).firstChild = blockNode Then
+        ps.ast.nodes(parent).firstChild = replacement
+    Else
+        Dim p As Integer = ps.ast.nodes(parent).firstChild
+        Do While p >= 0
+            If ps.ast.nodes(p).nextSibling = blockNode Then ps.ast.nodes(p).nextSibling = replacement: Exit Do
+            p = ps.ast.nodes(p).nextSibling
+        Loop
+    End If
+    ps.ast.nodes(blockNode).firstChild = -1
+    ps.ast.nodes(blockNode).nextSibling = -1
+    ps.ast.nodes(blockNode).parent = -1
+End Sub
+
+Private Function SemNormalizeCheckBlocks(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim originalCount As Integer = ps.ast.count
+    Dim needList As String = "|"
+    Dim found As Integer = 0
+    ' En distaki CHECK bloklari indirgenir (ic CHECK ayni gezinmenin parcasi); sonra hepsi acilir.
+    For i As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_BLOCK OrElse UCase(Trim(ps.ast.nodes(i).value)) <> "CHECK" Then Continue For
+        found = 1
+        Dim outer As Integer = 1
+        Dim p As Integer = ps.ast.nodes(i).parent
+        Do While p >= 0
+            If ps.ast.nodes(p).kindId = UXB_AST_KIND_BLOCK AndAlso UCase(Trim(ps.ast.nodes(p).value)) = "CHECK" Then outer = 0: Exit Do
+            p = ps.ast.nodes(p).parent
+        Loop
+        If outer = 0 Then Continue For
+        If SemCkVisit(ps, i, needList, errText) = 0 Then Return 0
+    Next i
+    If found = 0 Then Return 1
+    For i As Integer = originalCount - 1 To 0 Step -1
+        If ps.ast.nodes(i).kindId = UXB_AST_KIND_BLOCK AndAlso UCase(Trim(ps.ast.nodes(i).value)) = "CHECK" Then SemCkSplice ps, i
+    Next i
+    If needList = "|" Then Return 1
+    Dim code As String = ""
+    Dim rest As String = Mid(needList, 2)
+    Do While rest <> ""
+        Dim bar As Integer = InStr(rest, "|")
+        code &= SemCkHelperCode(Left(rest, bar - 1))
+        rest = Mid(rest, bar + 1)
+    Loop
+    Return SemGeneratedRoutinesAppend(ps, code, "CHECK", errText)
+End Function
+
+#endif

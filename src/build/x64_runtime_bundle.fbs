@@ -1,0 +1,88 @@
+' Native dependency closure follows the selected import library/runtime pair.
+' Copy errors are fatal. A separate C-only process checks actual Windows loader
+' compatibility, including transitive C++ entry points, without host DLL reuse
+' or fallback to PATH. No Python/PowerShell dependency is added to the package.
+Private Function X64BuildCheckedNativeCopy(ByRef sourcePath As String, ByRef dllName As String) As String
+    Dim nl As String = Chr(13) & Chr(10)
+    Dim commands As String = "copy /Y """ & sourcePath & """ ""%~dp0" & dllName & """ >nul" & nl
+    commands &= "if errorlevel 1 (" & nl
+    commands &= "  echo [x64-build] cannot copy native dependency: " & dllName & nl
+    commands &= "  popd" & nl & "  exit /b 1" & nl & ")" & nl
+    Return commands
+End Function
+
+Private Function X64BuildNativeClosure(ByRef dllName As String, ByRef runtimeDir As String, ByRef visited As String, ByRef commands As String, ByRef errText As String, ByVal depth As Integer = 0) As Integer
+    If depth > 32 Then errText = "x64-build: native dependency depth exceeded: " & dllName: Return 0
+    Dim key As String = "|" & LCase(dllName) & "|"
+    If InStr(visited, key) > 0 Then Return 1
+    visited &= key
+    Dim sourcePath As String = PathNormalize(runtimeDir & "\" & dllName)
+    If FileExistsPath(sourcePath) = 0 Then sourcePath = PathNormalize(ExePath & "\" & dllName)
+    If FileExistsPath(sourcePath) = 0 Then
+        If X64BuildFindDllSource(dllName, sourcePath) = 0 Then
+            errText = "x64-build: missing native dependency: " & dllName & " (runtime " & runtimeDir & ")"
+            Return 0
+        End If
+    End If
+    Dim imports As String
+    If X64BuildReadDllImports(sourcePath, imports) = 0 Then
+        errText = "x64-build: invalid native PE dependency: " & sourcePath
+        Return 0
+    End If
+    commands &= X64BuildCheckedNativeCopy(sourcePath, dllName)
+    Dim first As Integer = 2
+    Do While first <= Len(imports)
+        Dim last As Integer = InStr(first, imports, "|")
+        If last = 0 Then Exit Do
+        Dim dep As String = Mid(imports, first, last - first)
+        first = last + 1
+        If dep = "" Then Continue Do
+        If X64BuildIsSystemDllName(dep) <> 0 Then Continue Do
+        If X64BuildNativeClosure(dep, runtimeDir, visited, commands, errText, depth + 1) = 0 Then Return 0
+    Loop
+    Return 1
+End Function
+
+Private Function X64BuildLoaderProbeSource() As String
+    Dim nl As String = Chr(10)
+    Dim sourceText As String = "#define WIN32_LEAN_AND_MEAN" & nl
+    sourceText &= "#include <windows.h>" & nl & "#include <stdio.h>" & nl
+    sourceText &= "int wmain(int argc, wchar_t **argv) {" & nl
+    sourceText &= "  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);" & nl
+    sourceText &= "  if (argc != 2) return 2;" & nl
+    sourceText &= "  HMODULE module = LoadLibraryExW(argv[1], NULL, 0x00000100 | 0x00000800);" & nl
+    sourceText &= "  if (!module) {" & nl
+    sourceText &= "    DWORD code = GetLastError();" & nl
+    sourceText &= "    const char *reason = code == 127 ? ""entry point missing"" : code == 126 ? ""dependency missing"" : ""loader rejected package"";" & nl
+    sourceText &= "    fprintf(stderr, ""[x64-build] native DLL package validation failed (win32=%lu): %s\n"", code, reason);" & nl
+    sourceText &= "    return 1;" & nl & "  }" & nl
+    sourceText &= "  FreeLibrary(module);" & nl & "  return 0;" & nl & "}" & nl
+    Return sourceText
+End Function
+
+' Preserve the full logs, but show the actionable package failure in the CLI.
+Private Function X64BuildBundleFailureLine(ByRef logPath As String) As String
+    Dim f As Integer = FreeFile
+    If Open(logPath For Input As #f) <> 0 Then Return ""
+    Dim result As String
+    For i As Integer = 0 To 127
+        If Eof(f) Then Exit For
+        Dim lineText As String
+        Line Input #f, lineText
+        If InStr(lineText, "[x64-build] native DLL package validation failed") > 0 Or InStr(lineText, "[x64-build] cannot copy native dependency:") > 0 Then
+            result = Left(Trim(lineText), 1024)
+            Exit For
+        End If
+    Next
+    Close #f
+    Return result
+End Function
+
+Private Function X64BuildLoaderProbeCommands() As String
+    Dim nl As String = Chr(13) & Chr(10)
+    Dim commands As String = """%UXB_CC_CMD%"" -O2 -static-libgcc -municode ""%~dp0uxb_loader_probe.c"" -o ""%~dp0uxb_loader_probe.exe""" & nl
+    commands &= "if errorlevel 1 (" & nl & "  popd" & nl & "  exit /b 1" & nl & ")" & nl
+    commands &= """%~dp0uxb_loader_probe.exe"" ""%~dp0uxb_runtime.dll""" & nl
+    commands &= "if errorlevel 1 (" & nl & "  popd" & nl & "  exit /b 1" & nl & ")" & nl
+    Return commands
+End Function
