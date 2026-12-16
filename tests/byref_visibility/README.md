@@ -10,6 +10,10 @@ paylaşabilmesini ve çağrı bitmeden yazılan değerin görülebilmesini sına
 - `twin` sanal metotta iki parametreden de aynı değişkene yazar.
 - `override_alias` temel sınıf üzerinden çağrılan farklı parametre adlı
   alt sınıf metodunun aynı hücreye iki kez yazmasını bekler.
+- `method_stack` nesne adresinden sonraki yazmaçlarda ve yığında taşınan
+  BYVAL ve BYREF parametrelerini birlikte sınar.
+- `method_double` F64 adresinin kayan noktalı sayı olarak yorumlanmadığını
+  ve çarpımın çağıranın değişkenine yazıldığını sınar.
 
 Linux deposunun kökünde derlenmiş uxb, Node.js ve WABT ile çalıştırma
 

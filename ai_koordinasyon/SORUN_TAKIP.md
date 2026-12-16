@@ -11658,3 +11658,25 @@ Dört byref_visibility örneği AST, MIR, JS, WASM ve Windows MIR-x64
 Windows AST-x64 forward ve distinct örneklerini çalıştırıyor. twin ve
 override_alias için NASM üretimi S-167-L tanısıyla reddediliyor. ABI'de
 alıcı ile birlikte parametre adresleri taşınmadan denetim kaldırılmamalı.
+
+### KAPSAM-026 — AST-x64 skaler metot BYREF (bildirilen iki vaka düzeltildi)
+
+Metot adı sınıfıyla birlikte çözülüyor. Kaynak parametre sırası gizli
+alıcıdan bağımsız tutuluyor. Windows x64 yazmaç ve yığın konumları
+alıcıyı hesaba katıyor. F64 adresi tamsayı yazmacında taşınıyor.
+İlk denemede method_double 2.5 yerine 1.25 verdi. Kayan noktalı
+yükleme ve saklama artık çerçevedeki adresi izliyor.
+
+tests/byref_visibility altı örnek ve altı yürütme yolunda 36/36 geçti.
+tests/oop_parity içindeki altı motor için işaretli ve beklenen çıktı
+dosyası bulunan 69 pozitif örnek 414/414 geçti. Windows AST-x64 ve
+MIR-x64 programları NASM ve MinGW ile üretildi ve Wine'da çalıştırıldı.
+S-602 ve S-610 örneklerinin motor listelerine AST-x64 ve WASM eklendi.
+Sabit ve ifade argümanları UXB_BYREF_VARIABLE_REQUIRED ile reddedildi.
+
+## KAPSAM-027 — AST-x64 BYREF dizi elemanı (açık)
+
+tests/byref_contract/byref_metot.uxb satır 37, s.Ekle(a(2)) için
+AST-x64 yalnız düz değişken kabul ediyor. İndisin bir kez hesaplanması,
+eleman adresinin doğru genişlik ve alt sınırla iletilmesi gerekiyor.
+F32, kullanıcı STRING ve TYPE BYREF desteği de henüz tam değil.
