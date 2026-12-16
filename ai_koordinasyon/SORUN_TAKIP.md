@@ -2,11 +2,15 @@
 
 ## Kapsam ve doğrulama sırası
 
-1. KAPSAM-001 açık. İki depoda erişilen arşivlerin tüm tests ve xtestx yolları mevcut. Ana doc ve docs arşivi eksik olduğu için tasarım koleksiyonunun tamlığı doğrulanmadı.
+1. KAPSAM-001 kapandı. 16 Aralık ek arşivindeki 2.526 dosya aktarıldı. [Zaman sıraları ve inceleme](../doc/inceleme_20261216/uXBasic-16-Aralik.md).
 2. KAPSAM-006 ayrıştırıldı. tools/audit_numeric_ir.py --strict tüm tarihsel kopyaları da denetler. --archive-baseline ile yalnızca 33 doğrulanmış tests dosyasındaki 597 eski karşılaştırma ayrı raporlanır. Dosya kaybı veya içerik değişikliği bu denetimi durdurur. Satır sonları normalleştirilir.
 3. KAPSAM-003 platform tanısı düzeltildi. Üç Win32 örneği AST-x64 ve MIR-x64 ile MinGW ve Wine altında altı koşuda geçti. Linux üzerinde linux/test_ffi_win64.sh komutuna uxb_runtime.dll ile libuxb_runtime.a dizinini verin. linux/test_ffi_platform.sh aynı üç kaynakta AST (5) ve MIR (13) için Win32 API tanısını denetler. Genel xtestx koşucusu Windows başarı beklentisini Linux yorumlayıcısına da uyguluyor. Bu üç kayıt hâlâ başarısız görünüyor.
 4. KAPSAM-004 BYTE testi düzeltildi. S-010 kararı ve S-218 gözlemi BYTE adını I8 olarak doğruluyor. byte_should_fail_yama1 artık 128 değerinin TYPE_I8 aralık hatasını sınar. byte_limits_yama1 iki sınırı (-128 ve 127) R2 üzerinden doğrular. S-218 içindeki diğer adlar ayrıca incelenmeli. KAPSAM-005 kapandı. Aşağıdaki S-396 kaydına bakın.
 5. KAPSAM-007 açık. python3 tools/coverage_inventory.py inventory.csv ile bildirimleri çıkar. UNMAPPED, o satır için motor kanıtı bağlanmadığını gösterir. Önce dil öğelerini olumlu, sınır ve hatalı girdilerle sınayıp beklenen çıktı ve tanı ile eşleştir. WAT dönüşümünü ve WASM yürütmesini ayrı izle. Sonra 47 kitaplık ve 1131 sarmalayıcı kaydını doğrula. DLL dışa aktarımları bağımlılıkları da içerir. Linux'ta linux/check_libraries.py linux/out/lib calls.json ile 17 kitaplıkta 57 farklı sembol çağrısı kaydedildi. Bu çağrılar uXBasic sarmalayıcı kapsamını kanıtlamaz.
+
+## KAPSAM-009 açık — S-239 ve S-396 için R2 düzeltmesi
+
+16 Aralıkta gelen R2 kısa karar defterinde 0293/H-005 aynı SLOT kimliğinde son kaydı koruyor. Eski V2 tekrar yasağı bu hükümle çelişiyor. 0294/H-006 kayıtsız hedefe tanı istiyor. Son kaydın numarayla çağrılmasını, eski hedefin artık tetiklenmemesini ve OFF durumunu ayrı sınamak gerekiyor. Mevcut semantic_trigger_slot.fbs yinelenen numarayı belirsiz sayıyor. tests/slot_contract/ambiguous_id.uxb bugünkü koruyucu reddi belgeliyor. KAPSAM-005 için aşağıdaki kapanış eski test düzenlemesini kapsıyor. Bildirilmiş fakat açıkça bağlanmamış EVENT’in kaydı ayrıca doğrulanmalı.
 
 ## S-396 ve KAPSAM-005 — statik SLOT çözümleme
 

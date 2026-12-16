@@ -1,5 +1,8 @@
 # uXBasic tasarım dizini
 
+[16 Aralık tasarım incelemesi](../doc/inceleme_20261216/uXBasic-16-Aralik.md) · [Oluşturma sırası](../doc/inceleme_20261216/olusturma.csv) · [Değişiklik sırası](../doc/inceleme_20261216/degisiklik.csv)
+
+
 ## Dil ve derleyici
 
 - [UXB_DENETIM_VE_KODLAMA_DIZINI_20261110](tasarim/UXB_DENETIM_VE_KODLAMA_DIZINI_20261110.md)

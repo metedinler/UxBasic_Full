@@ -1,0 +1,1046 @@
+' ============================================================================
+' UXCOBOL Stage-0
+' UX-COBOL-1 free/fixed format -> C99 transpiler
+'
+' This source intentionally keeps the first compiler small:
+'   source normalization -> streaming lexer -> division/data/procedure parser
+'   -> direct C99 emission backed by a tiny fixed-field runtime.
+'
+' The durable architecture uses COBOL-MIR; this Stage-0 emits C directly while
+' parser and data semantics are stabilized. See docs/UXCOBOL1_SPEC_TR.md.
+' ============================================================================
+
+INCLUDE "uxcobol_config.uxbh"
+
+CONST MAX_FIELDS AS I32 = 256
+CONST MAX_NAME AS I32 = 63
+
+CONST TK_EOF AS I32 = 0
+CONST TK_WORD AS I32 = 256
+CONST TK_NUMBER AS I32 = 257
+CONST TK_STRING AS I32 = 258
+CONST TK_GE AS I32 = 259
+CONST TK_LE AS I32 = 260
+CONST TK_NE AS I32 = 261
+
+CONST FIELD_NUM AS I32 = 1
+CONST FIELD_TEXT AS I32 = 2
+
+DIM SHARED sourceText AS STRING
+DIM SHARED sourcePos AS I32
+DIM SHARED sourceLine AS I32
+DIM SHARED sourceCol AS I32
+
+DIM SHARED tokKind AS I32
+DIM SHARED tokText AS STRING
+DIM SHARED tokNumber AS I64
+DIM SHARED tokLine AS I32
+DIM SHARED tokCol AS I32
+
+DIM SHARED fieldName(MAX_FIELDS - 1) AS STRING
+DIM SHARED fieldCName(MAX_FIELDS - 1) AS STRING
+DIM SHARED fieldKind(MAX_FIELDS - 1) AS I32
+DIM SHARED fieldWidth(MAX_FIELDS - 1) AS I32
+DIM SHARED fieldSigned(MAX_FIELDS - 1) AS I32
+DIM SHARED fieldInitNum(MAX_FIELDS - 1) AS I64
+DIM SHARED fieldInitText(MAX_FIELDS - 1) AS STRING
+DIM SHARED fieldHasInit(MAX_FIELDS - 1) AS I32
+DIM SHARED fieldCount AS I32
+
+DIM SHARED programName AS STRING
+DIM SHARED compilerFailed AS I32
+DIM SHARED compilerMessage AS STRING
+DIM SHARED indentLevel AS I32
+DIM SHARED stopRunSeen AS I32
+
+EVENT CompilerEvent
+    PRINT "[UXCOBOL] " + INPUT
+END EVENT
+
+EVENT DiagnosticEvent
+    PRINT "[UXCOBOL:ERROR] " + INPUT
+END EVENT
+
+EVENT TargetEvent
+    PRINT "[UXCOBOL:TARGET] " + INPUT
+END EVENT
+
+SUB Fail(message AS STRING)
+    IF compilerFailed == 0 THEN
+        compilerFailed = 1
+        compilerMessage = "line=" + STR(tokLine) + ", col=" + STR(tokCol) + ": " + message
+        TRIGGER DiagnosticEvent, compilerMessage
+    END IF
+END SUB
+
+FUNCTION CharAt(position AS I32) AS I32
+    IF position < 1 THEN RETURN 0
+    IF position > LEN(sourceText) THEN RETURN 0
+    RETURN ASC(MID(sourceText, position, 1))
+END FUNCTION
+
+FUNCTION IsSpaceCode(c AS I32) AS I32
+    IF c == 9 OR c == 10 OR c == 13 OR c == 32 THEN RETURN 1
+    RETURN 0
+END FUNCTION
+
+FUNCTION IsDigitCode(c AS I32) AS I32
+    IF c >= 48 ANDALSO c <= 57 THEN RETURN 1
+    RETURN 0
+END FUNCTION
+
+FUNCTION IsWordStart(c AS I32) AS I32
+    IF c >= 65 ANDALSO c <= 90 THEN RETURN 1
+    IF c >= 97 ANDALSO c <= 122 THEN RETURN 1
+    IF c == 95 THEN RETURN 1
+    RETURN 0
+END FUNCTION
+
+FUNCTION IsWordPart(c AS I32) AS I32
+    IF IsWordStart(c) <> 0 THEN RETURN 1
+    IF IsDigitCode(c) <> 0 THEN RETURN 1
+    IF c == 45 THEN RETURN 1
+    RETURN 0
+END FUNCTION
+
+SUB AdvanceChar()
+    DIM c AS I32
+    c = CharAt(sourcePos)
+    IF c == 0 THEN RETURN
+    sourcePos = sourcePos + 1
+    IF c == 10 THEN
+        sourceLine = sourceLine + 1
+        sourceCol = 1
+    ELSE
+        sourceCol = sourceCol + 1
+    END IF
+END SUB
+
+FUNCTION UpperOutsideStrings(text AS STRING) AS STRING
+    DIM result AS STRING
+    DIM i AS I32
+    DIM c AS I32
+    DIM inString AS I32
+
+    result = ""
+    inString = 0
+    FOR i = 1 TO LEN(text)
+        c = ASC(MID(text, i, 1))
+        IF c == 34 THEN
+            inString = 1 - inString
+            result = result + CHR(c)
+        ELSEIF inString == 0 ANDALSO c >= 97 ANDALSO c <= 122 THEN
+            result = result + CHR(c - 32)
+        ELSE
+            result = result + CHR(c)
+        END IF
+    NEXT i
+    RETURN result
+END FUNCTION
+
+FUNCTION NormalizeFixed(text AS STRING) AS STRING
+    DIM result AS STRING
+    DIM line AS STRING
+    DIM i AS I32
+    DIM lineStart AS I32
+    DIM c AS I32
+    DIM body AS STRING
+
+    result = ""
+    line = ""
+    lineStart = 1
+    FOR i = 1 TO LEN(text) + 1
+        IF i <= LEN(text) THEN
+            c = ASC(MID(text, i, 1))
+        ELSE
+            c = 10
+        END IF
+
+        IF c == 10 THEN
+            IF LEN(line) >= 7 THEN
+                IF MID(line, 7, 1) <> "*" THEN
+                    IF LEN(line) >= 8 THEN
+                        body = MID(line, 8, 65)
+                        result = result + body + CHR(10)
+                    END IF
+                END IF
+            END IF
+            line = ""
+            lineStart = i + 1
+        ELSEIF c <> 13 THEN
+            line = line + CHR(c)
+        END IF
+    NEXT i
+    RETURN result
+END FUNCTION
+
+PIPE NormalizeSource source AS STRING
+    DIM normalized AS STRING
+    IF UCASE(SOURCE_FORMAT) == "FIXED" THEN
+        normalized = NormalizeFixed(source)
+    ELSE
+        normalized = source
+    END IF
+    RETURN UpperOutsideStrings(normalized)
+END PIPE
+
+SUB SkipWhitespaceAndComments()
+    DIM c AS I32
+    DIM n AS I32
+
+    DO
+        c = CharAt(sourcePos)
+        WHILE IsSpaceCode(c) <> 0
+            AdvanceChar()
+            c = CharAt(sourcePos)
+        WEND
+
+        n = CharAt(sourcePos + 1)
+        IF c == 42 ANDALSO n == 62 THEN
+            WHILE c <> 0 ANDALSO c <> 10
+                AdvanceChar()
+                c = CharAt(sourcePos)
+            WEND
+        ELSE
+            EXIT DO
+        END IF
+    LOOP
+END SUB
+
+SUB AdvanceToken()
+    DIM c AS I32
+    DIM valueText AS STRING
+
+    SkipWhitespaceAndComments()
+    tokLine = sourceLine
+    tokCol = sourceCol
+    tokText = ""
+    tokNumber = 0
+    c = CharAt(sourcePos)
+
+    IF c == 0 THEN
+        tokKind = TK_EOF
+        RETURN
+    END IF
+
+    IF IsWordStart(c) <> 0 THEN
+        WHILE IsWordPart(c) <> 0
+            tokText = tokText + CHR(c)
+            AdvanceChar()
+            c = CharAt(sourcePos)
+        WEND
+        tokKind = TK_WORD
+        RETURN
+    END IF
+
+    IF IsDigitCode(c) <> 0 THEN
+        valueText = ""
+        WHILE IsDigitCode(c) <> 0
+            valueText = valueText + CHR(c)
+            AdvanceChar()
+            c = CharAt(sourcePos)
+        WEND
+        tokText = valueText
+        tokNumber = VALINT(valueText)
+        tokKind = TK_NUMBER
+        RETURN
+    END IF
+
+    IF c == 34 THEN
+        AdvanceChar()
+        c = CharAt(sourcePos)
+        WHILE c <> 0 ANDALSO c <> 34
+            tokText = tokText + CHR(c)
+            AdvanceChar()
+            c = CharAt(sourcePos)
+        WEND
+        IF c == 34 THEN AdvanceChar()
+        tokKind = TK_STRING
+        RETURN
+    END IF
+
+    IF c == 62 ANDALSO CharAt(sourcePos + 1) == 61 THEN
+        AdvanceChar()
+        AdvanceChar()
+        tokKind = TK_GE
+        tokText = ">="
+        RETURN
+    END IF
+    IF c == 60 ANDALSO CharAt(sourcePos + 1) == 61 THEN
+        AdvanceChar()
+        AdvanceChar()
+        tokKind = TK_LE
+        tokText = "<="
+        RETURN
+    END IF
+    IF c == 60 ANDALSO CharAt(sourcePos + 1) == 62 THEN
+        AdvanceChar()
+        AdvanceChar()
+        tokKind = TK_NE
+        tokText = "<>"
+        RETURN
+    END IF
+
+    tokKind = c
+    tokText = CHR(c)
+    AdvanceChar()
+END SUB
+
+FUNCTION IsWord(word AS STRING) AS I32
+    IF tokKind == TK_WORD ANDALSO tokText == word THEN RETURN 1
+    RETURN 0
+END FUNCTION
+
+FUNCTION AcceptWord(word AS STRING) AS I32
+    IF IsWord(word) <> 0 THEN
+        AdvanceToken()
+        RETURN 1
+    END IF
+    RETURN 0
+END FUNCTION
+
+SUB ExpectWord(word AS STRING)
+    IF compilerFailed <> 0 THEN RETURN
+    IF IsWord(word) == 0 THEN
+        Fail("expected " + word + ", got '" + tokText + "'")
+        RETURN
+    END IF
+    AdvanceToken()
+END SUB
+
+SUB ExpectKind(kindValue AS I32, label AS STRING)
+    IF compilerFailed <> 0 THEN RETURN
+    IF tokKind <> kindValue THEN
+        Fail("expected " + label + ", got '" + tokText + "'")
+        RETURN
+    END IF
+    AdvanceToken()
+END SUB
+
+FUNCTION Mangle(name AS STRING) AS STRING
+    DIM result AS STRING
+    DIM i AS I32
+    DIM c AS I32
+    result = "F_"
+    FOR i = 1 TO LEN(name)
+        c = ASC(MID(name, i, 1))
+        IF c == 45 THEN
+            result = result + "_"
+        ELSEIF c >= 65 ANDALSO c <= 90 THEN
+            result = result + CHR(c + 32)
+        ELSE
+            result = result + CHR(c)
+        END IF
+    NEXT i
+    RETURN result
+END FUNCTION
+
+FUNCTION CEscape(text AS STRING) AS STRING
+    DIM result AS STRING
+    DIM i AS I32
+    DIM c AS I32
+    result = ""
+    FOR i = 1 TO LEN(text)
+        c = ASC(MID(text, i, 1))
+        IF c == 34 THEN
+            result = result + CHR(92) + CHR(34)
+        ELSEIF c == 92 THEN
+            result = result + CHR(92) + CHR(92)
+        ELSEIF c == 10 THEN
+            result = result + CHR(92) + "n"
+        ELSE
+            result = result + CHR(c)
+        END IF
+    NEXT i
+    RETURN result
+END FUNCTION
+
+FUNCTION FindField(name AS STRING) AS I32
+    DIM i AS I32
+    FOR i = 0 TO fieldCount - 1
+        IF fieldName(i) == name THEN RETURN i
+    NEXT i
+    RETURN -1
+END FUNCTION
+
+SUB AddField(name AS STRING, kindValue AS I32, widthValue AS I32, signedValue AS I32, hasInit AS I32, initNum AS I64, initText AS STRING)
+    IF fieldCount >= MAX_FIELDS THEN
+        Fail("too many WORKING-STORAGE fields")
+        RETURN
+    END IF
+    IF FindField(name) >= 0 THEN
+        Fail("duplicate data item " + name)
+        RETURN
+    END IF
+    fieldName(fieldCount) = name
+    fieldCName(fieldCount) = Mangle(name)
+    fieldKind(fieldCount) = kindValue
+    fieldWidth(fieldCount) = widthValue
+    fieldSigned(fieldCount) = signedValue
+    fieldHasInit(fieldCount) = hasInit
+    fieldInitNum(fieldCount) = initNum
+    fieldInitText(fieldCount) = initText
+    fieldCount = fieldCount + 1
+END SUB
+
+FUNCTION PictureRepeat(pic AS STRING) AS I32
+    DIM p1 AS I32
+    DIM p2 AS I32
+    DIM innerText AS STRING
+    p1 = INSTR(1, pic, "(")
+    p2 = INSTR(1, pic, ")")
+    IF p1 > 0 ANDALSO p2 > p1 THEN
+        innerText = MID(pic, p1 + 1, p2 - p1 - 1)
+        RETURN VALINT(innerText)
+    END IF
+    RETURN 1
+END FUNCTION
+
+SUB DecodePicture(pic AS STRING, kindOut AS I32, widthOut AS I32, signedOut AS I32)
+    DIM i AS I32
+    DIM countValue AS I32
+    kindOut = FIELD_NUM
+    widthOut = 0
+    signedOut = 0
+
+    IF INSTR(1, pic, "X") > 0 THEN kindOut = FIELD_TEXT
+    IF LEFT(pic, 1) == "S" THEN signedOut = 1
+
+    IF INSTR(1, pic, "(") > 0 THEN
+        widthOut = PictureRepeat(pic)
+    ELSE
+        FOR i = 1 TO LEN(pic)
+            IF MID(pic, i, 1) == "9" OR MID(pic, i, 1) == "X" THEN
+                countValue = countValue + 1
+            END IF
+        NEXT i
+        widthOut = countValue
+    END IF
+
+    IF widthOut < 1 THEN widthOut = 1
+END SUB
+
+SUB ParseIdentificationDivision()
+    ExpectWord("IDENTIFICATION")
+    ExpectWord("DIVISION")
+    ExpectKind(46, "'.'")
+    ExpectWord("PROGRAM-ID")
+    ExpectKind(46, "'.'")
+    IF tokKind <> TK_WORD THEN
+        Fail("PROGRAM-ID requires a name")
+        RETURN
+    END IF
+    programName = tokText
+    AdvanceToken()
+    ExpectKind(46, "'.'")
+    TRIGGER CompilerEvent, "program=" + programName
+END SUB
+
+SUB SkipUntilDataDivision()
+    WHILE compilerFailed == 0 ANDALSO tokKind <> TK_EOF
+        IF IsWord("DATA") <> 0 THEN RETURN
+        AdvanceToken()
+    WEND
+END SUB
+
+SUB ParseDataItem()
+    DIM levelValue AS I32
+    DIM name AS STRING
+    DIM pic AS STRING
+    DIM kindValue AS I32
+    DIM widthValue AS I32
+    DIM signedValue AS I32
+    DIM hasInit AS I32
+    DIM initNum AS I64
+    DIM initText AS STRING
+    DIM negativeInit AS I32
+
+    levelValue = tokNumber
+    AdvanceToken()
+    IF tokKind <> TK_WORD THEN
+        Fail("data level requires a data-name")
+        RETURN
+    END IF
+    name = tokText
+    AdvanceToken()
+
+    IF AcceptWord("PIC") == 0 THEN
+        IF AcceptWord("PICTURE") == 0 THEN
+            WHILE tokKind <> TK_EOF ANDALSO tokKind <> 46
+                AdvanceToken()
+            WEND
+            IF tokKind == 46 THEN AdvanceToken()
+            RETURN
+        END IF
+    END IF
+
+    pic = ""
+    WHILE tokKind <> TK_EOF ANDALSO tokKind <> 46 ANDALSO IsWord("VALUE") == 0 ANDALSO IsWord("USAGE") == 0
+        pic = pic + tokText
+        AdvanceToken()
+    WEND
+    DecodePicture(pic, kindValue, widthValue, signedValue)
+
+    IF AcceptWord("USAGE") <> 0 THEN
+        IF IsWord("DISPLAY") <> 0 THEN AdvanceToken()
+    END IF
+
+    hasInit = 0
+    initNum = 0
+    initText = ""
+    IF AcceptWord("VALUE") <> 0 THEN
+        hasInit = 1
+        negativeInit = 0
+        IF tokKind == 45 THEN
+            negativeInit = 1
+            AdvanceToken()
+        END IF
+        IF tokKind == TK_NUMBER THEN
+            initNum = tokNumber
+            IF negativeInit <> 0 THEN initNum = 0 - initNum
+            AdvanceToken()
+        ELSEIF tokKind == TK_STRING THEN
+            initText = tokText
+            AdvanceToken()
+        ELSEIF IsWord("ZERO") <> 0 OR IsWord("ZEROS") <> 0 OR IsWord("ZEROES") <> 0 THEN
+            initNum = 0
+            AdvanceToken()
+        ELSEIF IsWord("SPACE") <> 0 OR IsWord("SPACES") <> 0 THEN
+            initText = ""
+            AdvanceToken()
+        ELSE
+            Fail("unsupported VALUE for " + name)
+            RETURN
+        END IF
+    END IF
+
+    ExpectKind(46, "'.'")
+    AddField(name, kindValue, widthValue, signedValue, hasInit, initNum, initText)
+END SUB
+
+SUB ParseDataDivision()
+    ExpectWord("DATA")
+    ExpectWord("DIVISION")
+    ExpectKind(46, "'.'")
+
+    IF AcceptWord("WORKING-STORAGE") <> 0 THEN
+        ExpectWord("SECTION")
+        ExpectKind(46, "'.'")
+    END IF
+
+    WHILE compilerFailed == 0 ANDALSO tokKind <> TK_EOF
+        IF IsWord("PROCEDURE") <> 0 THEN RETURN
+        IF tokKind == TK_NUMBER THEN
+            ParseDataItem()
+        ELSE
+            AdvanceToken()
+        END IF
+    WEND
+END SUB
+
+SUB CLine(text AS STRING)
+    PRINT #1, SPACE(indentLevel * 4) + text
+END SUB
+
+SUB EmitCHeader()
+    DIM i AS I32
+    CLine("#include <stdint.h>")
+    CLine("#include <stdio.h>")
+    CLine("#include " + CHR(34) + "uxcobol_rt.h" + CHR(34))
+    CLine("")
+    FOR i = 0 TO fieldCount - 1
+        IF fieldKind(i) == FIELD_NUM THEN
+            CLine("static int64_t " + fieldCName(i) + ";")
+        ELSE
+            CLine("static char " + fieldCName(i) + "[" + STR(fieldWidth(i) + 1) + "];")
+        END IF
+    NEXT i
+    CLine("")
+    CLine("int main(void) {")
+    indentLevel = 1
+    FOR i = 0 TO fieldCount - 1
+        IF fieldKind(i) == FIELD_NUM THEN
+            IF fieldHasInit(i) <> 0 THEN
+                CLine(fieldCName(i) + " = " + STR(fieldInitNum(i)) + ";")
+            ELSE
+                CLine(fieldCName(i) + " = 0;")
+            END IF
+        ELSE
+            IF fieldHasInit(i) <> 0 THEN
+                CLine("uxcobol_text_init(" + fieldCName(i) + ", " + STR(fieldWidth(i)) + ", " + CHR(34) + CEscape(fieldInitText(i)) + CHR(34) + ");")
+            ELSE
+                CLine("uxcobol_text_init(" + fieldCName(i) + ", " + STR(fieldWidth(i)) + ", " + CHR(34) + CHR(34) + ");")
+            END IF
+        END IF
+    NEXT i
+END SUB
+
+FUNCTION FieldExpr(name AS STRING) AS STRING
+    DIM indexValue AS I32
+    indexValue = FindField(name)
+    IF indexValue < 0 THEN
+        Fail("unknown data item " + name)
+        RETURN "0"
+    END IF
+    IF fieldKind(indexValue) <> FIELD_NUM THEN
+        Fail("numeric expression requires numeric item: " + name)
+        RETURN "0"
+    END IF
+    RETURN fieldCName(indexValue)
+END FUNCTION
+
+FUNCTION ParsePrimary() AS STRING
+    DIM result AS STRING
+    IF tokKind == TK_NUMBER THEN
+        result = STR(tokNumber)
+        AdvanceToken()
+        RETURN result
+    END IF
+    IF tokKind == TK_WORD THEN
+        result = FieldExpr(tokText)
+        AdvanceToken()
+        RETURN result
+    END IF
+    IF tokKind == 40 THEN
+        AdvanceToken()
+        result = ParseExpression()
+        ExpectKind(41, "')'")
+        RETURN "(" + result + ")"
+    END IF
+    Fail("expected numeric expression")
+    RETURN "0"
+END FUNCTION
+
+FUNCTION ParseUnary() AS STRING
+    DIM result AS STRING
+    IF tokKind == 45 THEN
+        AdvanceToken()
+        RETURN "(-" + ParseUnary() + ")"
+    END IF
+    IF AcceptWord("NOT") <> 0 THEN
+        RETURN "(!" + ParseUnary() + ")"
+    END IF
+    RETURN ParsePrimary()
+END FUNCTION
+
+FUNCTION ParseMul() AS STRING
+    DIM result AS STRING
+    DIM op AS I32
+    result = ParseUnary()
+    WHILE tokKind == 42 OR tokKind == 47
+        op = tokKind
+        AdvanceToken()
+        IF op == 42 THEN
+            result = "(" + result + " * " + ParseUnary() + ")"
+        ELSE
+            result = "(" + result + " / " + ParseUnary() + ")"
+        END IF
+    WEND
+    RETURN result
+END FUNCTION
+
+FUNCTION ParseAdd() AS STRING
+    DIM result AS STRING
+    DIM op AS I32
+    result = ParseMul()
+    WHILE tokKind == 43 OR tokKind == 45
+        op = tokKind
+        AdvanceToken()
+        IF op == 43 THEN
+            result = "(" + result + " + " + ParseMul() + ")"
+        ELSE
+            result = "(" + result + " - " + ParseMul() + ")"
+        END IF
+    WEND
+    RETURN result
+END FUNCTION
+
+FUNCTION ParseExpression() AS STRING
+    DIM leftText AS STRING
+    DIM rightText AS STRING
+    DIM opText AS STRING
+    leftText = ParseAdd()
+
+    IF tokKind == 61 OR tokKind == 60 OR tokKind == 62 OR tokKind == TK_GE OR tokKind == TK_LE OR tokKind == TK_NE THEN
+        IF tokKind == 61 THEN opText = "=="
+        IF tokKind == 60 THEN opText = "<"
+        IF tokKind == 62 THEN opText = ">"
+        IF tokKind == TK_GE THEN opText = ">="
+        IF tokKind == TK_LE THEN opText = "<="
+        IF tokKind == TK_NE THEN opText = "!="
+        AdvanceToken()
+        rightText = ParseAdd()
+        RETURN "(" + leftText + " " + opText + " " + rightText + ")"
+    END IF
+    RETURN leftText
+END FUNCTION
+
+FUNCTION IsBoundaryWord() AS I32
+    IF tokKind <> TK_WORD THEN RETURN 0
+    IF tokText == "MOVE" OR tokText == "ADD" OR tokText == "SUBTRACT" THEN RETURN 1
+    IF tokText == "MULTIPLY" OR tokText == "DIVIDE" OR tokText == "COMPUTE" THEN RETURN 1
+    IF tokText == "DISPLAY" OR tokText == "ACCEPT" OR tokText == "IF" THEN RETURN 1
+    IF tokText == "ELSE" OR tokText == "END-IF" OR tokText == "PERFORM" THEN RETURN 1
+    IF tokText == "END-PERFORM" OR tokText == "STOP" OR tokText == "GOBACK" THEN RETURN 1
+    RETURN 0
+END FUNCTION
+
+SUB ParseMove()
+    DIM sourceName AS STRING
+    DIM sourceString AS STRING
+    DIM sourceIsString AS I32
+    DIM sourceIsField AS I32
+    DIM sourceIndex AS I32
+    DIM targetName AS STRING
+    DIM targetIndex AS I32
+    DIM numExpr AS STRING
+
+    ExpectWord("MOVE")
+    sourceIsString = 0
+    sourceIsField = 0
+    IF tokKind == TK_STRING THEN
+        sourceIsString = 1
+        sourceString = tokText
+        AdvanceToken()
+    ELSEIF tokKind == TK_WORD THEN
+        sourceName = tokText
+        sourceIndex = FindField(sourceName)
+        sourceIsField = 1
+        AdvanceToken()
+    ELSE
+        numExpr = ParseExpression()
+    END IF
+
+    ExpectWord("TO")
+    IF tokKind <> TK_WORD THEN
+        Fail("MOVE requires target data-name")
+        RETURN
+    END IF
+    targetName = tokText
+    targetIndex = FindField(targetName)
+    AdvanceToken()
+    IF targetIndex < 0 THEN
+        Fail("unknown MOVE target " + targetName)
+        RETURN
+    END IF
+
+    IF fieldKind(targetIndex) == FIELD_TEXT THEN
+        IF sourceIsString <> 0 THEN
+            CLine("uxcobol_text_init(" + fieldCName(targetIndex) + ", " + STR(fieldWidth(targetIndex)) + ", " + CHR(34) + CEscape(sourceString) + CHR(34) + ");")
+        ELSEIF sourceIsField <> 0 ANDALSO sourceIndex >= 0 ANDALSO fieldKind(sourceIndex) == FIELD_TEXT THEN
+            CLine("uxcobol_text_move(" + fieldCName(targetIndex) + ", " + STR(fieldWidth(targetIndex)) + ", " + fieldCName(sourceIndex) + ", " + STR(fieldWidth(sourceIndex)) + ");")
+        ELSE
+            Fail("text MOVE requires a text literal or PIC X source")
+        END IF
+    ELSE
+        IF sourceIsField <> 0 THEN
+            numExpr = FieldExpr(sourceName)
+        ELSEIF sourceIsString <> 0 THEN
+            Fail("numeric MOVE cannot receive text")
+            RETURN
+        END IF
+        CLine(fieldCName(targetIndex) + " = " + numExpr + ";")
+    END IF
+END SUB
+
+SUB ParseArithmeticVerb(verb AS STRING)
+    DIM valueExpr AS STRING
+    DIM targetName AS STRING
+    DIM targetIndex AS I32
+
+    ExpectWord(verb)
+    valueExpr = ParseExpression()
+    IF verb == "ADD" THEN ExpectWord("TO")
+    IF verb == "SUBTRACT" THEN ExpectWord("FROM")
+    IF verb == "MULTIPLY" THEN ExpectWord("BY")
+    IF verb == "DIVIDE" THEN ExpectWord("INTO")
+
+    IF tokKind <> TK_WORD THEN
+        Fail(verb + " requires target")
+        RETURN
+    END IF
+    targetName = tokText
+    targetIndex = FindField(targetName)
+    AdvanceToken()
+    IF targetIndex < 0 OR fieldKind(targetIndex) <> FIELD_NUM THEN
+        Fail(verb + " target must be numeric")
+        RETURN
+    END IF
+
+    IF verb == "ADD" THEN CLine(fieldCName(targetIndex) + " += " + valueExpr + ";")
+    IF verb == "SUBTRACT" THEN CLine(fieldCName(targetIndex) + " -= " + valueExpr + ";")
+    IF verb == "MULTIPLY" THEN CLine(fieldCName(targetIndex) + " *= " + valueExpr + ";")
+    IF verb == "DIVIDE" THEN CLine(fieldCName(targetIndex) + " /= " + valueExpr + ";")
+END SUB
+
+SUB ParseCompute()
+    DIM targetName AS STRING
+    DIM targetIndex AS I32
+    DIM valueExpr AS STRING
+    ExpectWord("COMPUTE")
+    IF tokKind <> TK_WORD THEN
+        Fail("COMPUTE requires target")
+        RETURN
+    END IF
+    targetName = tokText
+    targetIndex = FindField(targetName)
+    AdvanceToken()
+    ExpectKind(61, "'='")
+    valueExpr = ParseExpression()
+    IF targetIndex < 0 OR fieldKind(targetIndex) <> FIELD_NUM THEN
+        Fail("COMPUTE target must be numeric")
+        RETURN
+    END IF
+    CLine(fieldCName(targetIndex) + " = " + valueExpr + ";")
+END SUB
+
+SUB ParseDisplay()
+    DIM indexValue AS I32
+    DIM literalText AS STRING
+    DIM anyValue AS I32
+    ExpectWord("DISPLAY")
+    anyValue = 0
+    WHILE compilerFailed == 0 ANDALSO tokKind <> TK_EOF ANDALSO tokKind <> 46 ANDALSO IsBoundaryWord() == 0
+        anyValue = 1
+        IF tokKind == TK_STRING THEN
+            literalText = CEscape(tokText)
+            CLine("fputs(" + CHR(34) + literalText + CHR(34) + ", stdout);")
+            AdvanceToken()
+        ELSEIF tokKind == TK_NUMBER THEN
+            CLine("uxcobol_display_i64(" + STR(tokNumber) + ");")
+            AdvanceToken()
+        ELSEIF tokKind == TK_WORD THEN
+            indexValue = FindField(tokText)
+            IF indexValue < 0 THEN
+                Fail("unknown DISPLAY item " + tokText)
+                RETURN
+            END IF
+            IF fieldKind(indexValue) == FIELD_TEXT THEN
+                CLine("uxcobol_display_text(" + fieldCName(indexValue) + ", " + STR(fieldWidth(indexValue)) + ");")
+            ELSE
+                CLine("uxcobol_display_i64(" + fieldCName(indexValue) + ");")
+            END IF
+            AdvanceToken()
+        ELSE
+            EXIT WHILE
+        END IF
+    WEND
+    IF AcceptWord("END-DISPLAY") <> 0 THEN
+        anyValue = anyValue
+    END IF
+    CLine("uxcobol_display_end();")
+END SUB
+
+SUB ParseAccept()
+    DIM name AS STRING
+    DIM indexValue AS I32
+    ExpectWord("ACCEPT")
+    IF tokKind <> TK_WORD THEN
+        Fail("ACCEPT requires a data-name")
+        RETURN
+    END IF
+    name = tokText
+    indexValue = FindField(name)
+    AdvanceToken()
+    IF indexValue < 0 THEN
+        Fail("unknown ACCEPT item " + name)
+        RETURN
+    END IF
+    IF fieldKind(indexValue) == FIELD_TEXT THEN
+        CLine("uxcobol_accept_text(" + fieldCName(indexValue) + ", " + STR(fieldWidth(indexValue)) + ");")
+    ELSE
+        CLine(fieldCName(indexValue) + " = uxcobol_accept_i64();")
+    END IF
+END SUB
+
+SUB ParseStatements(stopWord1 AS STRING, stopWord2 AS STRING)
+    DIM paragraphName AS STRING
+    WHILE compilerFailed == 0 ANDALSO tokKind <> TK_EOF
+        IF stopWord1 <> "" ANDALSO IsWord(stopWord1) <> 0 THEN RETURN
+        IF stopWord2 <> "" ANDALSO IsWord(stopWord2) <> 0 THEN RETURN
+
+        IF tokKind == 46 THEN
+            AdvanceToken()
+        ELSEIF IsWord("MOVE") <> 0 THEN
+            ParseMove()
+        ELSEIF IsWord("ADD") <> 0 THEN
+            ParseArithmeticVerb("ADD")
+        ELSEIF IsWord("SUBTRACT") <> 0 THEN
+            ParseArithmeticVerb("SUBTRACT")
+        ELSEIF IsWord("MULTIPLY") <> 0 THEN
+            ParseArithmeticVerb("MULTIPLY")
+        ELSEIF IsWord("DIVIDE") <> 0 THEN
+            ParseArithmeticVerb("DIVIDE")
+        ELSEIF IsWord("COMPUTE") <> 0 THEN
+            ParseCompute()
+        ELSEIF IsWord("DISPLAY") <> 0 THEN
+            ParseDisplay()
+        ELSEIF IsWord("ACCEPT") <> 0 THEN
+            ParseAccept()
+        ELSEIF IsWord("IF") <> 0 THEN
+            ParseIf()
+        ELSEIF IsWord("PERFORM") <> 0 THEN
+            ParsePerform()
+        ELSEIF IsWord("STOP") <> 0 THEN
+            AdvanceToken()
+            ExpectWord("RUN")
+            CLine("return 0;")
+            stopRunSeen = 1
+        ELSEIF IsWord("GOBACK") <> 0 THEN
+            AdvanceToken()
+            CLine("return 0;")
+            stopRunSeen = 1
+        ELSEIF tokKind == TK_WORD THEN
+            paragraphName = tokText
+            AdvanceToken()
+            IF tokKind == 46 THEN
+                CLine("/* paragraph " + paragraphName + " */")
+                AdvanceToken()
+            ELSE
+                Fail("unsupported statement or missing paragraph period: " + paragraphName)
+            END IF
+        ELSE
+            Fail("unexpected procedure token '" + tokText + "'")
+        END IF
+    WEND
+END SUB
+
+SUB ParseIf()
+    DIM conditionText AS STRING
+    ExpectWord("IF")
+    conditionText = ParseExpression()
+    CLine("if " + conditionText + " {")
+    indentLevel = indentLevel + 1
+    ParseStatements("ELSE", "END-IF")
+    indentLevel = indentLevel - 1
+    IF AcceptWord("ELSE") <> 0 THEN
+        CLine("} else {")
+        indentLevel = indentLevel + 1
+        ParseStatements("END-IF", "")
+        indentLevel = indentLevel - 1
+    END IF
+    ExpectWord("END-IF")
+    CLine("}")
+END SUB
+
+SUB ParsePerform()
+    DIM conditionText AS STRING
+    ExpectWord("PERFORM")
+    IF AcceptWord("UNTIL") == 0 THEN
+        Fail("Stage-0 supports inline PERFORM UNTIL only")
+        RETURN
+    END IF
+    conditionText = ParseExpression()
+    CLine("while (!(" + conditionText + ")) {")
+    indentLevel = indentLevel + 1
+    ParseStatements("END-PERFORM", "")
+    indentLevel = indentLevel - 1
+    ExpectWord("END-PERFORM")
+    CLine("}")
+END SUB
+
+SUB ParseProcedureDivision()
+    ExpectWord("PROCEDURE")
+    ExpectWord("DIVISION")
+    ExpectKind(46, "'.'")
+    EmitCHeader()
+    ParseStatements("", "")
+    IF stopRunSeen == 0 THEN CLine("return 0;")
+    indentLevel = 0
+    CLine("}")
+END SUB
+
+FUNCTION LoadSource(path AS STRING) AS STRING
+    DIM commandText AS STRING
+    DIM shellOut AS STRING
+    DIM shellErr AS STRING
+    DIM shellCode AS I32
+    commandText = "cmd /d /c type " + CHR(34) + path + CHR(34)
+    SHELL commandText TIMEOUT 30000 OUTVAR shellOut ERRVAR shellErr CODEVAR shellCode
+    IF shellCode <> 0 THEN
+        compilerFailed = 1
+        compilerMessage = "cannot read source: " + shellErr
+        TRIGGER DiagnosticEvent, compilerMessage
+        RETURN ""
+    END IF
+    RETURN shellOut
+END FUNCTION
+
+PIPE CompileCobol source AS STRING
+    DIM mkdirOut AS STRING
+    DIM mkdirErr AS STRING
+    DIM mkdirCode AS I32
+
+    compilerFailed = 0
+    compilerMessage = ""
+    fieldCount = 0
+    stopRunSeen = 0
+    sourceText = source
+    sourcePos = 1
+    sourceLine = 1
+    sourceCol = 1
+    indentLevel = 0
+
+    SHELL "cmd /d /c if not exist build mkdir build" TIMEOUT 30000 OUTVAR mkdirOut ERRVAR mkdirErr CODEVAR mkdirCode
+    IF mkdirCode <> 0 THEN
+        Fail("cannot create build directory: " + mkdirErr)
+        RETURN "ERROR"
+    END IF
+
+    AdvanceToken()
+    ParseIdentificationDivision()
+    SkipUntilDataDivision()
+    ParseDataDivision()
+
+    IF IsWord("PROCEDURE") == 0 THEN
+        Fail("missing PROCEDURE DIVISION")
+        RETURN "ERROR"
+    END IF
+
+    OPEN C_OUT FOR OUTPUT AS #1
+    ParseProcedureDivision()
+    CLOSE #1
+
+    IF compilerFailed <> 0 THEN RETURN "ERROR"
+    TRIGGER TargetEvent, "c99=" + C_OUT
+    TRIGGER CompilerEvent, "compile_complete fields=" + STR(fieldCount)
+    RETURN "OK"
+END PIPE
+
+SLOT
+    Normalize 10 ON PIPE NormalizeSource
+    Compile   11 ON PIPE CompileCobol
+    Progress  20 ON EVENT CompilerEvent
+    Target    21 ON EVENT TargetEvent
+    Error     22 ON EVENT DiagnosticEvent
+END SLOT
+
+MAIN
+    DIM rawSource AS STRING
+    DIM normalizedSource AS STRING
+    DIM status AS STRING
+    DIM buildOut AS STRING
+    DIM buildErr AS STRING
+    DIM buildCode AS I32
+    DIM commandText AS STRING
+
+    PRINT "UXCOBOL Stage-0"
+    PRINT "source=" + SOURCE_PATH
+
+    rawSource = LoadSource(SOURCE_PATH)
+    IF compilerFailed == 0 THEN
+        normalizedSource = rawSource |> NormalizeSource
+        status = normalizedSource |> CompileCobol
+        PRINT "status=" + status
+
+        IF status == "OK" ANDALSO ENABLE_C_BUILD <> 0 THEN
+            commandText = "gcc -std=c99 -O2 -Wall -Wextra -Iruntime " + C_OUT + " runtime\\uxcobol_rt.c -o " + EXE_OUT
+            SHELL commandText TIMEOUT 120000 OUTVAR buildOut ERRVAR buildErr CODEVAR buildCode
+            IF buildCode == 0 THEN
+                TRIGGER TargetEvent, "exe=" + EXE_OUT
+            ELSE
+                TRIGGER DiagnosticEvent, "generated C build failed: " + buildErr
+            END IF
+        END IF
+    END IF
+END MAIN

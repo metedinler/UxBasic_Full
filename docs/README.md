@@ -1,5 +1,8 @@
 # uXBasic teknik belgeleri
 
+[16 Aralık tasarım incelemesi](../doc/inceleme_20261216/uXBasic-16-Aralik.md) · [Oluşturma sırası](../doc/inceleme_20261216/olusturma.csv) · [Değişiklik sırası](../doc/inceleme_20261216/degisiklik.csv)
+
+
 [Tasarım belgeleri ve sorun takibi](../doc/README.md) · [Runner belgeleri](../uxr_runner_package/docs/)
 
 - [AST_MIR_SAYISAL_GECIS](<AST_MIR_SAYISAL_GECIS.md>)
