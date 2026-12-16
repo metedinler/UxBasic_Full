@@ -20,3 +20,7 @@ python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh \
 ```
 
 Windows için derleyici yolunu değiştirin ve motorlara AST-x64 MIR-x64 ekleyin.
+
+`grid` ve `grid_count` iki boyutlu sabit dizinin bir elemanını metoda
+aktarır. Boyutların alt sınırları farklıdır. İkinci örnekte sayaç iki
+indis için toplam iki kez artmalıdır.

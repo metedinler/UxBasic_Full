@@ -643,6 +643,14 @@ Private Sub ExecRestoreRoutineVars(ByRef es As ExecState, snapshotVars() As Exec
     If savedCount > 0 Then ReDim callerValues(savedCount - 1)
     For i As Integer = 0 To savedCount - 1
         If ExecVarAt(es, i).pinned <> 0 Then ExecVarPinLoad es, i
+        ' A routine can REDIM or ERASE an existing caller array. Its backing
+        ' storage survives the frame, so its bounds must survive as well.
+        If snapshotVars(i).isArray AndAlso snapshotVars(i).arrayId = ExecVarAt(es, i).arrayId Then
+            snapshotVars(i).arrayLower = ExecVarAt(es, i).arrayLower
+            snapshotVars(i).arrayUpper = ExecVarAt(es, i).arrayUpper
+            snapshotVars(i).arrayDims = ExecVarAt(es, i).arrayDims
+            snapshotVars(i).arrayBytes = ExecVarAt(es, i).arrayBytes
+        End If
         callerValues(i) = ExecVarAt(es, i).value
     Next
     ExecRestoreVars es, snapshotVars(), snapshotCount, snapshotNextAddr
@@ -926,7 +934,7 @@ Private Function ExecInvokeRoutineByIndexOffset(ByRef ps As ParseState, ByRef es
 
     ' B1: BYREF bilesik sol-deger (dizi elemani, alan). Konum cagridan once BIR KEZ cozulur, deger kopyalanir,
     ' cagri basariyla donunce parametrenin son degeri o konuma yazilir (deger-sonuc; MIR esi
-    ' semantic/mir_lower_byref_lvalue.fbs). 0 yok, 1 dizi elemani, 2 cozulmus alan, 3 cozulemeyen alan (ozellik).
+    ' semantic/mir_lower_byref_lvalue.fbs). 0 yok, 1 duz ofset, 2 cozulmus alan, 3 ozellik, 4 tek boyutlu indis.
     Dim wbKind(Any) As Integer, wbArrVar(Any) As Integer, wbElem(Any) As Integer
     Dim wbField(Any) As ExecResolvedField, wbNode(Any) As Integer
     If paramCount > 0 Then
@@ -1008,6 +1016,11 @@ Private Function ExecInvokeRoutineByIndexOffset(ByRef ps As ParseState, ByRef es
                             Return 0
                         End If
                         wbKind(writePos) = 1: wbArrVar(writePos) = wbVarIdx: wbElem(writePos) = wbElemIdx
+                        ' Keep the logical index across REDIM without evaluating it twice.
+                        If es.vars(wbVarIdx).isArray AndAlso es.vars(wbVarIdx).arrayDims = 1 Then
+                            wbKind(writePos) = 4
+                            wbElem(writePos) += es.vars(wbVarIdx).arrayLower
+                        End If
                         wbHandled = 1
                     End If
                     End If
@@ -1349,8 +1362,18 @@ Private Function ExecInvokeRoutineByIndexOffset(ByRef ps As ParseState, ByRef es
     If wbAny <> 0 Then
         For ai = 0 To paramCount - 1
             Select Case wbKind(ai)
-            Case 1
-                If ExecSetArrayElement(es, wbArrVar(ai), wbElem(ai), wbFinal(ai)) = 0 Then
+            Case 1, 4
+                Dim destOffset As Integer = wbElem(ai)
+                If wbKind(ai) = 4 Then
+                    With es.vars(wbArrVar(ai))
+                        If .arrayDims <> 1 OrElse destOffset < .arrayLower OrElse destOffset > .arrayUpper Then
+                            errText = "exec: array index out of bounds " & .nameKey
+                            Return 0
+                        End If
+                        destOffset -= .arrayLower
+                    End With
+                End If
+                If ExecSetArrayElement(es, wbArrVar(ai), destOffset, wbFinal(ai)) = 0 Then
                     errText = "exec: BYREF array element write-back failed"
                     Return 0
                 End If

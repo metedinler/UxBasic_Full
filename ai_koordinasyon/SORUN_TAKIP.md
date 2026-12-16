@@ -11708,3 +11708,24 @@ bileşik argümanlara değer-sonuç uygular. AST-x64 ilk denemede aynı adresi
 iki parametreye geçirince method_repeat 6 ve 6 yazıyordu. Çağrı çerçevesinde
 her argüman için değer ve adres saklanıyor. Normal dönüşte sonuçlar sırayla
 yazılıyor. Altı motor 3 ve 4 verdi. Düz değişkenlerde adres paylaşımı sürüyor.
+
+## KAPSAM-030 — REDIM sonrası BYREF geri yazma (doğrulanan kapsamda düzeltildi)
+
+Bir metot, kendisine BYREF geçirilen elemanın dizisini yeniden boyutlandırınca
+AST yorumlayıcısı eski sınırları geri getiriyordu. AST-x64 yeniden ayrılan
+bellekte artık geçerli olmayan adresi saklıyordu. B1M ve diğer dört motorun
+davranışı esas alındı. Tek boyutlu dizide çağrı öncesinde hesaplanan indis
+korunur. Dönüşte o anki dizi sınırları kontrol edilerek sonuç yazılır.
+İndis artık yoksa geri yazma sınır hatası verir.
+
+tests/byref_resize/rebase.uxb ve preserve.uxb altı yolda 12/12 geçti.
+İkinci testte iç içe çağrı, sanal metot ve yan etkili indis var.
+negative/shrink.uxb altı yolda sınır hatasıyla durdu. Linux üzerinde
+python3 tests/byref_resize/check_shrink.py linux/run_uxb.sh komutu AST,
+MIR, JS ve WASM yollarını sınar. İki Windows x64 çıktısı Wine'da ayrıca
+çalıştırıldı. Windows'un kendi üzerinde sınanmadı.
+
+tests/byref_elements/grid ve grid_count farklı alt sınırlı iki boyutlu
+sabit dizi örnekleridir. Bu dizinin elemanı metotta değişti ve her indis
+bir kez değerlendirildi. Sekiz BYREF eleman testi altı yolda 48/48 geçti.
+Çok boyutlu dinamik REDIM ve TYPE alanlarının ömürleri bu testlere dahil değil.
