@@ -9,7 +9,7 @@ Private Function CountParamMode(ByRef ps As ParseState, ByRef modeText As String
     Dim i As Integer
     Dim c As Integer
     For i = 0 To ps.ast.count - 1
-        If UCase(ps.ast.nodes(i).kind) = "PARAM_DECL" Then
+        If UXBAstExactKindId(UCase(ps.ast.nodes(i).kind)) = UXB_AST_KIND_PARAM_DECL Then
             If UCase(ps.ast.nodes(i).op) = UCase(modeText) Then c += 1
         End If
     Next i

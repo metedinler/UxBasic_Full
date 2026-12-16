@@ -1,6 +1,8 @@
+#include once "compiler_consolidation/standalone.bi"
 #include once "../src/parser/token_kinds.fbs"
 #include once "../src/parser/lexer.fbs"
 #include once "../src/parser/parser.fbs"
+#include once "../src/semantic/mir.fbs"
 #include once "../src/semantic/semantic_pass.fbs"
 
 Private Function ParseToState(ByRef src As String, ByRef ps As ParseState, ByRef errText As String) As Integer
@@ -27,6 +29,7 @@ Private Function FindNodeByKind(ByRef ps As ParseState, ByRef kindText As String
 End Function
 
 Private Function ExpectSemanticFail(ByRef src As String, ByRef expectedText As String, ByVal mutateCase As Integer, ByRef errOut As String) As Integer
+    Dim testDiagnostic As UXBSemanticDiagnostic
     Dim ps As ParseState
     If ParseToState(src, ps, errOut) = 0 Then Return 0
 
@@ -59,7 +62,7 @@ Private Function ExpectSemanticFail(ByRef src As String, ByRef expectedText As S
             Dim ch As Integer
             ch = ps.ast.nodes(fnNode).firstChild
             Do While ch <> -1
-                If UCase(ps.ast.nodes(ch).kind) = "RETURN_TYPE" Then
+                If UXBAstExactKindId(UCase(ps.ast.nodes(ch).kind)) = UXB_AST_KIND_RETURN_TYPE Then
                     ps.ast.nodes(ch).kind = "NOP"
                     Exit Do
                 End If
@@ -73,7 +76,7 @@ Private Function ExpectSemanticFail(ByRef src As String, ByRef expectedText As S
         If cNode <> -1 Then ps.ast.nodes(cNode).left = -1
     End Select
 
-    If SemanticAnalyze(ps, errOut) <> 0 Then
+    If SemanticAnalyze(ps, errOut, testDiagnostic) <> 0 Then
         errOut = "semantic fail bekleniyordu"
         Return 0
     End If
@@ -86,6 +89,7 @@ Private Function ExpectSemanticFail(ByRef src As String, ByRef expectedText As S
 End Function
 
 Private Sub Main()
+    Dim testDiagnostic As UXBSemanticDiagnostic
     Dim ok As Integer
     ok = 1
 
@@ -93,6 +97,7 @@ Private Sub Main()
     srcOk = _
         "CONST MAXV = 9" & Chr(10) & _
         "SUB S(a AS I32)" & Chr(10) & _
+        "DIM x AS I32" & Chr(10) & _
         "INPUT x" & Chr(10) & _
         "IF x > 0 THEN" & Chr(10) & _
         "SELECT CASE x" & Chr(10) & _
@@ -114,7 +119,7 @@ Private Sub Main()
         End 1
     End If
 
-    If SemanticAnalyze(psOk, errText) = 0 Then
+    If SemanticAnalyze(psOk, errText, testDiagnostic) = 0 Then
         Print "FAIL semantic ok-src | "; errText
         End 1
     End If

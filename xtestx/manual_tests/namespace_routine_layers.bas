@@ -1,0 +1,21 @@
+NAMESPACE alpha
+FUNCTION Value() AS I32
+    RETURN 11
+END FUNCTION
+END NAMESPACE
+
+NAMESPACE beta
+FUNCTION Value() AS I32
+    RETURN 31
+END FUNCTION
+
+FUNCTION Add(leftValue AS I32, rightValue AS I32) AS I32
+    RETURN leftValue + rightValue
+END FUNCTION
+END NAMESPACE
+
+DIM result AS I32
+PRINT alpha.Value()
+PRINT beta.Value()
+result = beta.Add(20, 22)
+PRINT result

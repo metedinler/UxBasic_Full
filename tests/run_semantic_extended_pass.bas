@@ -1,6 +1,8 @@
+#include once "compiler_consolidation/standalone.bi"
 #include once "../src/parser/token_kinds.fbs"
 #include once "../src/parser/lexer.fbs"
 #include once "../src/parser/parser.fbs"
+#include once "../src/semantic/mir.fbs"
 #include once "../src/semantic/semantic_pass.fbs"
 
 Private Function ParseToState(ByRef src As String, ByRef ps As ParseState, ByRef errText As String) As Integer
@@ -43,10 +45,11 @@ Private Function FindNodeByKind(ByRef ps As ParseState, ByRef kindText As String
 End Function
 
 Private Function ExpectSemanticFail(ByRef src As String, ByRef expectedNeedle As String, ByRef errText As String) As Integer
+    Dim testDiagnostic As UXBSemanticDiagnostic
     Dim ps As ParseState
     If ParseToState(src, ps, errText) = 0 Then Return 0
 
-    If SemanticAnalyze(ps, errText) <> 0 Then
+    If SemanticAnalyze(ps, errText, testDiagnostic) <> 0 Then
         errText = "semantic fail bekleniyordu"
         Return 0
     End If
@@ -56,6 +59,7 @@ Private Function ExpectSemanticFail(ByRef src As String, ByRef expectedNeedle As
 End Function
 
 Private Sub Main()
+    Dim testDiagnostic As UXBSemanticDiagnostic
     Dim errText As String
 
     Dim srcOverloadOk As String
@@ -73,7 +77,7 @@ Private Sub Main()
         End 1
     End If
 
-    If SemanticAnalyze(psOverloadOk, errText) = 0 Then
+    If SemanticAnalyze(psOverloadOk, errText, testDiagnostic) = 0 Then
         Print "FAIL semantic overload ok | "; errText
         End 1
     End If
@@ -98,7 +102,7 @@ Private Sub Main()
         End 1
     End If
 
-    If SemanticAnalyze(psFold, errText) = 0 Then
+    If SemanticAnalyze(psFold, errText, testDiagnostic) = 0 Then
         Print "FAIL semantic fold | "; errText
         End 1
     End If
@@ -117,7 +121,7 @@ Private Sub Main()
         End 1
     End If
 
-    If UCase(psFold.ast.nodes(rhsNode).kind) <> "NUMBER" Then
+    If UXBAstExactKindId(UCase(psFold.ast.nodes(rhsNode).kind)) <> UXB_AST_KIND_NUMBER Then
         Print "FAIL fold: RHS not folded to NUMBER"
         End 1
     End If
@@ -168,7 +172,7 @@ Private Sub Main()
     genArg = ASTNewNode(psGeneric.ast, "GENERIC_ARG", "I32", "", 0, 0)
     ASTAddChild psGeneric.ast, genCall, genArg
 
-    If SemanticAnalyze(psGeneric, errText) = 0 Then
+    If SemanticAnalyze(psGeneric, errText, testDiagnostic) = 0 Then
         Print "FAIL semantic generic equal arity | "; errText
         End 1
     End If
@@ -177,7 +181,7 @@ Private Sub Main()
     genArg2 = ASTNewNode(psGeneric.ast, "GENERIC_ARG", "U32", "", 0, 0)
     ASTAddChild psGeneric.ast, genCall, genArg2
 
-    If SemanticAnalyze(psGeneric, errText) <> 0 Then
+    If SemanticAnalyze(psGeneric, errText, testDiagnostic) <> 0 Then
         Print "FAIL semantic generic mismatch expected"
         End 1
     End If

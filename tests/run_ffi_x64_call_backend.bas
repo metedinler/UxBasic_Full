@@ -1,7 +1,9 @@
+#include once "compiler_consolidation/standalone.bi"
 #include once "../src/parser/token_kinds.fbs"
 #include once "../src/parser/lexer.fbs"
 #include once "../src/parser/parser.fbs"
 #include once "../src/codegen/x64/ffi_call_backend.fbs"
+#include once "../src/type_binding/type_registry.fbs"
 
 Private Function ParseText(ByRef src As String, ByRef ps As ParseState, ByRef errText As String) As Integer
     Dim st As LexerState
@@ -42,8 +44,8 @@ End Function
 Private Function FirstCallDllNode(ByRef ps As ParseState) As Integer
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
-        If UCase(ps.ast.nodes(i).kind) = "CALL_STMT" Or UCase(ps.ast.nodes(i).kind) = "CALL_EXPR" Then
-            If UCase(Trim(ps.ast.nodes(i).value)) = "DLL" Then Return i
+        If ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_DLL_STMT Or ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_STMT Or ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_EXPR Then
+            If ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_DLL_STMT Or UCase(Trim(ps.ast.nodes(i).value)) = "DLL" Then Return i
         End If
     Next i
     Return -1
@@ -52,12 +54,12 @@ End Function
 Private Function FirstCallDllNodeWithConvention(ByRef ps As ParseState) As Integer
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
-        If UCase(ps.ast.nodes(i).kind) = "CALL_STMT" Or UCase(ps.ast.nodes(i).kind) = "CALL_EXPR" Then
-            If UCase(Trim(ps.ast.nodes(i).value)) = "DLL" Then
+        If ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_DLL_STMT Or ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_STMT Or ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_EXPR Then
+            If ps.ast.nodes(i).kindId = UXB_AST_KIND_CALL_DLL_STMT Or UCase(Trim(ps.ast.nodes(i).value)) = "DLL" Then
                 Dim convNode As Integer
                 convNode = ChildAt(ps, i, 3)
                 If convNode <> -1 Then
-                    If UCase(ps.ast.nodes(convNode).kind) = "KEYWORD_REF" Then
+                    If UXBAstExactKindId(UCase(ps.ast.nodes(convNode).kind)) = UXB_AST_KIND_KEYWORD_REF Then
                         If UCase(Trim(ps.ast.nodes(convNode).value)) = "CDECL" Or UCase(Trim(ps.ast.nodes(convNode).value)) = "STDCALL" Then
                             Return i
                         End If
@@ -81,6 +83,7 @@ Private Sub Main()
         "CALL(DLL, ""kernel32.dll"", ""GetTickCount"", I32, a)" & Chr(10) & _
         "CALL(DLL, ""kernel32.dll"", ""GetTickCount"", I32, STDCALL, a)" & Chr(10) & _
         "CALL(DLL, ""kernel32.dll"", ""GetTickCount"", I32, a, 2, 3, 4, 5)" & Chr(10) & _
+        "CALL(DLL, ""kernel32.dll"", ""GetTickCount"", I32, a, 2, 3, 4, 5, 6)" & Chr(10) & _
         "END MAIN"
 
     Dim psGood As ParseState
@@ -96,13 +99,14 @@ Private Sub Main()
     ok And= AssertTrue(InStr(1, planCsv, "WIN64-MSABI,16,32") > 0, "plan abi/stack/shadow")
     ok And= AssertTrue(InStr(1, planCsv, ",CDECL,1,0,40,WIN64-MSABI,16,32") > 0, "plan default cdecl")
     ok And= AssertTrue(InStr(1, planCsv, ",STDCALL,1,0,40,WIN64-MSABI,16,32") > 0, "plan stdcall")
-    ok And= AssertTrue(InStr(1, planCsv, ",CDECL,5,1,56,WIN64-MSABI,16,32") > 0, "plan stack-arg reserve")
+    ok And= AssertTrue(InStr(1, planCsv, ",CDECL,5,1,40,WIN64-MSABI,16,32") > 0, "plan stack-arg reserve")
 
+    ok And= AssertTrue(InStr(1, planCsv, ",CDECL,6,2,56,WIN64-MSABI,16,32") > 0, "two stack arguments")
     Dim asmText As String
     ok And= AssertTrue(FfiX64BackendEmitNasmStubs(psGood, asmText, backendErr), "ffi x64 emit asm: " & backendErr)
     ok And= AssertTrue(InStr(1, asmText, "sub rsp, 40") > 0, "asm stack reserve")
     ok And= AssertTrue(InStr(1, asmText, "add rsp, 40") > 0, "asm stack restore")
-    ok And= AssertTrue(InStr(1, asmText, "call qword [rel __uxb_ffi_symptr_1]") > 0, "asm indirect call")
+    ok And= AssertTrue(InStr(1, asmText, "mov r11, qword [rel __uxb_ffi_symptr_1]") > 0 And InStr(1, asmText, "call r11") > 0, "asm indirect call")
     ok And= AssertTrue(InStr(1, asmText, "sub rsp, 56") > 0, "asm stack reserve with stack-arg")
     ok And= AssertTrue(InStr(1, asmText, "mov qword [rsp+32], rax") > 0, "asm stack arg store")
 

@@ -1,6 +1,10 @@
 #include "uxffi.h"
 #include <ffi.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "uxffi_posix.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,7 +74,11 @@ static HMODULE acquire_cached_module(
         return NULL;
     }
     for (int i = 0; i < g_module_count; ++i) {
+        #ifdef _WIN32
         if (_stricmp(g_modules[i].name, dll_name) == 0) {
+#else
+        if (strcmp(g_modules[i].name, dll_name) == 0) {
+#endif
             ++g_modules[i].active_calls;
             result = g_modules[i].module;
             break;

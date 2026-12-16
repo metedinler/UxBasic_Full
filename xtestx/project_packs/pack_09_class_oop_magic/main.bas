@@ -1,0 +1,12 @@
+CLASS Anahtar
+    VALUE AS I32
+    MAGIC HASH() AS I32
+        RETURN VALUE + 100
+    END MAGIC
+    MAGIC CLONE() AS I32
+        RETURN VALUE
+    END MAGIC
+    MAGIC ADD(other AS I32) AS I32
+        RETURN VALUE + other
+    END MAGIC
+END CLASS

@@ -1,0 +1,12 @@
+OPEN "products/tp39_file.txt" FOR OUTPUT AS #1
+PRINT #1, "39"
+PRINT #1, "FILE"
+CLOSE #1
+OPEN "products/tp39_file.txt" FOR INPUT AS #1
+DIM a AS STRING
+DIM b AS STRING
+INPUT #1, a
+INPUT #1, b
+CLOSE #1
+PRINT a
+PRINT b

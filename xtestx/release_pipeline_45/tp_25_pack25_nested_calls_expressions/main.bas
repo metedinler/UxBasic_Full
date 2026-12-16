@@ -1,0 +1,9 @@
+FUNCTION Add(a AS I32, b AS I32) AS I32
+    RETURN a + b
+END FUNCTION
+FUNCTION Mul(a AS I32, b AS I32) AS I32
+    RETURN a * b
+END FUNCTION
+PRINT Add(Mul(2, 3), Add(4, 5))
+PRINT Mul(Add(1, 2), Add(3, 4))
+PRINT LEN(UCASE("abc"))

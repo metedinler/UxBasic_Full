@@ -1,0 +1,101 @@
+"""Scan tracked source files for regressions in numeric AST and MIR dispatch."""
+from collections import Counter
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+EXTENSIONS = {'.bas', '.fbs', '.bi', '.uxbh', '.uxmh', '.uxb', '.js', '.c', '.h', '.cpp', '.py', '.ps1', '.sh'}
+# Match decisions, excluding assignments in the body of a one-line If.
+TAG = r'(?:[A-Z0-9_]+_(?:STMT|EXPR|DECL)|MIR_[A-Z0-9_]+)'
+CASE = re.compile(r'^case\s+(?:"[^"]+"\s*,\s*)*"' + TAG + '"', re.I)
+COMPARE = re.compile(r'(?:<>|=)\s*"(' + TAG + ')"', re.I)
+BRANCH = re.compile(r'^(?:if|elseif|while|do while|return)\s+', re.I)
+RECORD = re.compile(r'\b(?:ASTNode|ASTPool|MIRIRInstruction|UXBMIRInstructionRecord|UXB_OPID_\w+|UXB_AST_KIND_\w+)\b', re.I)
+
+
+# Only names in the catalogs identify compiler dispatch. Similar prefixes
+# occur in layer labels, artifact names and source metadata.
+def names_in(relative):
+    return set(re.findall(r'"([^"\n]+)"', (ROOT / relative).read_text(encoding='utf-8')))
+
+
+AST = names_in('src/parser/ast_kind_table.fbs') | names_in('src/parser/ast_legacy_keys.bi')
+OPS = names_in('src/mir/mir_opcode_catalog.bi') | names_in('src/mir/op_legacy_keys.bi')
+FIELD = re.compile(r'(?:\.|->)(kind|opcode|op)\)*\s*(?:=|<>)\s*"([^"]+)"', re.I)
+
+
+def inspect(name, text):
+    # Join FreeBASIC continuations without changing the first line number.
+    pending = ''
+    for number, line in enumerate(text.splitlines(), 1):
+        if not pending:
+            start = number
+        line = pending + line.strip()
+        if line.endswith(' _'):
+            pending = line[:-1]
+            continue
+        pending = ''
+        if not line or line.startswith("'"):
+            continue
+        branch = re.split(r'\s+then\b', line, maxsplit=1, flags=re.I)[0]
+        if CASE.match(line):
+            tags = re.findall(r'"(\w+)"', branch.split(':', 1)[0])
+        elif BRANCH.match(branch) or re.search(r'\bIIf\s*\(', branch, re.I):
+            tags = COMPARE.findall(branch)
+            for field, key in FIELD.findall(branch):
+                if field.lower() == 'kind' and '.nodes(' not in branch.lower():
+                    continue  # other records include tokens and ABI fields
+                if key in (AST if field.lower() == 'kind' else OPS):
+                    tags.append(key)
+        else:
+            continue
+        if tags:
+            category = 'dispatch' if any(k in AST or k in OPS for k in tags) else 'review'
+            # Keep the reviewed boundaries visible. The parser for source
+            # metadata consumes text and the round-trip test asserts its output.
+            if name.endswith('/mir_instruction_record.fbs') and ': sourceTag = UXB_SOURCE_' in line:
+                category = 'metadata'
+            elif name == 'tests/compiler_consolidation/numeric_ir.bas' and ('canonical.opcode <>' in line or 'a.op <>' in line):
+                category = 'roundtrip'
+            yield category, f'{name}:{start}: {branch[:180]}'
+
+
+def main():
+    counts = Counter()
+    matches = []
+    raw = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT)
+    for name in raw.decode().split('\0'):
+        if not name:
+            continue
+        counts['tracked'] += 1
+        path = ROOT / name
+        if path.is_symlink() or not path.is_file():
+            counts['non_regular'] += 1
+            continue
+        data = path.read_bytes()
+        if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+            text = data.decode('utf-16', errors='replace')
+        elif b'\x00' in data and path.suffix.lower() not in EXTENSIONS:
+            counts['binary'] += 1
+            continue
+        else:
+            text = data.decode('utf-8-sig', errors='replace')
+        counts['text'] += 1
+        if RECORD.search(text):
+            counts['record_references'] += 1
+        if path.suffix.lower() in EXTENSIONS:
+            counts['source'] += 1
+        if path.suffix.lower() in {'.bas', '.fbs', '.bi'}:
+            counts['freebasic'] += 1
+            matches.extend(inspect(name, text))
+    totals = Counter(category for category, _ in matches)
+    print(dict(counts), 'dispatch', totals['dispatch'], 'other', len(matches) - totals['dispatch'])
+    for category, location in matches:
+        print(category, location)
+    return int(bool(totals['dispatch']) and '--strict' in sys.argv)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

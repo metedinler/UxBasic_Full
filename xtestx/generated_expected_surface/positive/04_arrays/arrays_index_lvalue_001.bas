@@ -1,0 +1,83 @@
+' @UXB_EXPECTED_SURFACE positive arrays
+DIM A(0 TO 31) AS I32
+DIM I AS I32
+A(0) = 1
+PRINT A(0)
+A(1) = 3
+PRINT A(1)
+A(2) = 5
+PRINT A(2)
+A(3) = 4
+PRINT A(3)
+A(4) = 6
+PRINT A(4)
+A(5) = 8
+PRINT A(5)
+A(6) = 7
+PRINT A(6)
+A(7) = 9
+PRINT A(7)
+A(8) = 11
+PRINT A(8)
+A(9) = 10
+PRINT A(9)
+A(10) = 12
+PRINT A(10)
+A(11) = 14
+PRINT A(11)
+A(12) = 13
+PRINT A(12)
+A(13) = 15
+PRINT A(13)
+A(14) = 17
+PRINT A(14)
+A(15) = 16
+PRINT A(15)
+A(16) = 18
+PRINT A(16)
+A(17) = 20
+PRINT A(17)
+A(18) = 19
+PRINT A(18)
+A(19) = 21
+PRINT A(19)
+A(20) = 23
+PRINT A(20)
+A(21) = 22
+PRINT A(21)
+A(22) = 24
+PRINT A(22)
+A(23) = 26
+PRINT A(23)
+A(24) = 25
+PRINT A(24)
+A(25) = 27
+PRINT A(25)
+A(26) = 29
+PRINT A(26)
+A(27) = 28
+PRINT A(27)
+A(28) = 30
+PRINT A(28)
+A(29) = 32
+PRINT A(29)
+A(30) = 31
+PRINT A(30)
+A(31) = 33
+PRINT A(31)
+A(0) = A(0) + A(31)
+PRINT A(0)
+A(1) = A(1) + A(30)
+PRINT A(1)
+A(2) = A(2) + A(29)
+PRINT A(2)
+A(3) = A(3) + A(28)
+PRINT A(3)
+A(4) = A(4) + A(27)
+PRINT A(4)
+A(5) = A(5) + A(26)
+PRINT A(5)
+A(6) = A(6) + A(25)
+PRINT A(6)
+A(7) = A(7) + A(24)
+PRINT A(7)

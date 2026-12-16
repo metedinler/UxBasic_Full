@@ -1,0 +1,17 @@
+FUNCTION Sum5F32(a AS F32, b AS F32, c AS F32, d AS F32, e AS F32) AS F32
+    RETURN a + b + c + d + e
+END FUNCTION
+
+FUNCTION MixF64(a AS F64, b AS I32, c AS F64, d AS I32, e AS F64) AS F64
+    RETURN a + b + c + d + e
+END FUNCTION
+
+DIM f32Value AS F32
+DIM f64Value AS F64
+
+f32Value = Sum5F32(1.25, 2.5, 3.75, 4.0, 5.5)
+f64Value = MixF64(1.5, 2, 3.25, 4, 5.75)
+
+ASSERT f32Value = 17.0
+ASSERT f64Value = 16.5
+PRINT "PASS_X64_FLOAT_ABI"

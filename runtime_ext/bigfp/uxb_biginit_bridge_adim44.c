@@ -2,6 +2,10 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <strings.h>
+#define _stricmp strcasecmp
+#endif
 #include "uxb_bigi_gmp.h"
 
 extern void* uxb_bigf_init(int precision);

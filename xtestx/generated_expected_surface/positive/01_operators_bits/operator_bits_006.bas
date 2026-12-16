@@ -1,0 +1,196 @@
+' @UXB_EXPECTED_SURFACE positive operator bit logic
+DIM A AS I32
+DIM B AS I32
+DIM C AS I32
+A = 1 SHL 1
+B = 7
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 8
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 3
+B = 9
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 4
+B = 10
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 0
+B = 11
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 1
+B = 12
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 13
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 3
+B = 14
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 4
+B = 15
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 0
+B = 16
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 1
+B = 17
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 18
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 3
+B = 19
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 4
+B = 20
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 0
+B = 21
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 1
+B = 22
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 23
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 3
+B = 24
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 4
+B = 25
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 0
+B = 26
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 1
+B = 27
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 28
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 3
+B = 29
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 4
+B = 30
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 0
+B = 31
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 1
+B = 0
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 1
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 3
+B = 2
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 4
+B = 3
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C
+A = 1 SHL 0
+B = 4
+C = A OR B
+C = C XOR 0
+C = C AND 31
+PRINT C
+A = 1 SHL 1
+B = 5
+C = A OR B
+C = C XOR 1
+C = C AND 31
+PRINT C
+A = 1 SHL 2
+B = 6
+C = A OR B
+C = C XOR 2
+C = C AND 31
+PRINT C

@@ -1,0 +1,10 @@
+CLASS Anahtar
+PUBLIC
+    MAGIC HASH() AS I32
+        RETURN 123
+    END MAGIC
+END CLASS
+
+DIM a AS Anahtar
+a = NEW Anahtar()
+PRINT a.HASH()

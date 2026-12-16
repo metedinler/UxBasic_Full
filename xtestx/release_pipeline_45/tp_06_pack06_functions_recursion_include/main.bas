@@ -1,0 +1,11 @@
+FUNCTION AddTwo(a AS I32, b AS I32) AS I32
+    RETURN a + b
+END FUNCTION
+FUNCTION Fact(n AS I32) AS I32
+    IF n <= 1 THEN
+        RETURN 1
+    END IF
+    RETURN n * Fact(n - 1)
+END FUNCTION
+PRINT AddTwo(7, 8)
+PRINT Fact(5)

@@ -1,0 +1,10 @@
+DIM x AS I32 = 12
+DIM y AS I32 = 5
+PRINT x + y * 2
+PRINT (x + y) * 2
+PRINT x MOD y
+PRINT x AND y
+PRINT x OR y
+PRINT x XOR y
+PRINT x SHL 1
+PRINT x SHR 2

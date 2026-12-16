@@ -1,0 +1,19 @@
+NAMESPACE alpha
+    CONST COUNT = 11
+    CONST TEXT = "alpha"
+END NAMESPACE
+
+NAMESPACE beta
+    CONST COUNT = 31
+    CONST TEXT = "beta"
+END NAMESPACE
+
+DIM n AS I32
+DIM s AS STRING
+n = alpha.COUNT + beta.COUNT
+s = alpha.TEXT + ":" + beta.TEXT
+
+PRINT alpha.COUNT
+PRINT beta.COUNT
+PRINT n
+PRINT s

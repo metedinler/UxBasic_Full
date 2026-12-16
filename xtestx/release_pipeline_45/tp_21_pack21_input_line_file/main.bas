@@ -1,0 +1,11 @@
+OPEN "pack21_input.txt" FOR OUTPUT AS #1
+PRINT #1, "77"
+PRINT #1, "88"
+CLOSE #1
+OPEN "pack21_input.txt" FOR INPUT AS #2
+DIM a AS I32
+DIM b AS I32
+INPUT #2, a
+INPUT #2, b
+CLOSE #2
+PRINT a + b

@@ -13,7 +13,7 @@ End Function
 Private Function HasCallExprValue(ByRef ps As ParseState, ByRef callName As String) As Integer
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
-        If UCase(ps.ast.nodes(i).kind) = "CALL_EXPR" Then
+        If UXBAstExactKindId(UCase(ps.ast.nodes(i).kind)) = UXB_AST_KIND_CALL_EXPR Then
             If UCase(Trim(ps.ast.nodes(i).value)) = UCase(callName) Then Return 1
         End If
     Next i

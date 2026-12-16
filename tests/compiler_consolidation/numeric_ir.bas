@@ -74,3 +74,48 @@ If raw.operandTypeIds(1) <> UXB_TID_NAMED OrElse raw.operandTypes(1) <> "Tür.Po
 If UXBMIRTypeIdKnown(UXB_TID_ERROR) OrElse UXBMIRTypeIdKnown(UXB_TID_UNKNOWN) Then End 31
 If UXBMIRTypeIdKnown(UXBMIRTypeId("TYPE_NOT_A_CARRIER")) Then End 32
 Print "AST"; UXB_AST_KIND_COUNT - 1; " MIR"; UXB_OPID_MAX
+
+' Exact keys must never normalize an operator or promote a legacy spelling.
+For i As Integer = 1 To UXB_OPID_MAX
+    Dim opName As String = UXBOpcodeNameFromId(i)
+    a.op = opName
+    If a.opId <> i OrElse a.op <> opName Then End 33
+    raw.opcode = "unregistered"
+    raw.SetOpcodeId(i)
+    If raw.opcodeId <> i OrElse raw.opcode <> opName Then End 34
+Next
+a.op = "add"
+If a.opId <> 0 OrElse a.op <> "add" Then End 35
+a.op = "OP_ADD"
+If a.opId <> UXB_OP_LEGACY_OP_ADD OrElse a.op <> "OP_ADD" Then End 36
+raw.SetOpcodeId(a.opId)
+If raw.opcodeId <> 0 OrElse raw.opcode <> "" Then End 37
+raw.sourceAstKind = " mir_function_label "
+canonical = raw
+If canonical.sourceTag <> UXB_SOURCE_FUNCTION_LABEL OrElse canonical.sourceAstKind <> " mir_function_label " Then End 38
+raw.sourceAstKind = "custom"
+If raw.sourceTag <> UXB_SOURCE_OTHER OrElse raw.sourceAstKind <> "custom" Then End 39
+
+#define UXB_KEY(symbol, number, spelling) If UXBAstExactKindId(spelling) <> symbol OrElse UXBAstNodeKindIdFromName(spelling) <> 0 Then End 40
+#include "src/parser/ast_legacy_keys.bi"
+#undef UXB_KEY
+#define UXB_KEY(symbol, number, spelling) If UXBExactOpcodeId(spelling) <> symbol OrElse UXBOpcodeIdFromName(spelling) <> 0 Then End 41
+#include "src/mir/op_legacy_keys.bi"
+#undef UXB_KEY
+#include once "src/interpreter/mir/mir_interp_registry.fbs"
+#include once "src/semantic/mir_opcode_contract.fbs"
+Dim legacyOp As String = " add "
+If UXBMIRGroupId(legacyOp) <> UXB_GROUP_ARITH Then End 42
+If UXBMIRStep4OpcodeGroup(legacyOp) <> "MIR_ARITH" Then End 43
+If UXBMIRInterpDecisionId(legacyOp) <> MIR_EXEC_IMPLEMENTED Then End 44
+If UXBMIRInterpDecisionForOpcode(legacyOp) <> "MIR_EXEC_IMPLEMENTED" Then End 45
+Dim unknownOp As String = "UNREGISTERED_16_DEC"
+If UXBMIRGroupId(unknownOp) <> UXB_GROUP_INVALID Then End 46
+If UXBMIRInterpDecisionId(unknownOp) <> MIR_EXEC_MISSING Then End 47
+For i As Integer = 1 To UXB_OPID_MAX
+    Dim spelling As String = UXBOpcodeNameFromId(i)
+    Dim ruleName As String = UXBMIRStep4VerifyRuleForOpcode(spelling)
+    If UXBMIRStep4HasVerifyRule(spelling) <> IIf(ruleName <> "", 1, 0) Then End 48
+    If UXBMIRCanBePureScalar(spelling) <> IIf(ruleName = "verify_arith" Or ruleName = "verify_expr", 1, 0) Then End 49
+Next
+Print "PASS numeric IR"

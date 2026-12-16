@@ -20,7 +20,7 @@ Private Function LoadPrintItemOps(ByRef ps As ParseState, ByVal printOrdinal As 
     Dim foundCount As Integer
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
-        If UCase(ps.ast.nodes(i).kind) = "PRINT_STMT" Then
+        If UXBAstExactKindId(UCase(ps.ast.nodes(i).kind)) = UXB_AST_KIND_PRINT_STMT Then
             If foundCount = printOrdinal Then
                 targetPrintNode = i
                 Exit For

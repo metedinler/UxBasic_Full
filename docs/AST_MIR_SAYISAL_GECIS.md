@@ -12,9 +12,10 @@ Kaynak sürüm metedinler/uXBasic main 171d320 ve 16 Aralık src paketi. Bu çal
 
 ## Tekrarlanabilir kontroller
 
-FreeBASIC 1.10.1 ile depo kökünden Linux üzerinde çalıştırın.
+FreeBASIC 1.10.1, Python 3, PowerShell ve Node.js ile depo kökünden Linux üzerinde çalıştırın.
 
 ```sh
+python3 tools/audit_numeric_ir.py --strict
 fbc -exx -i . tests/compiler_consolidation/numeric_ir.bas -x /tmp/uxb_numeric_ir
 /tmp/uxb_numeric_ir
 pwsh -NoProfile -File tools/validate_test_naming.ps1
@@ -33,9 +34,21 @@ Yürütme türlerinin tek sayısal kaynağı src/mir/mir_type_catalog.bi dosyas�
 
 Linux ve Win64 hedefleri için FreeBASIC ile kaynak denetimi yapıldı. Win64 üzerinde bağlama ve çalıştırma ayrıca yapılmalıdır. Linux uyumluluk kodu ve ELF hedefi uXBasiC-Linux deposunda tutulur.
 
+## İkinci geçiş ve denetim
+
+* ASTNode.opId tam yazımı temsil eder. Kayıtlı işlem yazımları metin kopyası tutmaz. Küçük harfli veya özel bir yazım özgün haliyle saklanır. Token.tokKind farklı bir sözlüktür. Parser bu alanı TOK_IDENT, TOK_OPERATOR ve diğer TOK sabitleriyle karşılaştırır.
+* UXBAstExactKindId ve UXBExactOpcodeId harf büyüklüğünü ve boşlukları korur. Her iki dizin de çakışmalarda bir sonraki yuvayı arar ve eşleşen yazımı kontrol eder. Metinden sayıya geçişte bu kontrol gerekir. MIR sıralama sütunu çalışma zamanında aranmaz.
+* ast_legacy_keys.bi ve op_legacy_keys.bi, eski kod yollarında karşılaşılan 45 düğüm ve 83 işlem ya da kip yazımı için negatif eşleştirme anahtarları verir. Bunlar yürütülebilir MIR komutları değildir. Yeni kayıt eklerken dizin alt sınırını ve kapasite kontrolünü güncelleyin. Aynı yazım iki tabloda bulunmamalıdır.
+* MIR komutunu sabitle kurmak için SetOpcodeId kullanın. Bu yöntem önceki özel yazımı temizler. Geçersiz kimlik sıfıra döner. MIR komut grubu ve yorumlayıcının yürütme kararı sayısaldır. Bileşik atama işlemleri temel işlem kimliğine tek tablodan çevrilir. Kaynak etiketi okunurken sourceTag üretilir ve tanılama için özgün metin tutulur.
+* 1cee499 ile karşılaştırmada 763 yazım ile boş girdi hem özgün biçimiyle hem de küçük harfe çevrilip boşluk eklenerek sınandı. 1.528 satırda grup, doğrulama kuralı, sonuç türü, yan etki, çalışma zamanı ve yerleşim gereksinimi, yorumlayıcı kararı, işleyici, kategori ve beklenen operand sayısı eşleşti.
+
+Denetim betiği Git dizinindeki dosyaları okur. FreeBASIC kaynaklarında çok satırlı koşulları birleştirir. Sabit AST ve MIR adlarıyla karşılaştırma, Case ve alan erişimi kalıplarını arar. --strict tanınan yönlendirme kalıpları için hata kodu verir. Kaynak metaverisi, katman adları ve özgün yazım testleri inceleme çıktısında kalır. Bu statik kontrol, dolaylı metin akışını veya üretilen kodu kanıtlamaz.
+
+16 Aralık ek arşivlerinde src2 altındaki çalışma zamanı kaynakları depoyla eşleşti. src3 içindeki 93 eski .uxbh dosyasının .uxmh karşılıkları uzantılar uyarlanarak doğrulandı. Derleyicinin dosya türü kaydı .uxbh kabul ettiği için bu yollar da eklendi. .uxmh kopyaları geriye uyumluluk için korundu. i18n ve IDE sözleşmesi eklendi. Windows ikilileri ve derleme günlükleri taşınmadı.
+
 ## Kalan kapsam
 
-Komut ve düğüm yönlendirmesi, alan taraması ve temel tür doğrulaması sayısal kimlikler kullanıyor. Kaynak metin çözümleme, dinamik yüzeyler, bazı yerel yardımcılar, grup ve imza kuralları, operatörler ve sembol başvurularında metin yolları sürüyor. Tam bir sayısal ikili MIR biçimi veya tüm sembollerin küresel numaralandırılması bu sürümde yoktur.
+Komut ve düğüm yönlendirmesi, alan taraması ve temel tür doğrulaması sayısal kimlikler kullanıyor. Kaynak metin çözümleme, dinamik yüzeyler, bazı yerel yardımcılar, imza kuralları, kullanıcı tanımlı operatörler ve sembol başvurularında metin yolları sürüyor. Tam bir sayısal ikili MIR biçimi veya tüm sembollerin küresel numaralandırılması bu sürümde yoktur.
 
 ## Tasarım notlarının sonraki aşamalara etkisi
 
@@ -44,3 +57,13 @@ Yeni bir işlem için önce mevcut sözlük ve takma adlar taranır. Kimlik sır
 Bir sonraki geçişte sembol, geçici değer ve çalışma zamanı hizmeti için ayrı kimlik alanları gerekir. Sembolün kapsamı ve bildirildiği tür, değerin ömrü ve hizmetin çağrı sözleşmesi ayrı doğrulanmalıdır. BYREF için adreslenebilirlik ve özgün tür korunmalıdır. Kaynak konumu ve yazım tanı ile dışa aktarma için saklanır.
 
 System V ve Windows çağrı kuralları hedef katmanında ele alınır. Linux ELF programlarının Ranix üzerinde sınanması ayrı bir uyumluluk kontrolüdür. MIR üzerinden C üretimi bu geçişin bağımlılığı değildir.
+
+## Ek test paketi ve çalışma zamanı
+
+uxwasmrt arşivinde 339 dosya bulundu. Depodaki 315 dosyanın içerikleriyle karşılaştırıldı. 24 ek dosya Windows ikilileri, bağlantı dosyaları ve Wasmtime dağıtım arşividir. Wasmtime 45.0.3 paketinin SHA-256 özeti wasm.lock.resolved.json kaydıyla eşleşti. Harici ikililer kaynak sürümüne eklenmedi.
+
+xtestx/_runners/run_xtestx_expected_tests.py ile generated_expected_surface/_expected/expected_manifest.json içindeki 142 örnek çalıştırılabilir. Çalışma dizini depo kökü olmalıdır. Beklenen değerler korunmuştur. Başlık dosyalarına işlev gövdesi konulamadığından GEN_ADD tanımı common_math.uxb dosyasına ayrıldı. Bu örnekler ile genel başlık örneği mevcut dosya türü sözleşmesine uyarlandı.
+
+MIR, DIM için dizi adımını yalnızca DIM_BOUNDS varsa sorgular. Bu denetim BIGF(256), BIGD(80), BALL(256) gibi duyarlığı belirtilmiş skaler türleri dizi elemanı gibi işlemeyi önler. x64 çağrı hazırlığında parser ile aynı sayısal çağrı kuralı kullanılır. Windows x64 çağrı testinde beşinci argüman ilk yığın yuvasını kullanır. Altıncı argüman ile hizalanmış alan 56 bayta çıkar.
+
+uxr_runner_package dizininde özgün manifest ve tanımladığı 24 dosya bulunur. Paket içindeki araçlar ve örnekler kendi sürümlerine aittir. Tohum manifesti beş örnek yol tanımlar. Ayrı tests arşivinin tamamı bu paketle gelmez.

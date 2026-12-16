@@ -1,0 +1,3 @@
+THREAT bad
+PARALLEL bad
+SIHIRLIMETOT bad
