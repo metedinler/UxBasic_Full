@@ -1,3 +1,4 @@
+#include once "../../mir/mir_class_service.bi"
 #include once "../../mir/mir_file_service.bi"
 #include once "../../mir/mir_print_service.bi"
 #ifndef UXB_MIR_X64_CODEGEN_FBS
@@ -619,6 +620,50 @@ Private Function MIRX64TryEmitDataCall(ByRef ins As MIRIRInstruction, ByRef cg A
     Return 1
 End Function
 
+Private Function MIRX64FindOopClassIndex(ByRef cg As MIRX64Context, ByRef classNameRaw As String) As Integer
+    If cg.modulePtr = 0 Then Return -1
+    Return UXBMIRClassIndex(cg.modulePtr->vtableClassNames(), cg.modulePtr->vtableClassCount, classNameRaw)
+End Function
+
+Private Function MIRX64EmitInstanceOf(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount <> 3 Then
+        errText = "MIR x64 INSTANCEOF expects object and class"
+        Return 0
+    End If
+    Dim targetIdx As Integer = MIRX64FindOopClassIndex(cg, ins.operands(2))
+    If targetIdx < 0 Then
+        errText = "MIR x64 INSTANCEOF unknown class " & ins.operands(2)
+        Return 0
+    End If
+    Dim objType As String = MIRX64ResolvedOperandType(cg, ins.operands(1))
+    If MIRX64FindOopClassIndex(cg, objType) < 0 Then
+        errText = "MIR x64 INSTANCEOF requires a class reference, got " & objType
+        Return 0
+    End If
+    If MIRX64LoadOperandToReg(cg, ins.operands(1), "rcx", errText) = 0 Then Return 0
+    Dim doneLabel As String = MIRX64NextLabel(cg, "isa_done")
+    Dim matchLabel As String = MIRX64NextLabel(cg, "isa_match")
+    MIRX64Emit cg, "    xor eax, eax"
+    MIRX64Emit cg, "    test rcx, rcx"
+    MIRX64Emit cg, "    jz " & doneLabel
+    MIRX64Emit cg, "    mov r10, [rcx]"
+    ' Compare live vtable addresses. DELETE clears the header, including for aliases.
+    For ci As Integer = 0 To cg.modulePtr->vtableClassCount - 1
+        If UXBMIRClassMatches(cg.modulePtr->vtableClassNames(), cg.modulePtr->vtableClassBaseNames(), cg.modulePtr->vtableClassCount, ci, targetIdx) Then
+            Dim sym As String = MIRX64SanitizeSymbolName(UCase(Trim(cg.modulePtr->vtableClassNames(ci))))
+            MIRX64Emit cg, "    lea r11, [rel __uxb_vtbl_" & sym & " + 8]"
+            MIRX64Emit cg, "    cmp r10, r11"
+            MIRX64Emit cg, "    je " & matchLabel
+        End If
+    Next ci
+    MIRX64Emit cg, "    jmp " & doneLabel
+    MIRX64Emit cg, matchLabel & ":"
+    MIRX64Emit cg, "    mov rax, -1"
+    MIRX64Emit cg, doneLabel & ":"
+    If Trim(ins.result) = "" Then Return 1
+    Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
 Private Function MIRX64EmitCallInstruction(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
     If ins.operandCount < 1 Then
         errText = "MIR x64 emitter: CALL target missing"
@@ -658,6 +703,8 @@ Private Function MIRX64EmitCallInstruction(ByRef ins As MIRIRInstruction, ByRef 
     If Left(callTarget, 9) = "RATIONAL." Then
         Return MIRX64EmitRuntimeCallTargetWithArgs(cg, callTarget, ins, errText)
     End If
+
+    If UXBMIRClassService(callTarget) = UXB_CLASS_INSTANCEOF Then Return MIRX64EmitInstanceOf(ins, cg, errText)
 
     If MIRX64CallTargetSupported(callTarget) = 0 Then
         errText = "MIR x64 emitter: CALL target '" & callTarget & "' is neither a known runtime call nor a function in the MIR module"
@@ -887,17 +934,6 @@ Private Function MIRX64EmitCallInstruction(ByRef ins As MIRIRInstruction, ByRef 
 End Function
 
 #include once "mir_x64_opcode_surface_emitters.fbs"
-
-Private Function MIRX64FindOopClassIndex(ByRef cg As MIRX64Context, ByRef classNameRaw As String) As Integer
-    If cg.modulePtr = 0 Then Return -1
-    Dim want As String
-    want = UCase(Trim(classNameRaw))
-    Dim i As Integer
-    For i = 0 To cg.modulePtr->vtableClassCount - 1
-        If UCase(Trim(cg.modulePtr->vtableClassNames(i))) = want Then Return i
-    Next i
-    Return -1
-End Function
 
 Private Function MIRX64EmitObjectNew(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
     If ins.operandCount < 2 Or Trim(ins.result) = "" Then

@@ -12144,12 +12144,25 @@ iki Windows x64 yolunun toplamıdır. Linux genel 725/725, ELF 31/31.
 ANY(42), tür etiketiyle saklama ve kontrollü geri alma, kopyalama
 ve serbest bırakma davranışı ayrıca uygulanıp sınanmalı.
 
-### KAPSAM-069 — MIR-x64 sınıf sınaması (açık)
+### KAPSAM-069 — MIR-x64 ve MIR yorumlayıcı sınıf sınaması (çözüldü)
 
-tip_p6_ad_20261122/p6_istype_sinif ek denemesinde INSTANCEOF
-çağrısı çözülemiyor. Alt sınıf ve üst sınıf eşleşmeleri sınanmalı.
+INSTANCEOF için tür tablosunda 119 numaralı BOOL sonucu ve ortak
+sınıf zinciri taraması eklendi. MIR yorumlayıcı canlı nesnenin türünü,
+MIR-x64 sanal tablo adresini kontrol eder. tip_p6_ad_20261122 içinde
+p6_istype_sinif ve p6_istype_chain AST, MIR, AST-x64 ve MIR-x64 üzerinde
+8/8 geçti. Windows x64 için NASM, MinGW ve Wine kullanıldı.
+Boş ve silinmiş referans, üç düzeyli kalıtım ve farklı dal sınandı.
+P6 paketinin AST/MIR/JS/WASM seçimi 74/74, Linux genel 725/725,
+ELF 31/31. P6 seçiminde sınıf örnekleri web motorlarına atanmadı.
 
 ### KAPSAM-070 — AST-x64 koleksiyonlar (açık)
 
 tip_p6_ad_20261122/p6_kurucu ek denemesinde DICT_NEW, dictget,
 SET_NEW ve setlen çözülemiyor. Bu iki ek deneme 317 kontrole dahil değil.
+
+### KAPSAM-071 — Web hedeflerinde INSTANCEOF (açık)
+
+p6_istype_sinif ve p6_istype_chain ek denemelerinde JS çalışırken
+UXB host binding missing, WASM üretiminde UXB_WASM_CALL_TARGET_UNBOUND
+hatası veriyor. Dört ek deneme başarısız. Sınıf zinciri ve nesne yaşam
+döngüsü web hedeflerinde de doğrulanmalı.
