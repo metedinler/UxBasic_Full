@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <time.h>
+#include <stdlib.h>
 #include <limits.h>
 
 typedef void *HMODULE, *FARPROC;
@@ -23,6 +25,50 @@ typedef pthread_mutex_t SRWLOCK;
 #define MAX_PATH PATH_MAX
 #define GetProcAddress dlsym
 #define FreeLibrary dlclose
+
+#ifdef __linux__
+/* Match the millisecond DWORD ABI, including wrap at 2^32. */
+static uint32_t uxffi_tick_ms(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) return 0;
+    return (uint32_t)((uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+
+static int32_t uxffi_sleep_ms(uint32_t ms) {
+    struct timespec remaining = { ms / 1000, (long)(ms % 1000) * 1000000 };
+    while (nanosleep(&remaining, &remaining) != 0) {
+        if (errno != EINTR) return -1;
+    }
+    return 0;
+}
+
+/* Linux terminal equivalent of the default notification sound. */
+static int32_t uxffi_bell(uint32_t style) {
+    (void)style;
+    return putchar('\a') != EOF && fflush(stdout) == 0;
+}
+
+/* Bind only known bare names with compatible ABI10 signatures. Never
+   reinterpret an arbitrary Windows DLL request as a libc symbol. */
+static FARPROC uxffi_posix_builtin(const char *dll, const char *name, int ret,
+                                  int argc, const int *kinds) {
+    int word = ret == UXFFI_I32 || ret == UXFFI_U32;
+    if (!strcasecmp(dll, "kernel32.dll")) {
+        if (!argc && word && !strcmp(name, "GetTickCount")) return (FARPROC)uxffi_tick_ms;
+        if (!argc && word && !strcmp(name, "GetCurrentProcessId")) return (FARPROC)getpid;
+        if (argc == 1 && (word || ret == UXFFI_VOID) &&
+            (kinds[0] == UXFFI_I32 || kinds[0] == UXFFI_U32) &&
+            !strcmp(name, "Sleep")) return (FARPROC)uxffi_sleep_ms;
+    }
+    if (!strcasecmp(dll, "user32.dll") && !strcmp(name, "MessageBeep") &&
+        word && argc == 1 && (kinds[0] == UXFFI_I32 || kinds[0] == UXFFI_U32))
+        return (FARPROC)uxffi_bell;
+    if (!strcasecmp(dll, "msvcrt.dll") && !strcmp(name, "abs") && argc == 1 &&
+        kinds[0] == UXFFI_I32 && ret == UXFFI_I32) return (FARPROC)abs;
+    return NULL;
+}
+
+#endif
 
 static HMODULE LoadLibraryA(const char *name) {
     /* Only translate bare project DLL names. Keep explicit paths intact. */

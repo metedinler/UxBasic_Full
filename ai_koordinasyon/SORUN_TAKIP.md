@@ -12221,13 +12221,23 @@ Runner Linux AST/MIR beklentilerini ayrı okur. kv_kapanis 370/380
 sonucundan 376/380'e çıktı. P6 107/107, r2_typed_collections 39/39,
 genel Linux 725/725, ELF 31/31. Tüm arşiv taraması değildir.
 
-### KAPSAM-075 — S-691 IEEE çıktı biçimi (açık)
+### KAPSAM-075 — S-691 IEEE çıktı biçimi (çözüldü)
 
-Linux AST ve MIR sıfıra bölmede inf, -inf, nan yerine INF, -INF, NAN
-yazıyor. İki karşılaştırma başarısız. Beklenti korundu.
+18 Kasım 2026 UXB_TIP_P2_P6_TASARIM_VE_UYGULAMA_PLANI K-A kararı
+NAN, INF, -INF yazımını belirler. P1a ve src/common/float_text.fbs ile
+uyumlu olacak şekilde eski testin beklenen çıktısı güncellendi. Sayısal
+davranış ve karşılaştırma hassasiyeti değişmedi. Altı motor 6/6.
 
-### KAPSAM-076 — S-780 Linux sistem çağrıları (açık)
+### KAPSAM-076 — S-780 Linux sistem çağrıları (çözüldü)
 
-s780_dll_sifir_arguman AST ve MIR üzerinde Win32 API unavailable
-tanısıyla duruyor. GetTickCount, GetCurrentProcessId, Sleep ve abs
-için Linux karşılıklarıyla sıfır argüman sözleşmesi sınanmalı.
+Linux libuxffi için imza denetimli GetTickCount, GetCurrentProcessId,
+Sleep ve abs karşılıkları eklendi. MessageBeep için terminal BEL
+kullanılır, ses biçimi taklit edilmez. AST örtük I32 çağrılarında da
+bu üç DLL için aynı ABI10 yolunu izler. S-780 Linux AST/MIR ile Windows
+AST-x64/MIR-x64 üzerinde 4/4. Win64 sınamaları NASM, MinGW ve Wine ile
+yapıldı. Geçersiz imza ve bilinmeyen işlev reddi dahil Linux FFI 16/16.
+
+kv_kapanis AST/MIR/JS/WASM seçimi 382/382 (S-691 için iki web kontrolü
+eklendi), P6 107/107, genel Linux 725/725, ELF 31/31. xtestx R2 38/38,
+sürüm 45/45 ve proje 30/30 her iki yorumlayıcıda. Bu seçki tüm arşivi
+ve bütün FFI işlevlerini kapsamaz.

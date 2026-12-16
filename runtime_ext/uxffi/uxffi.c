@@ -609,6 +609,10 @@ int uxffi_invoke10(
         goto cleanup;
     }
 
+#ifdef __linux__
+    proc = uxffi_posix_builtin(dll_name, symbol_name, return_kind, arg_count, arg_kinds);
+    if (proc) dll_name = "libc.so.6";
+#endif
     module = acquire_cached_module(dll_name, &closing, arg_count, arg_kinds, arg_u64,
         values_ptr, pins, &pin_count, pointer_needs_validation, pointer_was_token, &pin_failure);
     if (!module) {
@@ -633,7 +637,7 @@ int uxffi_invoke10(
         set_error(error_text, error_capacity, "required uxfb_runtime_ready export is missing or returned failure");
         goto cleanup;
     }
-    proc = GetProcAddress(module, symbol_name);
+    if (!proc) proc = GetProcAddress(module, symbol_name);
     if (!proc) {
         set_error(error_text, error_capacity, "GetProcAddress failed");
         goto cleanup;
