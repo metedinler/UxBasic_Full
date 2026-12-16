@@ -10060,6 +10060,16 @@ tests/turkce_ad/run_tests.py subprocess.run(encoding='utf-8') text mode kulland�
 **Kök neden:** adim43 sonrası başlık yeniden adlandırılmış (`TOPLA2`), `tests/` altındaki iki kopya güncellenmemiş; suite koşucusu ve beklenen çıktılar deponun dışında kalmış.
 **Düzeltme:** yok. Kabul ölçütü: iki bayat kopya `xtestx` kopyasıyla aynı hâle getirilir (`TOPLA2(2)`) ve beklenen çıktısı eklenir; suite koşucusunun nereye gittiği bulunur ya da paket `tests/kv_kapanis` içine alınır. Test kaynakları silinmez (AGENTS.md).
 
+**16 Aralık doğrulaması** — S-718 pozitif örneği güncellendi. Gövdeli TOPLA2
+yerel adim42_inc_math.uxb kaynağında. 68_adim43_plain_include.uxb çıktısı
+42, 62_plain_include_visibility.uxb çıktısı 42 ve 77. Koşucu
+xtestx/_runners/run_xtestx_expected_tests.py ve beklentiler
+xtestx/_meta/include_expected.json altında. tests ve xtestx için dört örnek
+iki motorda 16/16 geçti. Arşivdeki enum_tests kopyası da iki motorda 2/2
+geçti. enum_tests Git dışında tutuluyor, arşiv yenilenirken aynı düzeltme
+korunmalı. Tekrar koşum için R2_V2_LINUX_KABUL_PLANI.md dosyasına bakın.
+
+
 
 
 ## S-719 — Native STRING uzunluk kaydı ile byte kopyası arasında sahipli verinin bırakılabilmesi

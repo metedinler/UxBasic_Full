@@ -57,6 +57,8 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     node = shutil.which('node')
     w2w = ROOT / 'tools/wabt/bin/wat2wasm.exe'
+    if os.name != 'nt':
+        w2w = Path(shutil.which('wat2wasm') or 'wat2wasm').resolve()
     if ('JS' in opts.engines or 'WASM' in opts.engines) and not node:
         raise RuntimeError('Node is required for real web-target execution')
     if 'WASM' in opts.engines and not w2w.is_file():

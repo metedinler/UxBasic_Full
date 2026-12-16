@@ -1,1 +1,2 @@
-INCLUDE "adim07_include_part.uxmh"
+INCLUDE "adim07_include_part.uxbh"
+PRINT INCLUDED_TEXT

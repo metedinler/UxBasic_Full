@@ -767,7 +767,7 @@
       }
       if (p === "SNAPSHOT") { values = values.slice(); keys = keys.slice(); }
       const id = `i${this.nextId++}`;
-      this.values.set(id, { kind: baseKind, values, keys, liveArray, cursor: 0, closed: false, aux: 0 });
+      this.values.set(id, { kind: baseKind, values, keys, liveArray, liveList: baseKind === "LIST" && p === "LIVE" ? source : null, cursor: 0, closed: false, aux: 0 });
       return id;
     },
     _collection(id, kind) {
@@ -782,7 +782,7 @@
         return { hasValue: -1, value: it.liveArray[it.cursor++] };
       }
       if (it.cursor >= it.values.length) return { hasValue: 0, value: 0 };
-      const n = it.cursor++;
+      const n = it.cursor++; if (it.liveList != null) { const c = this._collection(it.liveList, "LIST"); if (!c || n >= c.value.length) return fail("UXB_COLLECTION_INDEX", "LIST index out of range"); it.aux = n; return { hasValue: -1, value: c.value[n] }; }
       it.aux = it.kind === "DICT" ? it.values[n] : (it.kind === "SET" ? n : 0);
       return { hasValue: -1, value: it.kind === "DICT" ? it.keys[n] : it.values[n] };
     },
