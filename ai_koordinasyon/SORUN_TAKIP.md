@@ -30,6 +30,22 @@ bloklar arası etkinlik durumları henüz tam doğrulanmadı. EVENT adı ve yuva
 numarası görev örneği kimliğinden ayrıdır. TASK ve TASKGROUP yaşam döngüsü,
 THREAD ve PARALEL yürütmesi, görev PIPE ve boru operatörü ayrı sınanmalı.
 
+## KAPSAM-012 kapandı — SLOT sayı sınırları ve taban gösterimi
+
+Önceki sürüm kayıt sırasında 1.5 ve 255.1 gibi kesirli değerleri Val ile
+tamsayıya dönüştürüyordu. 0xFF kayıtta kabul edilirken açık TRIGGER SLOT
+çağrısında reddediliyordu. UXBNonnegativeI32Literal ortak sayı okuyucusu
+dizi boyutu ve yuva numarası için aynı taban ve taşma kurallarını uygular.
+Dizi boyutu pozitif kalır. Sabit SLOT numarası 0–255, kapasite 0–256
+aralığındadır. Kesirli veya üslü kayan nokta yazımı reddedilir. Bağlama,
+ON/OFF ve TRIGGER işlemleri aynı sayı değerini kullanır.
+
+linux/test_slot_ids.py tek programda 256 ayrı EVENT bağlar. Kayıtları
+onaltılık, çağrıları ikilik yazıp AST ve MIR çıktılarının 0'dan 255'e
+kadar sıralı olduğunu denetler. slot_radix, slot_radix_toggle ve
+slot_radix_replace farklı gösterimlerle aynı yuvaya erişimi, etkinliği
+ve son kayıt önceliğini sınar. Dinamik yuva ifadeleri bu kapsamın dışındadır.
+
 ## KAPSAM-011 kapandı — üst bloktaki SLOT kaydına erişim
 
 slot_if, slot_else, slot_loop, slot_do ve slot_case örnekleri dışarıdaki
@@ -74,7 +90,7 @@ TRIGGER SLOT Kaydet ve TRIGGER SLOT 5 hedefi semantik aşamada ortak
 görev düğümüne çözümlenir. Kısa ad bir görevle çakışırsa doğrudan görev
 önce gelir. slot_alias ve slot_disabled ile veri aktarımı ve OFF durumu
 AST, MIR, JS, WASM ve Wine altında AST-x64 ve MIR-x64 yollarında sınandı.
-Linux deposundaki linux/test_slot_contract.sh on bir hata örneğini AST ve
+Linux deposundaki linux/test_slot_contract.sh on beş hata örneğini AST ve
 MIR ile kontrol eder. linux/test_event_win64.sh Windows çıktılarını denetler.
 
 KAPSAM-008 açık. İki ayrı numara aynı hedefin ON/OFF durumunu paylaşıyordu.
