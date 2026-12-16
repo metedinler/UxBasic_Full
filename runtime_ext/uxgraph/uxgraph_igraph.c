@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
+#include <stdint.h>
+#include <errno.h>
 
 #ifdef UXGRAPH_USE_IGRAPH
 #include <igraph.h>
@@ -34,16 +37,19 @@ static int uxg_valid_vertex(UXGraph *g, int v) {
 static int uxg_reserve_edges(UXGraph *g, int need) {
     if (!g) return 0;
     if (need <= g->edge_cap) return 1;
-    int new_cap = g->edge_cap ? g->edge_cap * 2 : 16;
-    while (new_cap < need) new_cap *= 2;
-    int *nf = (int*)realloc(g->from, sizeof(int) * new_cap);
-    int *nt = (int*)realloc(g->to, sizeof(int) * new_cap);
-    if (!nf || !nt) {
-        free(nf);
-        free(nt);
-        return 0;
+    int new_cap = g->edge_cap ? g->edge_cap : 16;
+    while (new_cap < need) {
+        if (new_cap > INT_MAX / 2) return 0;
+        new_cap *= 2;
     }
+    if ((size_t)new_cap > SIZE_MAX / sizeof(int)) return 0;
+    int *nf = (int*)realloc(g->from, sizeof(int) * new_cap);
+    if (!nf) return 0;
+    /* Keep the new pointer even if the second allocation fails. The
+       published capacity still describes the smaller of the two arrays. */
     g->from = nf;
+    int *nt = (int*)realloc(g->to, sizeof(int) * new_cap);
+    if (!nt) return 0;
     g->to = nt;
     g->edge_cap = new_cap;
     return 1;
@@ -97,7 +103,7 @@ UXG_API void uxgraph_free(void* handle) {
 
 UXG_API int uxgraph_add_vertex(void* handle) {
     UXGraph *g = (UXGraph*)handle;
-    if (!g) return -1;
+    if (!g || g->vertices == INT_MAX) return -1;
     int id = g->vertices;
     g->vertices += 1;
 #ifdef UXGRAPH_USE_IGRAPH
@@ -108,7 +114,7 @@ UXG_API int uxgraph_add_vertex(void* handle) {
 
 UXG_API int uxgraph_add_vertices(void* handle, int count) {
     UXGraph *g = (UXGraph*)handle;
-    if (!g || count < 0) return 0;
+    if (!g || count < 0 || count > INT_MAX - g->vertices) return 0;
     int old = g->vertices;
     g->vertices += count;
 #ifdef UXGRAPH_USE_IGRAPH
@@ -245,7 +251,7 @@ static int uxg_bfs_distance(UXGraph *g, int source, int target, int weak, double
 
 UXG_API int uxgraph_shortest_distance(void* handle, int source, int target) {
     UXGraph *g = (UXGraph*)handle;
-    if (!g) return -1;
+    if (!uxg_valid_vertex(g, target)) return -1;
     return uxg_bfs_distance(g, source, target, 0, NULL);
 }
 
@@ -258,7 +264,10 @@ UXG_API void* uxgraph_bfs_distances(void* handle, int source) {
     if (!g || !uxg_valid_vertex(g, source)) return NULL;
     UXGraphVec *v = uxg_vec_create(g->vertices);
     if (!v) return NULL;
-    uxg_bfs_distance(g, source, -1, 0, v->data);
+    if (uxg_bfs_distance(g, source, -1, 0, v->data) < 0) {
+        uxgraph_vec_free(v);
+        return NULL;
+    }
     return v;
 }
 
@@ -367,61 +376,58 @@ UXG_API int uxgraph_write_edgelist_csv(void* handle, const char* path) {
     if (!g || !path) return 0;
     FILE *f = fopen(path, "w");
     if (!f) return 0;
-    fprintf(f, "from,to\n");
-    for (int i = 0; i < g->edge_count; ++i) {
-        fprintf(f, "%d,%d\n", g->from[i], g->to[i]);
-    }
-    fclose(f);
-    return 1;
+    int ok = fprintf(f, "from,to\n") >= 0;
+    for (int i = 0; ok && i < g->edge_count; ++i)
+        ok = fprintf(f, "%d,%d\n", g->from[i], g->to[i]) >= 0;
+    return fclose(f) == 0 && ok;
 }
 
 UXG_API void* uxgraph_read_edgelist_csv(const char* path, int directed) {
     if (!path) return NULL;
     FILE *f = fopen(path, "r");
     if (!f) return NULL;
+    UXGraph *g = (UXGraph*)uxgraph_create(0, directed);
+    if (!g) { fclose(f); return NULL; }
 
-    int cap = 128, count = 0, maxv = -1;
-    int *from = (int*)malloc(sizeof(int) * cap);
-    int *to = (int*)malloc(sizeof(int) * cap);
-    if (!from || !to) { fclose(f); free(from); free(to); return NULL; }
-
+    /* Stream edges through the normal graph allocator. Ignore headers
+       and non-edge lines, as before. Reserve one ID for max_vertex + 1. */
     char line[256];
     while (fgets(line, sizeof(line), f)) {
-        int a, b;
-        if (sscanf(line, "%d,%d", &a, &b) == 2) {
-            if (count >= cap) {
-                cap *= 2;
-                int *nf = (int*)realloc(from, sizeof(int) * cap);
-                int *nt = (int*)realloc(to, sizeof(int) * cap);
-                if (!nf || !nt) { free(nf); free(nt); free(from); free(to); fclose(f); return NULL; }
-                from = nf; to = nt;
-            }
-            from[count] = a; to[count] = b; count++;
-            if (a > maxv) maxv = a;
-            if (b > maxv) maxv = b;
-        }
+        char *sep, *end;
+        errno = 0;
+        long a = strtol(line, &sep, 10);
+        if (sep == line || *sep != ',') continue;
+        long b = strtol(sep + 1, &end, 10);
+        if (end == sep + 1) continue;
+        if (errno == ERANGE || a < 0 || b < 0 || a >= INT_MAX || b >= INT_MAX)
+            goto fail;
+        int required = (int)(a > b ? a : b) + 1;
+        if (required > g->vertices)
+            uxgraph_add_vertices(g, required - g->vertices);
+        if (!uxgraph_add_edge(g, (int)a, (int)b)) goto fail;
     }
+    if (ferror(f)) goto fail;
     fclose(f);
-
-    UXGraph *g = (UXGraph*)uxgraph_create(maxv + 1, directed);
-    if (!g) { free(from); free(to); return NULL; }
-    for (int i = 0; i < count; ++i) uxgraph_add_edge(g, from[i], to[i]);
-    free(from);
-    free(to);
     return g;
+fail:
+    fclose(f);
+    uxgraph_free(g);
+    return NULL;
 }
 
 UXG_API void* uxgraph_make_path(int vertices, int directed) {
     UXGraph *g = (UXGraph*)uxgraph_create(vertices, directed);
     if (!g) return NULL;
-    for (int i = 0; i < vertices - 1; ++i) uxgraph_add_edge(g, i, i + 1);
+    for (int i = 1; i < vertices; ++i) {
+        if (!uxgraph_add_edge(g, i - 1, i)) { uxgraph_free(g); return NULL; }
+    }
     return g;
 }
 
 UXG_API void* uxgraph_make_cycle(int vertices, int directed) {
     UXGraph *g = (UXGraph*)uxgraph_make_path(vertices, directed);
     if (!g) return NULL;
-    if (vertices > 1) uxgraph_add_edge(g, vertices - 1, 0);
+    if (vertices > 1 && !uxgraph_add_edge(g, vertices - 1, 0)) { uxgraph_free(g); return NULL; }
     return g;
 }
 
@@ -432,7 +438,7 @@ UXG_API void* uxgraph_make_complete(int vertices, int directed) {
         for (int j = 0; j < vertices; ++j) {
             if (i == j) continue;
             if (!directed && j <= i) continue;
-            uxgraph_add_edge(g, i, j);
+            if (!uxgraph_add_edge(g, i, j)) { uxgraph_free(g); return NULL; }
         }
     }
     return g;

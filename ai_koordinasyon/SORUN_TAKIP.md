@@ -11913,3 +11913,26 @@ PrintMatrix ve çoklu çıktı adresi alan QR, SVD, EigenSymmetric için
 sarmalayıcı testi henüz yok. FFI REPORT_ONLY ayarı değiştirilmedi.
 
     python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh --suite tests/matrix_wrappers --out /tmp/matrix-results --engines AST MIR
+
+### KAPSAM-049 — uxgraph negatif hedef (çözüldü)
+
+BFS içindeki tüm düğümleri tarama seçeneği dışarıdan geçersiz bir
+hedefle çağrıldığında mesafe 0 ve yol var sonucu üretiyordu. Dış API
+hedefi denetliyor. Hedef -1 için mesafe -1 ve PathExists 0.
+
+### KAPSAM-050 — uxgraph kenar büyütme ve CSV hataları (çözüldü)
+
+İkinci realloc başarısız olduğunda ilk dizinin yeni adresi artık
+kaybolmuyor. Üreticiler eksik grafik döndürmüyor. CSV okuma aynı
+kenar ekleme yordamını kullanıyor ve aralık dışındaki düğüm
+numaralarını reddediyor. Yazma ve kapanış hataları denetleniyor.
+İki ayırma hatasının ardından 16 kenarın korunduğu ASan ve UBSan ile
+doğrulandı. 300 kenarın CSV gidiş dönüşü AST ve MIR'de geçti.
+
+    gcc -fsanitize=address,undefined -no-pie tests/graph_wrappers/allocation.c -lm -o /tmp/uxg-test
+    /tmp/uxg-test
+    python3 tests/graph_wrappers/check.py linux/run_uxb.sh
+
+KAPSAM-007 açık. uxgraph yerleşik C yolu 30/30, AST ve MIR için
+30 sarmalayıcı çağrıldı. Harici igraph sınanmadı. AST varsayılan
+REPORT_ONLY kipinde çalıştı. Linux ctypes kapsamı 384/846 oldu.

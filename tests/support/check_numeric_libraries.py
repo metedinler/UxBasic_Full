@@ -187,3 +187,5 @@ if __name__ == "__main__":
     check_uxstats2(direct)
     from check_uxmatrix import check_matrix
     check_matrix(direct)
+    from check_uxgraph import check_graph
+    check_graph(direct)
