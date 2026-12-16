@@ -420,32 +420,11 @@ const hostNumber4 = (id, a, b, c, d) => {
     case 40: case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 49: {
       const r = uxbParseNum(text(a), (id | 0) - 39, b | 0); return r[0] ? 0 : Number(r[1]);
     }
-    // Collection calls can arrive through the numeric lane when their MIR
-    // result is inferred as a scalar handle/value. Keep the same handle ABI
-    // as host_call4 so LIST/DICT/SET lowering is target-consistent.
-    case 110: { const h=nextHandle++; collections.set(h,{kind:'LIST',value:[]}); return h; }
-    // d carries the static collection element kind: 1=I64, 2=F64, 3=STRING.
-    case 111: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.push((d|0)===3?text(b):((d|0)===2?Number(b):b|0)); return -1; }
-    case 112: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); const v=c.value[b|0]; return (d|0)===3?internText(String(v??'')):((d|0)===2?Number(v??0):Number(v??0)|0); }
-    case 113: { const col=collections.get(a|0); if(!col) throw new Error('UXB_COLLECTION_MISSING:'+a); col.value[b|0]=(d|0)===3?text(c):((d|0)===2?Number(c):c|0); return -1; }
-    case 114: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.splice(b|0,1); return -1; }
-    case 115: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.length=0; return -1; }
-    case 116: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return c.value.length; }
-    case 120: { const h=nextHandle++; collections.set(h,{kind:'DICT',value:new Map()}); return h; }
-    case 121: { const col=collections.get(a|0); if(!col) throw new Error('UXB_COLLECTION_MISSING:'+a); col.value.set(text(b|0),c|0); return -1; }
-    case 122: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return Number(c.value.get(text(b|0))??0); }
-    case 123: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return c.value.has(text(b|0))?-1:0; }
-    case 124: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.clear(); return -1; }
-    case 125: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return c.value.size; }
-    case 126: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return internText(Array.from(c.value.keys())[b|0]??''); }
-    case 127: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return Number(Array.from(c.value.values())[b|0]??0); }
-    case 130: { const h=nextHandle++; collections.set(h,{kind:'SET',value:new Set()}); return h; }
-    case 131: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.add(setMember(b, d)); return -1; }
-    case 132: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return c.value.has(setMember(b, d))?-1:0; }
-    case 133: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.delete(setMember(b, d)); return -1; }
-    case 134: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); c.value.clear(); return -1; }
-    case 135: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return c.value.size; }
-    case 136: { const c=collections.get(a|0); if(!c) throw new Error('UXB_COLLECTION_MISSING:'+a); return internText(String(Array.from(c.value.values())[b|0]??'')); }
+    // Both numeric and integer imports share collection storage and checks.
+    case 110: case 111: case 112: case 113: case 114: case 115: case 116:
+    case 120: case 121: case 122: case 123: case 124: case 125: case 126: case 127:
+    case 130: case 131: case 132: case 133: case 134: case 135: case 136:
+      return hostCall4(id, a, b, c, d);
     case 34: return internText(fmtNum(a));
     case 35: return internText(formatWasmNumber(Math.fround(a), 7));
     case 86: case 87: {

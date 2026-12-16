@@ -12241,3 +12241,17 @@ kv_kapanis AST/MIR/JS/WASM seçimi 382/382 (S-691 için iki web kontrolü
 eklendi), P6 107/107, genel Linux 725/725, ELF 31/31. xtestx R2 38/38,
 sürüm 45/45 ve proje 30/30 her iki yorumlayıcıda. Bu seçki tüm arşivi
 ve bütün FFI işlevlerini kapsamaz.
+
+### KAPSAM-077 — AST koleksiyon dönüşü (düzeltildi)
+LISTGET ve DICTGET sonucunda -2 servis seçimiyle karışabiliyordu. Servis seçimi sayısal kimlikle yapılıyor. DICTGET de artık türüyle birlikte ExecValue döndürüyor.
+
+### KAPSAM-078 — WASM koleksiyon hücreleri (düzeltildi)
+Sayısal ve tür bilgili çağrı yolları aynı hostCall4 koleksiyon işlemlerini kullanıyor. Metin tutamacı ve kayan nokta yükü yazma ve geri okumada korunuyor.
+
+### KAPSAM-079 — MIR ve x64 koleksiyon sonuçları (düzeltildi)
+LISTGET ve DICTGET için aynı semantik tür çıkarımı kullanılıyor. MIR x64 metin sonucunun sahipliğini koruyor ve F32 yükünü saklamadan önce genişletiyor.
+
+### KAPSAM-080 — AST x64 koleksiyon yazımı ve PRINT (düzeltildi)
+Tür bilgili yazma ve kayan nokta dönüşü ortaklaştırıldı. LISTADD, LISTSET ve DICTSET ile kayan nokta hücresine yazılan tamsayılar semantik aşamada dönüştürülüyor.
+
+Doğrulama için tests/collection_roundtrip dizininde 11 örnek var. AST, MIR, JS ve WASM toplam 44/44 geçti. Linux deposunda linux/test_event_win64.sh ile çalışma zamanı dizini ve --collections verilerek NASM, MinGW ve Wine üzerinden AST-x64 ve MIR-x64 çalıştırıldı (22/22). Örnekler STRING, boş metin, F32, F64, tamsayıdan F64 dönüşümü ve I32 -2 değerini kapsıyor. DICT anahtarları STRING. Geniş kayan nokta ve ANY bu testlerin kapsamı dışında.

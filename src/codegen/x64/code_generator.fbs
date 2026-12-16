@@ -996,6 +996,14 @@ Private Function X64TryResolveCallReturnType(ByRef ps As ParseState, ByVal nodeI
     callName = Trim(ps.ast.nodes(nodeIdx).value)
     If callName = "" Then Return 0
 
+    If atomicRecv = -1 Then
+        Select Case UXBMIRCollectionService(UCase(callName))
+        Case UXB_COLL_LISTGET, UXB_COLL_DICTGET
+            Dim readError As String
+            Return UXBStep3InferExprType(ps, nodeIdx, returnTypeOut, readError)
+        End Select
+    End If
+
     If X64CoreScalarCastType(callName, returnTypeOut) <> 0 Then Return 1
 
     Dim lookupName As String
@@ -1165,6 +1173,14 @@ Private Function X64EmitCallNodeToXmm0As(ByRef ps As ParseState, ByVal nodeIdx A
 
     If X64EmitCallNode(ps, nodeIdx, cg, errText) = 0 Then Return 0
 
+    ' Native collection output cells carry doubles even for F32 elements.
+    If ps.ast.nodes(nodeIdx).left = -1 Then
+        Select Case UXBMIRCollectionService(UCase(Trim(ps.ast.nodes(nodeIdx).value)))
+        Case UXB_COLL_LISTGET, UXB_COLL_DICTGET
+            X64EmitText cg, "    movq xmm0, rax"
+            retKind = UXF_F64
+        End Select
+    End If
     If targetKind = UXF_F32 And retKind = UXF_F64 Then
         X64EmitText cg, "    cvtsd2ss xmm0, xmm0"
     ElseIf targetKind = UXF_F64 And retKind = UXF_F32 Then
@@ -8314,44 +8330,8 @@ Private Function X64EmitBuiltinCall(ByRef ps As ParseState, ByVal nodeIdx As Int
         Return 1
     End If
 
-    ' S-135 legacy AST-x64 collection mutators.  Keep the small ABI adapter
-    ' here rather than emitting raw LISTADD/DICTSET/SETADD symbols; the native
-    ' runtime already owns value-kind conversion and insertion ordering.
-    Dim collBuiltin As Integer = UXBMIRCollectionService(X64Upper(Trim(builtinName)))
-    If collBuiltin = UXB_COLL_LISTSET And argCount = 3 Then
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 0), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    push rax"
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 1), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    push rax"
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 2), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    mov r11, rax": X64EmitText cg, "    pop rdx": X64EmitText cg, "    pop rcx": X64EmitText cg, "    mov r8, 1": X64EmitText cg, "    mov r9, r11"
-        X64EmitCall0 cg, "__uxb_rt_list_set": X64CollectionMutationResult cg, collBuiltin, builtinName
-        handledOut = 1: Return 1
-    ElseIf collBuiltin = UXB_COLL_LISTADD And argCount = 2 Then
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 0), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    push rax"
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 1), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    mov r11, rax": X64EmitText cg, "    pop rcx": X64EmitText cg, "    mov edx, 1": X64EmitText cg, "    mov r8, r11"
-        X64EmitCall0 cg, "__uxb_rt_list_add": X64CollectionMutationResult cg, collBuiltin, builtinName
-        handledOut = 1: Return 1
-    ElseIf collBuiltin = UXB_COLL_DICTSET And argCount = 3 Then
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 0), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    push rax"
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 1), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    push rax"
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 2), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    mov r11, rax": X64EmitText cg, "    pop rdx": X64EmitText cg, "    pop rcx": X64EmitText cg, "    mov r8, 1": X64EmitText cg, "    mov r9, r11"
-        X64EmitCall0 cg, "__uxb_rt_dict_set": X64CollectionMutationResult cg, collBuiltin, builtinName
-        handledOut = 1: Return 1
-    ElseIf collBuiltin = UXB_COLL_SETADD And argCount = 2 Then
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 0), cg, errText) = 0 Then Return 0
-        X64EmitText cg, "    push rax"
-        If X64EmitExprToRax(ps, X64ChildAt(ps, nodeIdx, 1), cg, errText) = 0 Then Return 0
-        If X64ExprIsStringLike(ps, X64ChildAt(ps, nodeIdx, 1), cg) = 0 Then X64EmitText cg, "    mov rcx, rax": X64EmitCall0 cg, "__uxb_rt_str_i64"
-        X64EmitText cg, "    mov r11, rax": X64EmitText cg, "    pop rcx": X64EmitText cg, "    mov rdx, r11"
-        X64EmitCall0 cg, "__uxb_rt_set_add": X64CollectionMutationResult cg, collBuiltin, builtinName
-        handledOut = 1: Return 1
-    End If
+    If X64CollectionEmitValue(ps, nodeIdx, cg, handledOut, errText) = 0 Then Return 0
+    If handledOut <> 0 Then Return 1
 
     ' S-079: SIZEOF is a compile-time constant here too. The legacy backend had
     ' no SIZEOF at all (the call fell through to an undefined `SIZEOF` symbol and
