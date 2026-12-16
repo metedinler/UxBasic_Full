@@ -42,7 +42,7 @@ int main(void) {
             assert(f.parse(expected[j],b) && !f.cmp(r,b));
             assert(f.parse("3",b));
         }
-        if (i==2) assert(!f.parse("4 +/- 1",r));
+        if (i==2) assert(!f.parse("4 +/- -1",r));
         f.release(a); f.release(b); f.release(r);
     }
     void *a=uxb_bigi_init(), *b=uxb_bigi_init(), *r=uxb_bigi_init();
@@ -69,5 +69,17 @@ int main(void) {
         assert(!__uxb_rt_big_binop_text(k,4,x,"-0",128));
         free((void*)x); free((void*)y);
     }
+    void *x = uxb_ball_init(256), *y = uxb_ball_init(64);
+    assert(uxb_ball_from_str("7.1",x));
+    uxb_ball_to_str(x,buf,sizeof buf);
+    assert(strstr(buf," +/- 0") != NULL);
+    assert(uxb_ball_from_str("4 +/- 1",x));
+    uxb_ball_copy(x,y);
+    uxb_ball_mul(x,y,x);
+    uxb_ball_to_str(x,buf,sizeof buf);
+    assert(!strcmp(buf,"16 +/- 9"));
+    uxb_ball_to_str(x,buf,5);
+    assert(!buf[0]);
+    uxb_ball_free(x); uxb_ball_free(y);
     puts("PASS BIGI BIGF BIGD BALL");
 }

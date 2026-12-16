@@ -12262,5 +12262,12 @@ BIGF, BIGD ve BALL from_str işlevlerinin başarı kodu int olarak bildirildi. L
 ### KAPSAM-082 — BALL ve BIGINIT metin köprüsü (nokta değerleri düzeltildi)
 BALL çıktısındaki " +/- 0" eki sonraki işlemde okunuyor. BIGF, BIGD ve BALL için metin köprüsü sıfıra bölmede sözleşmedeki NULL sonucunu veriyor. runtime_ext/bigfp/tests/api.c Linux derlemesine eklendi. 53 dış işlev çağrıldı ve ASan/UBSan testi geçti. adim35_big_number iki yorumlayıcıda 8 olumlu ve 2 beklenen olumsuz sonuç verdi.
 
-### KAPSAM-083 — BALL aralıkları (açık)
-Sıfırdan farklı yarıçaplı metinler reddediliyor. Belirsizlik içeren bölmede sıfırı kapsayan payda denetimi, dışa yuvarlama ve güvenli yarıçap hesabı ayrıca doğrulanmalı.
+### KAPSAM-083 — BALL aralıkları (Linux MPFR çalışma zamanında düzeltildi)
+Açık aralık girdisinde merkez ve yarıçap dönüşüm hataları dışa yuvarlanır. Toplama, çıkarma, çarpma ve bölme iki aralığın uç kombinasyonlarını değerlendirir. Sıfıra değen veya sıfırı kapsayan payda geçersizdir. Çıktı sığmadığında kesilmiş aralık döndürülmez.
+
+pack_16 uyarınca tek başına "7.1" seçilen duyarlıkta yuvarlanmış nokta değeridir. "7.1 +/- 0" ise ondalık değeri kapsayan aralık ister. Bu nedenle yeniden okuma sırasında yarıçap büyüyebilir. Karşılaştırma mevcut cmp_mid ile yalnız merkezleri karşılaştırır.
+
+runtime_ext/bigfp/tests/intervals.py içinde 64, 128 ve 256 bitte 972 işlem Python Fraction ile denetlendi. Altı bozuk girdi reddedildi. tests/ball_interval içinde AST ve MIR için 4/4 sonuç geçti. Linux dışındaki çalışma zamanları ayrıca doğrulanmalı.
+
+### KAPSAM-084 — BALL bölme tanısı (açık)
+Sıfır içeren payda için iki yorumlayıcı da işlemi durduruyor. Ortak çalışma zamanı hatası "could not serialize BALL" nedeni ayırmıyor. Payda hatası ile çıktı tamponu yetersizliğini ayrı tanılarla bildirmek gerekiyor.

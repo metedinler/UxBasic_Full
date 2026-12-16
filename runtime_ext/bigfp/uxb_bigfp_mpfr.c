@@ -219,79 +219,149 @@ UXB_EXPORT int uxb_ball_precision(void *handle) {
     if (!handle) return 0;
     return (int)((UXB_Ball*)handle)->precision_bits;
 }
+// Enclose the decimal centre and the binary midpoint at the target precision.
+static int decimal_error(mpfr_ptr error, mpfr_srcptr mid, const char *text) {
+    mpfr_t bound;
+    mpfr_init2(bound, mpfr_get_prec(mid));
+    mpfr_strtofr(bound, text, NULL, 10, MPFR_RNDD);
+    mpfr_sub(error, mid, bound, MPFR_RNDU);
+    mpfr_strtofr(bound, text, NULL, 10, MPFR_RNDU);
+    mpfr_sub(bound, bound, mid, MPFR_RNDU);
+    mpfr_max(error, error, bound, MPFR_RNDU);
+    mpfr_clear(bound);
+    return mpfr_number_p(error);
+}
+
 UXB_EXPORT int uxb_ball_from_str(const char *src, void *handle) {
-    if (!src || !handle) return 0;
-    UXB_Ball *x = (UXB_Ball*)handle;
-    // Accept the exact-point format emitted by uxb_ball_to_str.
-    // Never discard a nonzero uncertainty.
+    UXB_Ball *x = handle;
+    if (!src || !x) return 0;
+    mpfr_t mid, rad, error;
+    mpfr_inits2(x->precision_bits, mid, rad, error, (mpfr_ptr)0);
     char *end;
-    mpfr_t mid;
-    mpfr_init2(mid, x->precision_bits);
-    mpfr_strtofr(mid, src, &end, 10, UXB_RND);
-    int ok = end != src && (!*end || strcmp(end, " +/- 0") == 0);
-    if (ok) mpfr_swap(mid, x->mid);
-    mpfr_clear(mid);
-    if (!ok) return 0;
-    mpfr_set_ui(x->rad, 0, UXB_RND);
-    return 1;
-}
-UXB_EXPORT void uxb_ball_to_str(void *handle, char *outBuf, int outBytes) {
-    if (!handle || !outBuf || outBytes <= 0) return;
-    UXB_Ball *x = (UXB_Ball*)handle;
-    char *m = NULL, *r = NULL;
-    int digits = (int)((double)x->precision_bits * 0.30103) + 2;
-    mpfr_asprintf(&m, "%.*Rg", digits, x->mid);
-    mpfr_asprintf(&r, "%.*Rg", digits, x->rad);
-    size_t n = strlen(m) + strlen(r) + 8;
-    char *tmp = (char*)malloc(n);
-    if (!tmp) { uxb_copy_cstr(outBuf, outBytes, "<ball oom>"); goto done; }
-    snprintf(tmp, n, "%s +/- %s", m, r);
-    uxb_copy_cstr(outBuf, outBytes, tmp);
-    free(tmp);
-done:
-    if (m) mpfr_free_str(m);
-    if (r) mpfr_free_str(r);
-}
-UXB_EXPORT void uxb_ball_copy(void *src, void *outp) {
-    if (!src || !outp) return;
-    UXB_Ball *a = (UXB_Ball*)src;
-    UXB_Ball *o = (UXB_Ball*)outp;
-    mpfr_set(o->mid, a->mid, UXB_RND);
-    mpfr_set(o->rad, a->rad, UXB_RND);
-}
-UXB_EXPORT void uxb_ball_add(void *a_, void *b_, void *outp_) {
-    if (!a_ || !b_ || !outp_) return;
-    UXB_Ball *a=(UXB_Ball*)a_, *b=(UXB_Ball*)b_, *o=(UXB_Ball*)outp_;
-    mpfr_add(o->mid, a->mid, b->mid, UXB_RND);
-    mpfr_add(o->rad, a->rad, b->rad, MPFR_RNDU);
-}
-UXB_EXPORT void uxb_ball_sub(void *a_, void *b_, void *outp_) {
-    if (!a_ || !b_ || !outp_) return;
-    UXB_Ball *a=(UXB_Ball*)a_, *b=(UXB_Ball*)b_, *o=(UXB_Ball*)outp_;
-    mpfr_sub(o->mid, a->mid, b->mid, UXB_RND);
-    mpfr_add(o->rad, a->rad, b->rad, MPFR_RNDU);
-}
-UXB_EXPORT void uxb_ball_mul(void *a_, void *b_, void *outp_) {
-    if (!a_ || !b_ || !outp_) return;
-    UXB_Ball *a=(UXB_Ball*)a_, *b=(UXB_Ball*)b_, *o=(UXB_Ball*)outp_;
-    mpfr_t t1,t2,t3,t4;
-    mpfr_inits2(o->precision_bits, t1,t2,t3,t4,(mpfr_ptr)0);
-    mpfr_mul(o->mid, a->mid, b->mid, UXB_RND);
-    mpfr_abs(t1, a->mid, MPFR_RNDU); mpfr_mul(t1, t1, b->rad, MPFR_RNDU);
-    mpfr_abs(t2, b->mid, MPFR_RNDU); mpfr_mul(t2, t2, a->rad, MPFR_RNDU);
-    mpfr_mul(t3, a->rad, b->rad, MPFR_RNDU);
-    mpfr_add(t4, t1, t2, MPFR_RNDU); mpfr_add(o->rad, t4, t3, MPFR_RNDU);
-    mpfr_clears(t1,t2,t3,t4,(mpfr_ptr)0);
-}
-UXB_EXPORT void uxb_ball_div(void *a_, void *b_, void *outp_) {
-    if (!a_ || !b_ || !outp_) return;
-    UXB_Ball *a=(UXB_Ball*)a_, *b=(UXB_Ball*)b_, *o=(UXB_Ball*)outp_;
-    if (mpfr_zero_p(b->mid)) {
-        mpfr_set_nan(o->mid); mpfr_set_inf(o->rad, 1); return;
+    mpfr_strtofr(mid, src, &end, 10, MPFR_RNDN);
+    int ok = end != src && mpfr_number_p(mid);
+    // BIGINIT scalar literals denote the rounded MPFR point (pack_16).
+    // Explicit intervals instead enclose the exact decimal input.
+    int point = ok && !*end;
+    if (point) mpfr_set_zero(rad, 1);
+    else if (ok && !strncmp(end, " +/- ", 5)) {
+        const char *radius = end + 5;
+        mpfr_strtofr(rad, radius, &end, 10, MPFR_RNDU);
+        ok = end != radius && !*end && mpfr_number_p(rad) && !mpfr_signbit(rad);
+    } else ok = 0;
+    if (ok && !point) {
+        ok = decimal_error(error, mid, src);
+        mpfr_add(rad, rad, error, MPFR_RNDU);
+        ok = ok && mpfr_number_p(rad);
     }
-    mpfr_div(o->mid, a->mid, b->mid, UXB_RND);
-    // Conservative first-stage radius: |mid|*(ra/|a.mid| + rb/|b.mid|) + ra + rb
-    mpfr_add(o->rad, a->rad, b->rad, MPFR_RNDU);
+    if (ok) {
+        mpfr_swap(mid, x->mid);
+        mpfr_swap(rad, x->rad);
+    }
+    mpfr_clears(mid, rad, error, (mpfr_ptr)0);
+    return ok;
+}
+
+UXB_EXPORT void uxb_ball_to_str(void *handle, char *outBuf, int outBytes) {
+    if (!outBuf || outBytes <= 0) return;
+    outBuf[0] = 0;
+    UXB_Ball *x = handle;
+    if (!x || !mpfr_number_p(x->mid) || !mpfr_number_p(x->rad)) return;
+    int digits = (int)(x->precision_bits * 0.30103) + 2;
+    char *m = NULL;
+    if (mpfr_asprintf(&m, "%.*RNg", digits, x->mid) < 0) return;
+    mpfr_t radius;
+    mpfr_init2(radius, x->precision_bits);
+    mpfr_set_zero(radius, 1);
+    if (mpfr_zero_p(x->rad) || decimal_error(radius, x->mid, m)) {
+        mpfr_add(radius, radius, x->rad, MPFR_RNDU);
+        if (mpfr_number_p(radius)) {
+            int n = mpfr_snprintf(outBuf, outBytes, "%s +/- %.*RUg", m, digits, radius);
+            if (n < 0 || n >= outBytes) outBuf[0] = 0;
+        }
+    }
+    mpfr_clear(radius);
+    mpfr_free_str(m);
+}
+
+static void ball_bounds(mpfr_ptr lo, mpfr_ptr hi, const UXB_Ball *x) {
+    mpfr_sub(lo, x->mid, x->rad, MPFR_RNDD);
+    mpfr_add(hi, x->mid, x->rad, MPFR_RNDU);
+}
+
+static void ball_invalid(UXB_Ball *x) {
+    mpfr_set_nan(x->mid);
+    mpfr_set_inf(x->rad, 1);
+}
+
+// Both bounds are temporaries. Preserve the nominal midpoint even for division.
+static void ball_enclose(UXB_Ball *o, mpfr_ptr lo, mpfr_ptr hi) {
+    mpfr_sub(lo, o->mid, lo, MPFR_RNDU);
+    mpfr_sub(hi, hi, o->mid, MPFR_RNDU);
+    mpfr_max(o->rad, lo, hi, MPFR_RNDU);
+    if (!mpfr_number_p(o->mid) || !mpfr_number_p(o->rad)) ball_invalid(o);
+}
+
+UXB_EXPORT void uxb_ball_copy(void *src, void *outp) {
+    UXB_Ball *a = src, *o = outp;
+    if (!a || !o || a == o) return;
+    if (o->precision_bits >= a->precision_bits) {
+        mpfr_set(o->mid, a->mid, MPFR_RNDN);
+        mpfr_set(o->rad, a->rad, MPFR_RNDU);
+        return;
+    }
+    mpfr_t lo, hi;
+    mpfr_inits2(a->precision_bits, lo, hi, (mpfr_ptr)0);
+    ball_bounds(lo, hi, a);
+    mpfr_set(o->mid, a->mid, MPFR_RNDN);
+    ball_enclose(o, lo, hi);
+    mpfr_clears(lo, hi, (mpfr_ptr)0);
+}
+
+typedef int (*BallOp)(mpfr_ptr, mpfr_srcptr, mpfr_srcptr, mpfr_rnd_t);
+
+static void ball_binary(UXB_Ball *a, UXB_Ball *b, UXB_Ball *o, BallOp op) {
+    if (!a || !b || !o) return;
+    mpfr_prec_t p = o->precision_bits;
+    if (p < a->precision_bits) p = a->precision_bits;
+    if (p < b->precision_bits) p = b->precision_bits;
+    mpfr_t x[2], y[2], lo, hi, t;
+    mpfr_inits2(p, x[0], x[1], y[0], y[1], lo, hi, t, (mpfr_ptr)0);
+    ball_bounds(x[0], x[1], a);
+    ball_bounds(y[0], y[1], b);
+    for (int i=0; i<2; ++i)
+        if (!mpfr_number_p(x[i]) || !mpfr_number_p(y[i])) goto invalid;
+    if (op == mpfr_div && mpfr_sgn(y[0]) <= 0 && mpfr_sgn(y[1]) >= 0) goto invalid;
+    mpfr_set_inf(lo, 1);
+    mpfr_set_inf(hi, -1);
+    for (int i=0; i<2; ++i) {
+        for (int j=0; j<2; ++j) {
+            op(t, x[i], y[j], MPFR_RNDD);
+            mpfr_min(lo, lo, t, MPFR_RNDD);
+            op(t, x[i], y[j], MPFR_RNDU);
+            mpfr_max(hi, hi, t, MPFR_RNDU);
+        }
+    }
+    op(o->mid, a->mid, b->mid, MPFR_RNDN);
+    ball_enclose(o, lo, hi);
+    goto done;
+invalid:
+    ball_invalid(o);
+done:
+    mpfr_clears(x[0], x[1], y[0], y[1], lo, hi, t, (mpfr_ptr)0);
+}
+
+UXB_EXPORT void uxb_ball_add(void *a, void *b, void *out) {
+    ball_binary(a, b, out, mpfr_add);
+}
+UXB_EXPORT void uxb_ball_sub(void *a, void *b, void *out) {
+    ball_binary(a, b, out, mpfr_sub);
+}
+UXB_EXPORT void uxb_ball_mul(void *a, void *b, void *out) {
+    ball_binary(a, b, out, mpfr_mul);
+}
+UXB_EXPORT void uxb_ball_div(void *a, void *b, void *out) {
+    ball_binary(a, b, out, mpfr_div);
 }
 UXB_EXPORT int uxb_ball_cmp_mid(void *a, void *b) {
     if (!a || !b) return 0;
