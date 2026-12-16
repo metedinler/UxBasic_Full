@@ -30,6 +30,21 @@ bloklar arası etkinlik durumları henüz tam doğrulanmadı. EVENT adı ve yuva
 numarası görev örneği kimliğinden ayrıdır. TASK ve TASKGROUP yaşam döngüsü,
 THREAD ve PARALEL yürütmesi, görev PIPE ve boru operatörü ayrı sınanmalı.
 
+## KAPSAM-011 kapandı — üst bloktaki SLOT kaydına erişim
+
+slot_if, slot_else, slot_loop, slot_do ve slot_case örnekleri dışarıdaki
+Pulse 7 kaydını bulamıyordu. SemSlotScopeVisible üst blokları sayısal AST
+türleri üzerinden izler. IF gövdesi IF düğümünde, ELSE ve ELSEIF ise kendi
+düğümlerinde tutulduğu için diğer dala geçerken THEN kayıtları atlanır.
+Arama yordam ve görev sınırlarını aşmaz. Yeniden kayıt uyarısı, TRIGGER
+ve ON/OFF aynı görünürlük denetimini kullanır.
+
+Beş örnekte AST, MIR, JS, WASM, AST-x64 ve MIR-x64 çıktıları sınandı.
+tests/slot_contract/sibling_branch ve escaped_binding yalnız iç dalda
+tanımlanan kaydın kardeş dalda veya blok sonrasında açık SLOT başvurusuyla
+bulunamadığını denetler. Bu statik görünürlük testi dinamik kaydı silme
+veya önceki bağa otomatik dönme davranışını kapsamaz.
+
 ## S-396 ve KAPSAM-010 — kayıt korunarak açma ve kapatma
 
 Aynı blokta önceden bağlanmış bir EVENT için ON SLOT Pulse ve OFF SLOT 7
@@ -45,7 +60,7 @@ MIR yorumlayıcısı yüklü yerel çalışma zamanına da etkinlik durumunu ile
 tests/r2_call_context/slot_toggle, slot_toggle_alias, slot_toggle_rebind
 sırasıyla olay adını, yuva adını ve numarasını, yeniden bağlama sonrasında
 etkinleştirmeyi kapsar. Kayıt bulunmadığında ve numara aralık dışındayken
-tanı ON veya OFF adını gösterir. Dinamik kayıt kaldırma, farklı bloklardan
+tanı ON veya OFF adını gösterir. Dinamik kayıt kaldırma, yordamlar arası
 erişim ve birden çok yuvanın aynı hedefte bağımsız durumu hâlâ açık.
 
 ## S-396 ve KAPSAM-005 — statik SLOT çözümleme
@@ -59,12 +74,12 @@ TRIGGER SLOT Kaydet ve TRIGGER SLOT 5 hedefi semantik aşamada ortak
 görev düğümüne çözümlenir. Kısa ad bir görevle çakışırsa doğrudan görev
 önce gelir. slot_alias ve slot_disabled ile veri aktarımı ve OFF durumu
 AST, MIR, JS, WASM ve Wine altında AST-x64 ve MIR-x64 yollarında sınandı.
-Linux deposundaki linux/test_slot_contract.sh dokuz hata örneğini AST ve
+Linux deposundaki linux/test_slot_contract.sh on bir hata örneğini AST ve
 MIR ile kontrol eder. linux/test_event_win64.sh Windows çıktılarını denetler.
 
 KAPSAM-008 açık. İki ayrı numara aynı hedefin ON/OFF durumunu paylaşıyordu.
 Açık SLOT çağrısı böyle bir hedefte artık tanı verir. Bağ başına bağımsız
-çalışma zamanı durumu, bloklar arası çözümleme ve dinamik yuva numaraları
+çalışma zamanı durumu, yordamlar arası çözümleme ve dinamik yuva numaraları
 henüz desteklenmiyor. Aynı numarayı tekrar kullanma kararı KAPSAM-009 içinde güncellendi.
 S-396 içindeki görev tutamacı ve PIPE sonuçları bu değişikliğin dışında.
 
