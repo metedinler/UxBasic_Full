@@ -4,6 +4,7 @@
 #define UXB_TYPE_INFER_EXPR_FBS
 #include once "type_registry.fbs"
 #include once "type_check_call.fbs"
+#include once "type_check_assign.fbs"
 #include once "type_rules.fbs"
 #include once "../symbols/symbol_resolver.fbs"
 #include once "../semantic/ast_owner_index.fbs"
@@ -491,6 +492,12 @@ Private Function UXBStep3FindClassNodeByName(ByRef ps As ParseState, ByRef class
     target = UCase(Trim(classNameRaw))
     If target = "" Then Return -1
 
+    If UXBAstNameIndexEnsure(ps) <> 0 Then
+        Dim entry As Integer = UXBAstNameIndexFirst(2, target)
+        If entry < 0 Then Return -1
+        Return UXBAstNameIndexNode(entry)
+    End If
+
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
         If ps.ast.nodes(i).kindId = UXB_AST_KIND_CLASS_STMT Then
@@ -541,7 +548,7 @@ Private Function UXBStep3RoutineNodeReturnType(ByRef ps As ParseState, ByVal rou
     Return 1
 End Function
 
-Private Function UXBStep3ClassMethodReturnTypeInHierarchy(ByRef ps As ParseState, ByRef classNameRaw As String, ByRef methodNameRaw As String, ByRef typeOut As String) As Integer
+Private Function UXBStep3ClassMethodReturnTypeInHierarchy(ByRef ps As ParseState, ByRef classNameRaw As String, ByRef methodNameRaw As String, ByRef typeOut As String, ByVal declOut As Integer Ptr = 0) As Integer
     typeOut = ""
     Dim curClass As String
     curClass = UCase(Trim(classNameRaw))
@@ -589,6 +596,7 @@ Private Function UXBStep3ClassMethodReturnTypeInHierarchy(ByRef ps As ParseState
                 ck = ps.ast.nodes(ch).kindId
                 If ck = UXB_AST_KIND_CLASS_METHOD_DECL Or ck = UXB_AST_KIND_CLASS_OPERATOR_DECL Or ck = UXB_AST_KIND_INTERFACE_METHOD_DECL Then
                     If UCase(Trim(ps.ast.nodes(ch).value)) = wanted Then
+                        If declOut <> 0 Then *declOut = ch
                         Return UXBStep3RoutineNodeReturnType(ps, ch, typeOut)
                     End If
                 End If
@@ -1819,6 +1827,39 @@ Private Function UXBStep3ResolveFieldExprType(ByRef ps As ParseState, ByVal node
     Return 1
 End Function
 
+Private Function UXBCheckCallableArgs(ByRef ps As ParseState, ByVal callIdx As Integer, ByVal declIdx As Integer, ByRef errText As String) As Integer
+    If declIdx < 0 OrElse declIdx >= ps.ast.count Then errText = "MAGIC CALL declaration missing": Return 0
+    Dim arg As Integer = ps.ast.nodes(callIdx).firstChild
+    Dim formal As Integer = ps.ast.nodes(declIdx).firstChild
+    Dim expected As Integer = 0, supplied As Integer = 0
+    Do While formal >= 0
+        If ps.ast.nodes(formal).kindId = UXB_AST_KIND_PARAM_DECL Then
+            expected += 1
+            If arg >= 0 Then
+                Dim actualType As String, checkErr As String
+                Dim wantedType As String = UXBStep3TypeCanonical(UXBStep3DeclaredTypeText(ps, formal))
+                If UXBStep3InferExprType(ps, arg, actualType, errText) = 0 Then Return 0
+                If wantedType <> "" AndAlso UXBStep3CheckAssignment(wantedType, actualType, checkErr) = 0 Then
+                    errText = "MAGIC CALL argument " & LTrim(Str(expected)) & ": " & checkErr
+                    Return 0
+                End If
+                supplied += 1
+                arg = ps.ast.nodes(arg).nextSibling
+            End If
+        End If
+        formal = ps.ast.nodes(formal).nextSibling
+    Loop
+    Do While arg >= 0
+        supplied += 1
+        arg = ps.ast.nodes(arg).nextSibling
+    Loop
+    If UXBStep3CheckCallArgCount(expected, supplied, errText) = 0 Then
+        errText = "MAGIC CALL: " & errText & " expected=" & LTrim(Str(expected)) & " actual=" & LTrim(Str(supplied))
+        Return 0
+    End If
+    Return 1
+End Function
+
 Function UXBStep3InferExprType(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef typeOut As String, ByRef errText As String) As Integer
     typeOut = TYPE_ERROR
     If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then errText = "type: bad node": Return 0
@@ -2287,6 +2328,26 @@ Function UXBStep3InferExprType(ByRef ps As ParseState, ByVal nodeIdx As Integer,
                         errText = ""
                         Return 1
                     End If
+                End If
+                ' Bind a callable scalar through the ordinary member-call contract.
+                ' Array indexing and recursive function result names take precedence.
+                Dim magicResult As String, routineResult As String, magicDecl As Integer = -1
+                If ps.ast.nodes(nodeIdx).left = -1 AndAlso InStr(callName, ".") = 0 AndAlso _
+                   UXBStep3FindClassNodeByName(ps, resolvedType) >= 0 AndAlso _
+                   UXBStep3ClassMethodReturnTypeInHierarchy(ps, resolvedType, "MAGIC_CALL", magicResult, @magicDecl) <> 0 AndAlso _
+                   UXBStep3DeclaredRoutineReturnTypeFromAst(ps, callName, routineResult) = 0 Then
+                    If UXBCheckCallableArgs(ps, nodeIdx, magicDecl, errText) = 0 Then Return 0
+                    Dim receiverIdx As Integer = ASTNewNode(ps.ast, "IDENT", callName, "", ps.ast.nodes(nodeIdx).lineNo, ps.ast.nodes(nodeIdx).colNo, ps.ast.nodes(nodeIdx).sourceFile)
+                    If receiverIdx < 0 Then errText = "type: MAGIC CALL receiver allocation failed": Return 0
+                    ps.ast.nodes(receiverIdx).parent = nodeIdx
+                    ps.ast.nodes(receiverIdx).typeName = resolvedType
+                    ps.ast.nodes(nodeIdx).left = receiverIdx
+                    ps.ast.nodes(nodeIdx).value = callName & ".MAGIC_CALL"
+                    ps.ast.nodes(nodeIdx).op = "."
+                    ps.ast.nodes(nodeIdx).typeName = magicResult
+                    typeOut = magicResult
+                    errText = ""
+                    Return 1
                 End If
                 typeOut = resolvedType
                 errText = ""

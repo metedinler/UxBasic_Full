@@ -1,5 +1,30 @@
 # uXBasic Sorun Takip Defteri
 
+## S-443 ve S-003 — Çağrılabilir nesneler ve olay girdisi
+
+MAGIC CALL içeren nesne çağrısı, tür bağlama sırasında aynı alıcıyı
+taşıyan metot çağrısına çevriliyor. PRINT artık çağrının dönüş türünü
+kullanıyor. Dizi erişimi ve aynı adlı işlev önceliğini koruyor.
+Eksik, fazla ve yanlış türdeki argümanlar semantik aşamada reddediliyor.
+MAGIC GET ve SET bu çalışmanın dışında kaldı.
+
+Parametresiz EVENT içinde TASKIN ilk TRIGGER argümanını alıyor.
+Değer verilmezse 0 okunuyor. Aktif SLOT ile arka arkaya tetikleme
+durumunda da önceki değer taşınmıyor. Bu kayıt önceki parametresiz
+EVENT bulgusunu güncelliyor. JS ve WASM tarafında SLOT_DEF eksik.
+
+`tests/r2_call_context` altındaki beş MAGIC CALL örneği AST, MIR,
+JS ve WASM üzerinde 20/20 geçti. İki EVENT örneği AST ve MIR için
+4/4 geçti. Aynı iki örnek JS ve WASM'de dört hata verdi.
+Linux deposunda olumlu ve olumsuz örnekler şu şekilde tekrarlanır.
+
+```sh
+linux/run_tests.sh tests/r2_call_context
+python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh \
+  --suite tests/r2_call_context --out /tmp/uxb-call-context \
+  --engines AST MIR JS WASM --only call_print call_result call_zero inherit nested payload event_payload
+```
+
 ## 16 Aralık — Çağrı sonucunun alanını okuma ve R2 örnekleri
 
 `obj.Self().child.Value()` zincirinde MIR, parametresiz metodu indis
