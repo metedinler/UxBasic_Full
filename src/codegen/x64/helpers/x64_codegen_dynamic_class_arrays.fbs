@@ -103,11 +103,10 @@ Private Function X64SdaCompute(ByRef ps As ParseState, ByRef targetUpper As Stri
     If Right(elemType, 2) = "[]" Then elemType = Left(elemType, Len(elemType) - 2)
     If elemType = "" Or elemType = "OBJECT" Then Return 0
     If X64FindClassDeclNode(ps, elemType) <> -1 Then Return 0
-    ' The resize runtime copies raw strides. Inline strings require a
-    ' per-field copy/drop contract and cannot use this descriptor yet.
+    ' Managed fields need a complete drop map before using raw strides.
     If FindTypeLayoutIndex(elemType) >= 0 Then
         Dim offsets(Any) As Integer, ownerCount As Integer = 0
-        If UXBLayoutStringOwners(elemType, offsets(), ownerCount) = 0 OrElse ownerCount <> 0 Then Return 0
+        If UXBLayoutStringOwners(elemType, offsets(), ownerCount) = 0 Then Return 0
         Dim strideBytes As Integer, layoutError As String
         If TypeLayoutStrideOf(ps, elemType, strideBytes, layoutError) = 0 Then Return 0
         Return IIf(strideBytes > 0, 1, 0)
@@ -207,6 +206,66 @@ Private Function X64EmitSdaElementAddr(ByRef ps As ParseState, ByRef cg As X64Co
 End Function
 
 ' DIM / REDIM [PRESERVE] of a dynamic scalar array: (re)allocates the block through the runtime
+' RCX = descriptor, RDX/R8 = new bounds. PRESERVE transfers ownership
+' of overlapping cells by copying their raw record, without duplicating it.
+Private Function X64DropRetiredFields(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef key As String, ByVal keepOld As Integer, ByRef errText As String) As Integer
+    Dim t As String, offsets(Any) As Integer, n As Integer
+    If X64FindDeclaredTypeName(ps, key, t) = 0 Then Return 1
+    If Right(t, 2) = "[]" Then t = Left(t, Len(t) - 2)
+    If UXBLayoutStringOwners(t, offsets(), n) = 0 Then
+        errText = "AST-x64: incomplete array string layout"
+        Return 0
+    End If
+    If n = 0 Then Return 1
+    Dim strideBytes As Integer = X64SdaStride(ps, key)
+    Dim again As String = X64NextLabel(cg, "drop_record")
+    Dim advance As String = X64NextLabel(cg, "next_record")
+    Dim done As String = X64NextLabel(cg, "drop_done")
+    X64EmitText cg, "    push rcx"
+    X64EmitText cg, "    push rdx"
+    X64EmitText cg, "    push r8"
+    X64EmitText cg, "    push r12"
+    X64EmitText cg, "    push r13"
+    X64EmitText cg, "    push r14"
+    X64EmitText cg, "    mov r12, [rcx]"
+    X64EmitText cg, "    test r12, r12"
+    X64EmitText cg, "    jz " & done
+    X64EmitText cg, "    mov r13, [rcx + 8]"
+    X64EmitText cg, "    mov r14, [rcx + 16]"
+    X64EmitText cg, "    cmp r13, r14"
+    X64EmitText cg, "    jg " & done
+    X64EmitLabel cg, again
+    If keepOld <> 0 Then
+        X64EmitText cg, "    cmp r13, [rsp + 32]"
+        X64EmitText cg, "    jl " & again & "_release"
+        X64EmitText cg, "    cmp r13, [rsp + 24]"
+        X64EmitText cg, "    jle " & advance
+        X64EmitLabel cg, again & "_release"
+    End If
+    For i As Integer = 0 To n - 1
+        If offsets(i) < 0 OrElse offsets(i) > strideBytes - 8 Then
+            errText = "AST-x64: string owner outside array stride"
+            Return 0
+        End If
+        X64EmitText cg, "    lea rcx, [r12 + " & X64ToStr(offsets(i)) & "]"
+        X64EmitCall0 cg, "__uxb_rt_str_release"
+    Next
+    X64EmitLabel cg, advance
+    X64EmitText cg, "    cmp r13, r14"
+    X64EmitText cg, "    je " & done
+    X64EmitText cg, "    inc r13"
+    X64EmitText cg, "    add r12, " & X64ToStr(strideBytes)
+    X64EmitText cg, "    jmp " & again
+    X64EmitLabel cg, done
+    X64EmitText cg, "    pop r14"
+    X64EmitText cg, "    pop r13"
+    X64EmitText cg, "    pop r12"
+    X64EmitText cg, "    pop r8"
+    X64EmitText cg, "    pop rdx"
+    X64EmitText cg, "    pop rcx"
+    Return 1
+End Function
+
 Private Function X64SdaResize(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByVal declNode As Integer, ByRef nameText As String, ByVal keepOld As Integer, ByRef errText As String) As Integer
     Dim bounds As Integer = -1
     Dim child As Integer = ps.ast.nodes(declNode).firstChild
@@ -232,6 +291,7 @@ Private Function X64SdaResize(ByRef ps As ParseState, ByRef cg As X64CodegenCont
     X64EmitText cg, "    mov rdx, rax"
     X64EmitText cg, "    pop r8"
     If X64SdaDescriptorToReg(cg, nameText, "rcx") = 0 Then errText = "x64-codegen: dynamic array descriptor missing: " & nameText: Return 0
+    If X64DropRetiredFields(ps, cg, nameText, keepOld, errText) = 0 Then Return 0
     Dim flagValue As LongInt = X64SdaStride(ps, nameText)
     If keepOld <> 0 Then flagValue += 4294967296
     X64EmitText cg, "    mov r9, " & LTrim(Str(flagValue))

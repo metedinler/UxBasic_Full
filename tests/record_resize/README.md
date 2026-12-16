@@ -14,3 +14,9 @@ Linux deposu kökünden, Node.js ve wat2wasm PATH üzerindeyken çalıştırın.
 python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh --suite tests/record_resize --out /tmp/record-results --engines AST MIR JS WASM
 python3 tests/byref_resize/check_shrink.py linux/run_uxb.sh --source tests/record_resize/negative/shrink.uxb
 ```
+
+strings yerel dizide iki metin alanını küçültme, büyütme ve sıfırlama
+boyunca izler. Silinen metinler dizi yeniden büyüyünce geri gelmemelidir.
+shift alt sınırı iki yönde değiştirir ve dizinin yanındaki bağımsız
+kaydın alanının korunmasını denetler. Testler çıktı karşılaştırır.
+Bellek sızıntısını ölçmezler.

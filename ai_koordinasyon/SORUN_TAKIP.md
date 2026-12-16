@@ -11784,3 +11784,25 @@ Dönüşte güncel sınırlar ve veri adresi kullanılıyor. resize_call altı
 yolda iki alanı da yeni bloğa yazdı. negative/shrink altı yolda sınır
 hatası verdi. Windows çıktıları Wine üzerinde çalıştırıldı.
 Çalıştırma komutları tests/record_resize/README.md içindedir.
+
+### KAPSAM-034 güncellemesi — tek boyutlu STRING alanlı kayıtlar
+
+AST-x64 artık yerleşim tablosundan STRING hücrelerinin konumlarını
+alıyor. REDIM PRESERVE ile taşınan aralık korunuyor. Kalan hücreler
+eski blok bırakılmadan önce temizleniyor. Yerel dizi çıkışında kayıt
+genişliği kullanılıyor. strings örneğinde üretilen adım 24 bayt.
+Çok boyutlu dinamik kayıtlar açık. Bellek sızıntısı ölçülmedi.
+
+### KAPSAM-036 — AST kayıt dizisi belleği ve REDIM (tek boyut çözüldü)
+
+Dizinin sınırları değişirken sanal bellekteki kayıtlar taşınmıyordu.
+strings küçültüp yeniden büyüttüğünde silinen metnin uzunluğu 5,
+sıfırlamadan sonra ikinci metnin uzunluğu 1 çıkıyordu. İkisi de artık
+0. shift örneğinde alt sınır değiştiğinde veriler mantıksal indise
+göre korunuyor. Genişleme için gerekirse yeni yer ayrılıyor. Alt
+program döndüğünde çağıranın kayıt dizisinin güncel adresi korunuyor.
+VM doğrusal bellek kullanıyor. Taşınan blokların boşluklarını yeniden
+kullanma ve uzun süreli bellek tüketimi ayrı inceleme gerektiriyor.
+
+tests/record_resize altındaki beş olumlu örnek altı yolda 30/30 geçti.
+Windows x64 çıktıları Wine ile çalıştırıldı.
