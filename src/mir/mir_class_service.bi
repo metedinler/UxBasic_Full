@@ -2,6 +2,7 @@
 #define UXB_MIR_CLASS_SERVICE
 ' Canonical CALL names enter here. Class indices belong to the current module.
 Const UXB_CLASS_INSTANCEOF = 119
+Const UXB_WASM_INSTANCEOF = 159
 Private Function UXBMIRClassService(ByRef targetName As String) As Integer
     If targetName = "INSTANCEOF" Then Return UXB_CLASS_INSTANCEOF
     Return -1

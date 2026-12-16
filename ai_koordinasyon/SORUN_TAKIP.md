@@ -12160,9 +12160,27 @@ ELF 31/31. P6 seçiminde sınıf örnekleri web motorlarına atanmadı.
 tip_p6_ad_20261122/p6_kurucu ek denemesinde DICT_NEW, dictget,
 SET_NEW ve setlen çözülemiyor. Bu iki ek deneme 317 kontrole dahil değil.
 
-### KAPSAM-071 — Web hedeflerinde INSTANCEOF (açık)
+### KAPSAM-071 — Web hedeflerinde INSTANCEOF (çözüldü)
 
 p6_istype_sinif ve p6_istype_chain ek denemelerinde JS çalışırken
 UXB host binding missing, WASM üretiminde UXB_WASM_CALL_TARGET_UNBOUND
 hatası veriyor. Dört ek deneme başarısız. Sınıf zinciri ve nesne yaşam
 döngüsü web hedeflerinde de doğrulanmalı.
+
+Çözüm. JS üreticisi MIR sınıf zincirinden uyumlu sınıfları çıkarır.
+WASM 159 numaralı host işlemi ile canlı nesnenin sınıfından başlayarak
+üst sınıfları denetler. Sınıf 0 geçerlidir. Önceki dört hata artık
+P6 paketinde zorunlu test olarak geçiyor.
+
+### KAPSAM-072 — AST silinen nesnede ISTYPE (çözüldü)
+
+DELETE a sonrasında aynı nesneye b üzerinden ISTYPE(b, Kok) yanlışlıkla
+doğru dönüyordu. AST artık değişkende kalan tür bilgisine başvurmadan önce
+S-574 nesne başlığını denetler. b değişkeninin kendisi NONE yapılmaz.
+p6_istype_alias silme öncesini, sonrasını ve yeni atamayı sınar.
+
+Doğrulama. p6_istype_sinif, p6_istype_chain ve p6_istype_alias altı
+motorda 18/18. Windows x64 çıktıları NASM ve MinGW ile derlenip Wine
+altında çalıştırıldı. AST/MIR/JS/WASM için P6 82/82, oop_parity
+içinde çıktı ve motor listesi olan 85 olumlu örnekte 323/323.
+Linux genel 725/725, ELF 31/31. Bu seçki tüm arşivi kapsamaz.
