@@ -107,3 +107,23 @@ sınar. Bu yöntem Windows üzerinde doğrudan çalıştırmayı veya FreeBASIC
 ThreadCall desteğini doğrulamaz. Linux ELF için Linux deposundaki
 `linux/build_linux.sh`, `linux/test_numeric_ir.sh`, `linux/test_elf64.sh`
 ve `linux/run_tests.sh` kullanılır.
+
+## MIR örnekleri ve beklenen tanılar
+
+Linux deposunda `python3 tools/check_mir_cases.py` komutu 159 örneği
+ayrı geçici dizinlerde işler. Full deposunda aynı denetimi çalıştırmak için
+`--compiler ../uXBasiC-Linux/linux/run_uxb.sh` eklenebilir.
+`tests/compiler_consolidation/mir_cases.tsv` içinde OK yalnızca MIR üretimi
+ve doğrulamasını ifade eder. Örneğin çalışma sırasında sözleşme ihlali
+oluşturan üç programın MIR üretimini geçmesi gerekir.
+
+40 ret için hem hata çıkışı hem tanı metni aranır. Bu liste dil tasarımının
+yerine geçmez. Özellikle `typed_ptr_literal.uxb` için arşiv koşucusunda
+açık beklenti bulunmadığından I32 sabitinden PTR TO I32 türüne örtük
+atamanın reddi mevcut davranış olarak kaydedildi. Özyinelemeli TYPE örneği
+LOOP anahtar sözcüğüne takılmadan doğrudan değer döngüsünü sınar.
+
+`linux/run_tests.sh tests/r2_contracts tests/r2_typed_collections` ile
+sözleşmeler ve tür parametreli koleksiyonlar AST, MIR ve JS üzerinde
+denetlenir. Hata örnekleri sıfırdan farklı çıkış ve eşleşen tanı gerektirir.
+Koleksiyon tanılarında argümanlar kaynak çağrısındaki sıraya göre 1'den başlar.

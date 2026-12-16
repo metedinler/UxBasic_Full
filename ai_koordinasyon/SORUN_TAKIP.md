@@ -1,5 +1,13 @@
 # uXBasic Sorun Takip Defteri
 
+## 2026-12-16 — S-A05 tür parametreli koleksiyonlar (KISMİ DOĞRULAMA)
+
+LIST, DICT, SET ve iç içe LIST OF DICT örnekleri ile yedi ret örneği
+AST/MIR/JS üzerinde 39/39 geçti. Tanılarda AST düğüm numarası yerine
+çağrıdaki argüman sırası gösteriliyor. DICTSET için anahtar 2, değer 3.
+Linux deposunda `linux/run_tests.sh tests/r2_typed_collections` ile
+tekrarlanabilir. Native ve WASM paritesi bu sonuçla kapanmaz.
+
 ## 2026-12-16 — S-778 BIGINT JS IDIV (KAPANDI, JS)
 
 Yeniden açılan örnek `tests/kv_kapanis/s760_bigint_ops.uxb` JS hedefiyle
