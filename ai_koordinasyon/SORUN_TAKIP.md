@@ -1,5 +1,18 @@
 # uXBasic Sorun Takip Defteri
 
+## S-003 — Kapalı olay ve bağımsız SLOT kayıtları
+
+MIR, TRIGGER çağrısında kapalı olayın gövdesini çalıştırıyordu.
+Artık kayıtlı etkinlik durumunu denetliyor. JS ve WASM aynı SLOT_DEF
+ve SLOT_BIND işleyicisini kullanıyor. Web çalışma zamanı tanımlama,
+bağlama ve etkinlik sorgusu için sırasıyla 180, 181 ve 182 kodlarını alıyor.
+Bu sonuç ilk bağlamadaki ON ve OFF durumlarını kapsıyor. Dinamik durum
+değişiklikleri ve kapasite yönetimi ayrıca doğrulanmalı.
+
+Önceki kayıttaki dört web hatası giderildi. tests/r2_call_context içinde
+event_off yalnız DONE, event_pair sırasıyla 73, 0 ve DONE üretiyor.
+Dokuz örneğin AST, MIR, JS ve WASM çalıştırmalarının 36'sı da geçti.
+
 ## S-443 ve S-003 — Çağrılabilir nesneler ve olay girdisi
 
 MAGIC CALL içeren nesne çağrısı, tür bağlama sırasında aynı alıcıyı
