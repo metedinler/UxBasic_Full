@@ -613,7 +613,14 @@ int uxffi_invoke10(
         values_ptr, pins, &pin_count, pointer_needs_validation, pointer_was_token, &pin_failure);
     if (!module) {
         if (pin_failure) set_error(error_text, error_capacity, "pointer handle pin count is exhausted");
-        else set_error(error_text, error_capacity, closing ? "FFI bridge is shutting down" : "LoadLibraryA failed or module cache is full");
+        else if (closing) set_error(error_text, error_capacity, "FFI bridge is shutting down");
+#ifdef _WIN32
+        else set_error(error_text, error_capacity, "LoadLibraryA failed or module cache is full");
+#else
+        else if (!strcasecmp(dll_name, "kernel32.dll") || !strcasecmp(dll_name, "user32.dll"))
+            set_error(error_text, error_capacity, "Win32 API unavailable on Linux; use Windows x64 or a POSIX library");
+        else set_error(error_text, error_capacity, "dlopen failed or module cache is full");
+#endif
         goto cleanup;
     }
     for (int i = 0; i < arg_count; ++i) {
