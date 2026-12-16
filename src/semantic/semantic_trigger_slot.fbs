@@ -20,64 +20,77 @@ Private Function SemResolveTriggerSlot(ByRef ps As ParseState, ByVal stmt As Int
         End If
         byNumber = 1
     Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER, UXB_AST_KIND_KEYWORD_REF
-        If explicitSlot = 0 Then
-            If ps.ast.nodes(stmt).value <> "TASK" Then Return 1
-            Dim taskKind As String, taskNode As Integer, ambiguous As Integer
-            If SemFindTaskNodeByName(ps, wanted, taskKind, taskNode, ambiguous) <> 0 Then Return 1
-        End If
+        ' Resolve names against the effective table below.
     Case Else
         errText = "semantic: TRIGGER target must be a name or constant SLOT id"
         Return 0
     End Select
 
-    Dim binding As Integer = -1
+    ' R2 H-005: the last preceding entry for each ID replaces the entire
+    ' binding, including its alias and ON/OFF state. Zero means absent.
+    Dim live(0 To 255) As Integer
+    Dim hadTarget As Integer = 0
+    Dim directTask As Integer = 0
+    If explicitSlot = 0 Then
+        Dim taskKind As String, taskNode As Integer, ambiguous As Integer
+        directTask = SemFindTaskNodeByName(ps, wanted, taskKind, taskNode, ambiguous)
+    End If
     For i As Integer = 0 To stmt - 1
         If ps.ast.nodes(i).kindId <> UXB_AST_KIND_SLOT_BIND_ENTRY Then Continue For
         Dim tableNode As Integer = ps.ast.nodes(i).parent
         If tableNode < 0 Then Continue For
         If ps.ast.nodes(tableNode).parent <> ps.ast.nodes(stmt).parent Then Continue For
+        Dim idIdx As Integer = SemSlotEntryChildByRole(ps, i, "SLOT_ID")
+        Dim dst As Integer = SemSlotEntryChildByRole(ps, i, "TARGET")
+        If idIdx < 0 OrElse dst < 0 Then Continue For
+        Dim slotId As Integer = Val(ps.ast.nodes(idIdx).value)
+        If slotId < 0 OrElse slotId > 255 Then Continue For
+        live(slotId) = i + 1
+        If UCase(ps.ast.nodes(dst).value) = wanted Then hadTarget = 1
+    Next i
+
+    Dim binding As Integer = -1
+    For slotId As Integer = 0 To 255
+        Dim entry As Integer = live(slotId) - 1
+        If entry < 0 Then Continue For
+        If directTask Then
+            Dim dst As Integer = SemSlotEntryChildByRole(ps, entry, "TARGET")
+            If UCase(ps.ast.nodes(dst).value) = wanted Then Return 1
+            Continue For
+        End If
         If byNumber Then
-            Dim idIdx As Integer = SemSlotEntryChildByRole(ps, i, "SLOT_ID")
-            If idIdx < 0 Then Continue For
-            If Val(ps.ast.nodes(idIdx).value) <> Val(wanted) Then Continue For
+            If slotId <> Val(wanted) Then Continue For
         Else
-            If UCase(ps.ast.nodes(i).value) <> wanted Then Continue For
+            If explicitSlot = 0 AndAlso ps.ast.nodes(stmt).value <> "TASK" Then Return 1
+            If UCase(ps.ast.nodes(entry).value) <> wanted Then Continue For
         End If
         If binding >= 0 Then
             errText = "semantic: ambiguous TRIGGER SLOT: " & wanted
             Return 0
         End If
-        binding = i
-    Next i
+        binding = entry
+    Next slotId
+    If directTask AndAlso hadTarget Then
+        errText = "semantic: TRIGGER target replaced: " & wanted
+        Return 0
+    End If
     If binding < 0 Then
         If explicitSlot = 0 Then Return 1
         errText = "semantic: TRIGGER SLOT not registered: " & wanted
         Return 0
     End If
     Dim bound As Integer = SemSlotEntryChildByRole(ps, binding, "TARGET")
-    If bound < 0 Then
-        errText = "semantic: missing SLOT target"
-        Return 0
-    End If
-    ' Existing backends key enabled state by task. Do not collapse distinct
-    ' bindings into one task when their runtime state could differ.
-    Dim bindingId As Integer = SemSlotEntryChildByRole(ps, binding, "SLOT_ID")
-    If bindingId < 0 Then
-        errText = "semantic: missing SLOT id"
-        Return 0
-    End If
+    ' The current runtimes store enabled state per target, not per ID.
     Dim targetKey As String = UCase(ps.ast.nodes(bound).value)
-    For i As Integer = 0 To stmt - 1
-        If i = binding OrElse ps.ast.nodes(i).kindId <> UXB_AST_KIND_SLOT_BIND_ENTRY Then Continue For
-        Dim otherTarget As Integer = SemSlotEntryChildByRole(ps, i, "TARGET")
-        Dim otherId As Integer = SemSlotEntryChildByRole(ps, i, "SLOT_ID")
-        If otherTarget < 0 OrElse otherId < 0 Then Continue For
-        If UCase(ps.ast.nodes(otherTarget).value) = targetKey OrElse _
-           Val(ps.ast.nodes(otherId).value) = Val(ps.ast.nodes(bindingId).value) Then
+    For slotId As Integer = 0 To 255
+        Dim entry As Integer = live(slotId) - 1
+        If entry < 0 OrElse entry = binding Then Continue For
+        Dim otherTarget As Integer = SemSlotEntryChildByRole(ps, entry, "TARGET")
+        If UCase(ps.ast.nodes(otherTarget).value) = targetKey Then
             errText = "semantic: TRIGGER SLOT requires a unique target and id: " & wanted
             Return 0
         End If
-    Next i
+    Next slotId
     With ps.ast.nodes(refIdx)
         .kindId = ps.ast.nodes(bound).kindId
         .kindSpelling = ps.ast.nodes(bound).kindSpelling

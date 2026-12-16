@@ -6,6 +6,13 @@ import argparse, csv, json, os, subprocess, sys, time
 from pathlib import Path
 
 
+LINUX_SOURCES = {
+    "adim08/positive/adim08_call_dll.bas": "platform/linux/wait.bas",
+    "adim15/positive/adim15_call_dll_beep.bas": "platform/linux/bell.bas",
+    "adim36_full_surface/positive/32_winapi_messagebox_decl.bas": "platform/linux/api.bas",
+}
+
+
 def q(s: str) -> str:
     return '"' + s.replace('"', '\\"') + '"'
 
@@ -102,6 +109,9 @@ def main():
     ap.add_argument("--timeout", type=int, default=30)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--include-target-gates", action="store_true")
+    ap.add_argument("--host-profile", choices=("linux", "original"),
+                    default="linux" if sys.platform.startswith("linux") else "original",
+                    help="Linux için yerel .so örnekleri veya özgün kaynaklar")
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -117,7 +127,8 @@ def main():
 
     for rec in active:
         rel = rec["new_path"]
-        src = tests_dir / rel
+        effective = LINUX_SOURCES.get(rel, rel) if args.host_profile == "linux" else rel
+        src = tests_dir / effective
         if not src.exists():
             rows.append({"source": rel, "phase": "ALL", "polarity": rec.get("polarity", ""), "rc": 127, "status": "FAIL_MISSING_SOURCE", "duration_sec": 0, "log": "", "note": "source missing"})
             failed += 1; total += 1
@@ -161,7 +172,7 @@ def main():
                 "status": status,
                 "duration_sec": f"{dur:.3f}",
                 "log": str(case_dir.relative_to(root)),
-                "note": note,
+                "note": note if effective == rel else f"{effective} {note}".strip(),
             })
         if args.limit and total >= args.limit:
             break
@@ -176,6 +187,7 @@ def main():
         "schema": "uxb-xtestx-run-summary-1",
         "uxb": str(uxb),
         "tests": str(tests_dir),
+        "host_profile": args.host_profile,
         "report_dir": str(report_dir),
         "total_steps": total,
         "pass_count": passed,
