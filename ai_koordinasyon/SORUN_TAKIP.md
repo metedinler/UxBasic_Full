@@ -11750,3 +11750,17 @@ LEN(values(1)) için 3 döndürüyordu. Artık yalnızca indissiz dizide
 eleman sayısı alınır. binary_text gömülü sıfırdan sonraki baytı da
 denetler. tests/r2_len_array altındaki dört olumlu örnek AST ve MIR'de
 3, 6, 5, 5 döndürdü. İki motor geçersiz BOGUS seçicisini reddetti.
+
+### KAPSAM-033 — S-229 AST-x64 kayıt parametreleri (sabit depolama çözüldü)
+
+Ortak semantik katman BYREF kayıtları _UXB_RP_ alan parametrelerine
+ayırıyor. AST-x64 bu aşamadan sonra FIELD_EXPR argümanını reddediyordu.
+Artık mevcut alan adresi çözümleyicisini kullanıyor ve alan genişliğiyle
+metin türünü denetliyor. B1M geri yazma sırası korunuyor. repeated.uxb
+örneğinde ikinci kopya başlangıç değerini okuyor ve en son geri yazılıyor.
+
+tests/byref_record içindeki iki örnek ve tests/claude_kayit içindeki beş
+s229 örneği AST, MIR, JS, WASM, AST-x64 ve MIR-x64 üzerinde 42/42 geçti.
+İki x64 yolu Wine üzerinde sınandı. s229b, s229d ve s229e için AST-x64
+test listesine eklendi. Dinamik REDIM kayıt dizileri AST-x64 genel
+denetiminde hâlâ reddediliyor. Bu sonuçlar o kısıtı kaldırmıyor.

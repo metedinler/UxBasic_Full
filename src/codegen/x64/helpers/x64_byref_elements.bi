@@ -5,10 +5,35 @@ Type X64ByRefElement
     scratch As String
 End Type
 
-Private Function X64EmitByRefArgumentAddress(ByRef ps As ParseState, ByVal argNode As Integer, ByRef item As X64ByRefElement, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+Private Function X64EmitByRefArgumentAddress(ByRef ps As ParseState, ByVal argNode As Integer, ByRef paramType As String, ByRef item As X64ByRefElement, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
     Select Case ps.ast.nodes(argNode).kindNormalizedId
     Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER
         Return X64EmitAddrOfVar(cg, Trim(ps.ast.nodes(argNode).value), errText)
+    Case UXB_AST_KIND_FIELD_EXPR
+        ' S-229 lowers record arguments to scalar fields. Only stage fields
+        ' whose storage stays at the same address throughout the call.
+        Dim root As Integer = argNode
+        Do While root >= 0 AndAlso ps.ast.nodes(root).kindNormalizedId = UXB_AST_KIND_FIELD_EXPR
+            root = ps.ast.nodes(root).left
+        Loop
+        Dim rootName As String, subscript As Integer, strideBytes As Integer
+        If root < 0 Then
+            errText = "AST-x64: missing BYREF field base"
+            Return 0
+        End If
+        If X64TryExtractIndexedTarget(ps, root, rootName, subscript) <> 0 Then
+            If X64SdaKind(ps, rootName) <> 0 OrElse X64ParamArrayElemBytes(cg, rootName, strideBytes) <> 0 Then
+                errText = "AST-x64: BYREF field of resizable array unsupported (S-167-L)"
+                Return 0
+            End If
+        End If
+        Dim fieldType As String, fieldSize As Integer
+        If X64EmitAddrOfFieldExpr(ps, argNode, cg, fieldType, fieldSize, errText) = 0 Then Return 0
+        If fieldSize <> X64ByRefValueBytes(paramType) OrElse X64TypeNameIsStringLike(fieldType) <> X64TypeNameIsStringLike(paramType) Then
+            errText = "AST-x64: incompatible BYREF field storage"
+            Return 0
+        End If
+        Return 1
     End Select
 
     ' Resolve storage before emitting the index. Never evaluate it again on
