@@ -11609,3 +11609,23 @@ JS ve WASM üreteçlerinin ortak Python bağımlılığı eksikti. Yeniden
 uygulanan modül --check ile üretilen gövdeyi kaynakla karşılaştırır.
 Eski özet biçimini taşıyan aynı gövdeleri kabul eder. Eski biçimdeki
 gövde değişirse üzerine yazmadan önce farkı incelemek ve --force kullanmak gerekir.
+
+## KAPSAM-023 — R2-D035 ROUND kiplerinin tekilleştirilmesi (doğrulandı)
+
+src/mir/mir_round_mode.bi bağlamsal kip adlarını, 0–4 kimliklerini ve
+MIR çağrı adlarını eşler. Parser artık kip adını iki kez taramıyor.
+WASM sayısal çağrı numaraları 26–30 korundu. tests/numeric_services/round_len
+örneğinde CEIL sayısal 30, LEN ise __uxb_str_op üzerinden 3 kullanıyor.
+tests/r2_round altındaki iki örnek, s_d035_round_all_engines ve round_len
+AST, MIR, JS, WASM ve Wine altında iki Windows x64 yolunda 24/24 geçti.
+negative_text AST ve MIR'de çıkış kodu 1 ve beklenen tür tanısını verdi.
+
+## KAPSAM-024 — S-167 WASM BYREF görünürlüğü (açık)
+
+tests/routine_scope üzerinde AST, MIR, JS ve WASM toplam 14/16 geçti.
+WASM byref_alias_basic çıktısı 1/5/5/1, beklenen 5/9/9/11.
+byref_cases içinde global g ve s değerleri çağrı sırasında eski kaldı.
+wasm_typed_instructions.fbs içindeki çağrı sonrası geri yazma, aynı hücreyi
+paylaşan parametreler ve global erişimler için yetersiz. Beklenen sonuçlar
+korundu. İki x64 yolunda byref_alias_basic ve byref_with_local_shadow
+yeniden geçti. Eski AST-x64 açık kaydı için üstteki kapanış geçerlidir.

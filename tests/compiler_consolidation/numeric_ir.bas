@@ -1,3 +1,4 @@
+#include once "src/mir/mir_round_mode.bi"
 #include once "src/mir/mir_file_service.bi"
 #include once "src/mir/mir_print_service.bi"
 #include once "src/parser/ast.fbs"
@@ -186,4 +187,13 @@ If UXBMIRFileService("FILE_PRINT_BEGIN") <> 58 Then End 98
 If UXBMIRFileService("FILE_PRINT_ITEM") <> 59 Then End 99
 If UXBMIRFileService("FILE_PRINT_END") <> 60 Then End 100
 If UXBMIRFileService("OPEN_USER") <> 0 Then End 101
+For modeIdx As Integer = 0 To 4
+    Dim roundName As String = UXBRoundTarget(modeIdx)
+    If UXBRoundModeId(roundName) <> modeIdx Then End 102
+    If UXBRoundModeId(Mid(roundName, 7), 1) <> modeIdx Then End 103
+Next
+If UXBRoundModeId("ROUND") <> UXB_ROUND_EVEN Then End 104
+If UXBRoundModeId("ROUND_USER") <> UXB_ROUND_UNKNOWN Then End 105
+If UXBRoundModeId("ROUND_EVEN", 1) <> UXB_ROUND_UNKNOWN Then End 106
+If UXBRoundModeId("CEIL") <> UXB_ROUND_UNKNOWN Then End 107
 Print "PASS numeric IR"
