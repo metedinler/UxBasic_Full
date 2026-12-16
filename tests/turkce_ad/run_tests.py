@@ -66,6 +66,11 @@ def main():
             expected = test_root / 'expected' / source.stem
             output_file = expected.with_suffix('.txt')
             case = {'output': output_file.read_text(encoding='utf-8-sig').strip().replace('\r', '') if output_file.exists() else ''}
+            error_file = expected.with_suffix(".err.txt")
+            if error_file.is_file():
+                case["error"] = error_file.read_text(encoding="utf-8-sig").strip()
+                if not case["error"]:
+                    raise ValueError(f"Empty diagnostic expectation in {error_file}")
             # File lengths differ when PRINT writes LF on Linux and CRLF on Windows.
             linux_output = expected.with_suffix('.linux.txt')
             if sys.platform.startswith('linux') and linux_output.exists():

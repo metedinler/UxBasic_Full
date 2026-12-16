@@ -12323,3 +12323,25 @@ tests/elf_stack/sixteen.uxb 1496, sixteen_ref.uxb son BYREF parametresine yazdı
 Normal CALL işlemleri için tek tek argüman seçen iki liste kaldırıldı. FUNCTION ve SUB aynı MIRAppendCall yolunu kullanıyor. Etiketler, türler, BYREF bildirimleri, doğrulayıcı ve Linux ELF64 yordam dizileri çağrı uzunluğunu izliyor. İlk sekiz alan kayıt içinde. Ek alanlarda ad, bildirilen tür, sayısal tür kimliği ve tür yazımı birlikte saklanıyor. FreeBASIC Linux x64 üzerinde SizeOf(MIRIRInstruction) 1760 bayttan 1112 bayta indi. Ayrı dizilerin ve dizgilerin içeriği bu ölçüme dahil değil.
 
 tests/long_calls altında 17, 24, 33, 64 ve 100 argümanla ağırlıklı toplam ve son BYREF parametresine yazma sınandı. Beklenen toplam n(n+1)(2n+1)/6. AST, MIR, JS, WASM, Windows x64 (Wine üzerinden AST ve MIR üretimi) ve Linux ELF64 sonuçları eşleşti. 100 bir test noktasıdır. ABI10, METHOD_CALL ve TASK kendilerine ait sözleşmeleri korur. tests/compiler_consolidation/numeric_ir.bas uzun kayıt kopyasında kaynak değişince hedefin etkilenmediğini denetler.
+
+### KAPSAM-093 — Uzun metot çağrıları (çözüldü)
+
+Önceden 13. argüman ile MIR oluşturma duruyordu. Normal, statik ve sanal metotlar dört alanlık başlıkla birlikte MIRAppendCall üzerinden aktarılıyor. Metot seçimi sayısal işlem kimliği kullanıyor. tests/long_methods altındaki örnekler son BYREF argümanı, dizi elemanlarını, 17 ayrı geri yazmayı ve farklı uzunluklarda ardışık çağrıları kapsıyor.
+
+### KAPSAM-094 — WASM sanal çağrıda eksik argümanlar (çözüldü)
+
+Alıcı ve seçici 16 host alanının ikisini kullanıyordu. 33 tamsayının ağırlıklı toplamı 12529 yerine 1015 oluyordu. 98 numaralı host işlemi kalan değerleri en çok 14'erli gruplar halinde taşıyor. 94 numaralı işlem ek diziyi çağrıdan önce devralıp sıfırlıyor. Yeni uzun çağrılar için üretilen WASM ve JS köprüsü birlikte güncellenmeli. Mevcut F64 taşıyıcısının geniş tamsayı hassasiyeti bu çalışmanın dışında.
+
+### KAPSAM-095 — TRIGGER argüman sınırı (çözüldü)
+
+R1 kısa karar 116 kapsamında EVENT, THREAD, PARALEL ve PIPE çağrıları için 15 argüman sınırı kaldırıldı. Parametresiz EVENT sıfır yükünü koruyor. PIPE görev sonucunu TASKOUT üzerinden döndürüyor. tests/long_triggers ve tests/long_methods toplam 10 programla AST, MIR, JS, WASM ve Wine üzerinde iki x64 üretim yolunda 60/60 geçti. Bu sonuç Linux ELF64 nesne veya görev desteğini göstermiyor.
+
+### KAPSAM-096 — S-014 ve FFI tanı akışı (çözüldü)
+
+R2 geçişine göre 10_print_module_call_items.uxb artık uxcollections.uxbh kullanıyor. PRINT ortasında FFI denetim iletisi programın çıktısını bölüyordu. FFI bilgileri ve uyarıları stderr üzerinden veriliyor, günlük ve politika kararları korunuyor. Linux x64 tanısı SYSV-AMD64 gösteriyor. Test koşucusu expected/*.err.txt içeriğini ve başarısız çıkış kodunu beraber denetliyor. Paket yeniden açılarak 42/42 görev testi geçti.
+
+### KAPSAM-097 — uxcollections Linux uyumluluğu ve bellek yönetimi (çözüldü)
+
+GLib 2 tabanlı libuxcollections.so, uxffi POSIX eşlemesi, C başlığı ve iş parçacığına özel metin tamponları güncellendi. Grafik ve veri çerçevesi sorguları ilgili .so dosyasını yüklemeyi deniyor. ListExtend kaynağın başlangıç uzunluğunu kullanıyor. NodeFree alt ağacın metin ve tutamaçlarını da serbest bırakıyor. Silinen alt ağacın tutamaçları tekrar kullanılmamalı.
+
+linux/check_uxcollections.py başlıktaki 211 işlevi çağırdı. C sınaması adres, sızıntı ve tanımsız davranış denetimlerinde geçti. Bu sayı uXBasic sarmalayıcılarının tüm kullanım biçimlerini kapsamıyor.

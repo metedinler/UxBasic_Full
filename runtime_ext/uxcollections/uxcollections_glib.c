@@ -12,8 +12,11 @@
 #if defined(_WIN32)
 #include <windows.h>
 #define UX_EXPORT __declspec(dllexport)
+#define UXC_THREAD_LOCAL __declspec(thread)
 #else
 #define UX_EXPORT
+#define UXC_THREAD_LOCAL _Thread_local
+#include <dlfcn.h>
 #endif
 
 typedef enum { UXV_NULL=0, UXV_I64=1, UXV_F64=2, UXV_STR=3, UXV_PTR=4 } UXVKind;
@@ -110,7 +113,7 @@ UX_EXPORT double uxc_list_stderr(void* h){ GPtrArray* a=as_list(h); guint n=a?a-
 UX_EXPORT double uxc_list_mode(void* h){ GPtrArray* a=as_list(h); if(!a||a->len==0) return 0; guint n=a->len,i,j; double bestVal=0; guint bestCount=0; for(i=0;i<n;i++){ double v=val_num((UXValue*)g_ptr_array_index(a,i)); guint count=0; for(j=0;j<n;j++){ if(val_num((UXValue*)g_ptr_array_index(a,j))==v) count++; } if(count>bestCount){ bestCount=count; bestVal=v; } } return bestVal; }
 
 // ---------- LIST: text ----------
-UX_EXPORT const char* uxc_list_join(void* h, const char* sep){ GPtrArray* a=as_list(h); static __declspec(thread) char buf[8192]; buf[0]=0; if(!a) return buf; GString* gs=g_string_new(""); guint i; for(i=0;i<a->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(a,i); if(i>0) g_string_append(gs,sep?sep:""); if(v->kind==UXV_STR&&v->str) g_string_append(gs,v->str); else if(v->kind==UXV_I64){ char tmp[32]; snprintf(tmp,sizeof(tmp),"%lld",(long long)v->i64); g_string_append(gs,tmp); } else if(v->kind==UXV_F64){ char tmp[64]; snprintf(tmp,sizeof(tmp),"%g",v->f64); g_string_append(gs,tmp); } } strncpy(buf,gs->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; g_string_free(gs,TRUE); return buf; }
+UX_EXPORT const char* uxc_list_join(void* h, const char* sep){ GPtrArray* a=as_list(h); static UXC_THREAD_LOCAL char buf[8192]; buf[0]=0; if(!a) return buf; GString* gs=g_string_new(""); guint i; for(i=0;i<a->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(a,i); if(i>0) g_string_append(gs,sep?sep:""); if(v->kind==UXV_STR&&v->str) g_string_append(gs,v->str); else if(v->kind==UXV_I64){ char tmp[32]; snprintf(tmp,sizeof(tmp),"%lld",(long long)v->i64); g_string_append(gs,tmp); } else if(v->kind==UXV_F64){ char tmp[64]; snprintf(tmp,sizeof(tmp),"%g",v->f64); g_string_append(gs,tmp); } } strncpy(buf,gs->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; g_string_free(gs,TRUE); return buf; }
 UX_EXPORT void* uxc_list_split_to_list(const char* text, const char* sep){ GPtrArray* dst=g_ptr_array_new_with_free_func(val_free); if(text){ gchar** parts=g_strsplit(text,(sep&&sep[0])?sep:" ",-1); int i; for(i=0;parts[i]!=NULL;i++) g_ptr_array_add(dst,val_new_str(parts[i])); g_strfreev(parts); } return coll_new(C_LIST,dst); }
 static void* uxc_list_map_str(void* h, void (*xform)(char*)){ GPtrArray* src=as_list(h); GPtrArray* dst=g_ptr_array_new_with_free_func(val_free); if(src){ guint i; for(i=0;i<src->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(src,i); const char* s=(v->kind==UXV_STR&&v->str)?v->str:""; char* copy=g_strdup(s); if(xform) xform(copy); g_ptr_array_add(dst,val_new_str(copy)); g_free(copy); } } return coll_new(C_LIST,dst); }
 static void uxc_xform_upper(char* s){ for(;*s;s++) *s=(char)toupper((unsigned char)*s); }
@@ -136,7 +139,7 @@ UX_EXPORT int64_t uxc_list_count_value_i64(void* h, int64_t x){ GPtrArray* a=as_
 UX_EXPORT int64_t uxc_list_count_value_f64(void* h, double x){ GPtrArray* a=as_list(h); if(!a) return 0; int64_t c=0; guint i; for(i=0;i<a->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(a,i); if(v->kind==UXV_F64&&v->f64==x) c++; } return c; }
 UX_EXPORT int64_t uxc_list_count_value_str(void* h, const char* s){ GPtrArray* a=as_list(h); if(!a) return 0; int64_t c=0; guint i; for(i=0;i<a->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(a,i); if(v->kind==UXV_STR&&g_strcmp0(v->str,s)==0) c++; } return c; }
 UX_EXPORT void* uxc_list_slice(void* h, int64_t start, int64_t end){ GPtrArray* src=as_list(h); GPtrArray* dst=g_ptr_array_new_with_free_func(val_free); if(src){ int64_t n=(int64_t)src->len; if(start<0) start=0; if(end>n) end=n; int64_t i; for(i=start;i<end;i++) g_ptr_array_add(dst,val_clone((UXValue*)g_ptr_array_index(src,(guint)i))); } return coll_new(C_LIST,dst); }
-UX_EXPORT void uxc_list_extend(void* dstH, void* srcH){ GPtrArray* dst=as_list(dstH); GPtrArray* src=as_list(srcH); if(!dst||!src) return; guint i; for(i=0;i<src->len;i++) g_ptr_array_add(dst,val_clone((UXValue*)g_ptr_array_index(src,i))); }
+UX_EXPORT void uxc_list_extend(void* dstH, void* srcH){ GPtrArray* dst=as_list(dstH); GPtrArray* src=as_list(srcH); if(!dst||!src) return; const guint count=src->len; guint i; for(i=0;i<count;i++) g_ptr_array_add(dst,val_clone((UXValue*)g_ptr_array_index(src,i))); }
 UX_EXPORT int uxc_list_insert_at_i64(void* h, int64_t idx, int64_t x){ GPtrArray* a=as_list(h); if(!a||idx<0||idx>(int64_t)a->len) return 0; g_ptr_array_insert(a,(gint)idx,val_new_i64(x)); return 1; }
 UX_EXPORT int uxc_list_insert_at_f64(void* h, int64_t idx, double x){ GPtrArray* a=as_list(h); if(!a||idx<0||idx>(int64_t)a->len) return 0; g_ptr_array_insert(a,(gint)idx,val_new_f64(x)); return 1; }
 UX_EXPORT int uxc_list_insert_at_str(void* h, int64_t idx, const char* s){ GPtrArray* a=as_list(h); if(!a||idx<0||idx>(int64_t)a->len) return 0; g_ptr_array_insert(a,(gint)idx,val_new_str(s)); return 1; }
@@ -159,14 +162,14 @@ UX_EXPORT double uxc_stack_pop_f64(void* h){ GQueue* q=as_queue_kind(h,C_STACK);
 UX_EXPORT void uxc_stack_push_i64(void* h,int64_t x){ GQueue* q=as_queue_kind(h,C_STACK); if(q) g_queue_push_head(q,val_new_i64(x)); }
 UX_EXPORT int64_t uxc_stack_pop_i64(void* h){ GQueue* q=as_queue_kind(h,C_STACK); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_pop_head(q); int64_t r=(v->kind==UXV_I64)?v->i64:(int64_t)v->f64; val_free(v); return r; }
 UX_EXPORT void uxc_stack_push_str(void* h,const char* s){ GQueue* q=as_queue_kind(h,C_STACK); if(q) g_queue_push_head(q,val_new_str(s)); }
-UX_EXPORT const char* uxc_stack_pop_str(void* h){ GQueue* q=as_queue_kind(h,C_STACK); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_head(q); static __declspec(thread) char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
+UX_EXPORT const char* uxc_stack_pop_str(void* h){ GQueue* q=as_queue_kind(h,C_STACK); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_head(q); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
 UX_EXPORT int uxc_stack_peek_kind(void* h){ GQueue* q=as_queue_kind(h,C_STACK); if(!q||g_queue_is_empty(q)) return UXV_NULL; UXValue* v=(UXValue*)g_queue_peek_head(q); return v?v->kind:UXV_NULL; }
 UX_EXPORT void uxc_queue_push_f64(void* h,double x){ GQueue* q=as_queue_kind(h,C_QUEUE); if(q) g_queue_push_tail(q,val_new_f64(x)); }
 UX_EXPORT double uxc_queue_pop_f64(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_pop_head(q); double r=(v->kind==UXV_F64)?v->f64:(double)v->i64; val_free(v); return r; }
 UX_EXPORT void uxc_queue_push_i64(void* h,int64_t x){ GQueue* q=as_queue_kind(h,C_QUEUE); if(q) g_queue_push_tail(q,val_new_i64(x)); }
 UX_EXPORT int64_t uxc_queue_pop_i64(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_pop_head(q); int64_t r=(v->kind==UXV_I64)?v->i64:(int64_t)v->f64; val_free(v); return r; }
 UX_EXPORT void uxc_queue_push_str(void* h,const char* s){ GQueue* q=as_queue_kind(h,C_QUEUE); if(q) g_queue_push_tail(q,val_new_str(s)); }
-UX_EXPORT const char* uxc_queue_pop_str(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_head(q); static __declspec(thread) char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
+UX_EXPORT const char* uxc_queue_pop_str(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_head(q); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
 UX_EXPORT int uxc_queue_peek_kind(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return UXV_NULL; UXValue* v=(UXValue*)g_queue_peek_head(q); return v?v->kind:UXV_NULL; }
 UX_EXPORT void uxc_deque_push_front_f64(void* h,double x){ GQueue* q=as_queue_kind(h,C_DEQUE); if(q) g_queue_push_head(q,val_new_f64(x)); }
 UX_EXPORT void uxc_deque_push_back_f64(void* h,double x){ GQueue* q=as_queue_kind(h,C_DEQUE); if(q) g_queue_push_tail(q,val_new_f64(x)); }
@@ -178,24 +181,24 @@ UX_EXPORT int64_t uxc_deque_pop_front_i64(void* h){ GQueue* q=as_queue_kind(h,C_
 UX_EXPORT int64_t uxc_deque_pop_back_i64(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_pop_tail(q); int64_t r=(v->kind==UXV_I64)?v->i64:(int64_t)v->f64; val_free(v); return r; }
 UX_EXPORT void uxc_deque_push_front_str(void* h,const char* s){ GQueue* q=as_queue_kind(h,C_DEQUE); if(q) g_queue_push_head(q,val_new_str(s)); }
 UX_EXPORT void uxc_deque_push_back_str(void* h,const char* s){ GQueue* q=as_queue_kind(h,C_DEQUE); if(q) g_queue_push_tail(q,val_new_str(s)); }
-UX_EXPORT const char* uxc_deque_pop_front_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_head(q); static __declspec(thread) char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
-UX_EXPORT const char* uxc_deque_pop_back_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_tail(q); static __declspec(thread) char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
+UX_EXPORT const char* uxc_deque_pop_front_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_head(q); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
+UX_EXPORT const char* uxc_deque_pop_back_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return ""; UXValue* v=(UXValue*)g_queue_pop_tail(q); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(v->kind==UXV_STR && v->str) { strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } val_free(v); return buf; }
 UX_EXPORT int uxc_deque_peek_front_kind(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return UXV_NULL; UXValue* v=(UXValue*)g_queue_peek_head(q); return v?v->kind:UXV_NULL; }
 UX_EXPORT int uxc_deque_peek_back_kind(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return UXV_NULL; UXValue* v=(UXValue*)g_queue_peek_tail(q); return v?v->kind:UXV_NULL; }
 
 // ---------- STACK/QUEUE/DEQUE: peek by type, empty/clear/clone/contains/toList/pushRange/rotate ----------
 UX_EXPORT int64_t uxc_stack_peek_i64(void* h){ GQueue* q=as_queue_kind(h,C_STACK); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_head(q); return (v->kind==UXV_I64)?v->i64:(int64_t)v->f64; }
 UX_EXPORT double uxc_stack_peek_f64(void* h){ GQueue* q=as_queue_kind(h,C_STACK); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_head(q); return (v->kind==UXV_F64)?v->f64:(double)v->i64; }
-UX_EXPORT const char* uxc_stack_peek_str(void* h){ GQueue* q=as_queue_kind(h,C_STACK); static __declspec(thread) char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_head(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
+UX_EXPORT const char* uxc_stack_peek_str(void* h){ GQueue* q=as_queue_kind(h,C_STACK); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_head(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
 UX_EXPORT int64_t uxc_queue_peek_i64(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_head(q); return (v->kind==UXV_I64)?v->i64:(int64_t)v->f64; }
 UX_EXPORT double uxc_queue_peek_f64(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_head(q); return (v->kind==UXV_F64)?v->f64:(double)v->i64; }
-UX_EXPORT const char* uxc_queue_peek_str(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); static __declspec(thread) char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_head(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
+UX_EXPORT const char* uxc_queue_peek_str(void* h){ GQueue* q=as_queue_kind(h,C_QUEUE); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_head(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
 UX_EXPORT int64_t uxc_deque_peek_front_i64(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_head(q); return (v->kind==UXV_I64)?v->i64:(int64_t)v->f64; }
 UX_EXPORT double uxc_deque_peek_front_f64(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_head(q); return (v->kind==UXV_F64)?v->f64:(double)v->i64; }
-UX_EXPORT const char* uxc_deque_peek_front_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); static __declspec(thread) char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_head(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
+UX_EXPORT const char* uxc_deque_peek_front_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_head(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
 UX_EXPORT int64_t uxc_deque_peek_back_i64(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_tail(q); return (v->kind==UXV_I64)?v->i64:(int64_t)v->f64; }
 UX_EXPORT double uxc_deque_peek_back_f64(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); if(!q||g_queue_is_empty(q)) return 0; UXValue* v=(UXValue*)g_queue_peek_tail(q); return (v->kind==UXV_F64)?v->f64:(double)v->i64; }
-UX_EXPORT const char* uxc_deque_peek_back_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); static __declspec(thread) char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_tail(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
+UX_EXPORT const char* uxc_deque_peek_back_str(void* h){ GQueue* q=as_queue_kind(h,C_DEQUE); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(!q||g_queue_is_empty(q)) return buf; UXValue* v=(UXValue*)g_queue_peek_tail(q); if(v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } return buf; }
 
 UX_EXPORT int uxc_stack_is_empty(void* h){ return uxc_stack_count(h)==0; }
 UX_EXPORT int uxc_queue_is_empty(void* h){ return uxc_queue_count(h)==0; }
@@ -255,13 +258,13 @@ UX_EXPORT void* uxc_dict_keys_as_list(void* h){ UXOrderedHash* t=as_ohash(h,C_DI
 UX_EXPORT void* uxc_dict_values_as_list(void* h){ UXOrderedHash* t=as_ohash(h,C_DICT); GPtrArray* dst=g_ptr_array_new_with_free_func(val_free); if(t){ guint i; for(i=0;i<t->orderedKeys->len;i++){ const char* k=(const char*)g_ptr_array_index(t->orderedKeys,i); UXValue* v=(UXValue*)g_hash_table_lookup(t->table,k); if(v) g_ptr_array_add(dst,val_clone(v)); } } return coll_new(C_LIST,dst); }
 UX_EXPORT int64_t uxc_dict_get_or_default_i64(void* h,const char* k,int64_t defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t) return defVal; UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(!v) return defVal; return v->kind==UXV_I64?v->i64:(int64_t)v->f64; }
 UX_EXPORT double uxc_dict_get_or_default_f64(void* h,const char* k,double defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t) return defVal; UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(!v) return defVal; return v->kind==UXV_F64?v->f64:(double)v->i64; }
-UX_EXPORT const char* uxc_dict_get_or_default_str(void* h,const char* k,const char* defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); static __declspec(thread) char buf[4096]; buf[0]=0; const char* d=defVal?defVal:""; if(!t){ strncpy(buf,d,sizeof(buf)-1); return buf; } UXValue* v=g_hash_table_lookup(t->table,k?k:""); const char* r=(v&&v->kind==UXV_STR&&v->str)?v->str:d; strncpy(buf,r,sizeof(buf)-1); buf[sizeof(buf)-1]=0; return buf; }
+UX_EXPORT const char* uxc_dict_get_or_default_str(void* h,const char* k,const char* defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; const char* d=defVal?defVal:""; if(!t){ strncpy(buf,d,sizeof(buf)-1); return buf; } UXValue* v=g_hash_table_lookup(t->table,k?k:""); const char* r=(v&&v->kind==UXV_STR&&v->str)?v->str:d; strncpy(buf,r,sizeof(buf)-1); buf[sizeof(buf)-1]=0; return buf; }
 UX_EXPORT int64_t uxc_dict_set_default_i64(void* h,const char* k,int64_t defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t) return defVal; UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(v) return v->kind==UXV_I64?v->i64:(int64_t)v->f64; ohash_set(t,k?k:"",val_new_i64(defVal)); return defVal; }
 UX_EXPORT double uxc_dict_set_default_f64(void* h,const char* k,double defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t) return defVal; UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(v) return v->kind==UXV_F64?v->f64:(double)v->i64; ohash_set(t,k?k:"",val_new_f64(defVal)); return defVal; }
-UX_EXPORT const char* uxc_dict_set_default_str(void* h,const char* k,const char* defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); static __declspec(thread) char buf[4096]; buf[0]=0; const char* d=defVal?defVal:""; if(!t){ strncpy(buf,d,sizeof(buf)-1); return buf; } UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(v&&v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; return buf; } ohash_set(t,k?k:"",val_new_str(d)); strncpy(buf,d,sizeof(buf)-1); buf[sizeof(buf)-1]=0; return buf; }
+UX_EXPORT const char* uxc_dict_set_default_str(void* h,const char* k,const char* defVal){ UXOrderedHash* t=as_ohash(h,C_DICT); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; const char* d=defVal?defVal:""; if(!t){ strncpy(buf,d,sizeof(buf)-1); return buf; } UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(v&&v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; return buf; } ohash_set(t,k?k:"",val_new_str(d)); strncpy(buf,d,sizeof(buf)-1); buf[sizeof(buf)-1]=0; return buf; }
 UX_EXPORT int64_t uxc_dict_pop_i64(void* h,const char* k){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t) return 0; UXValue* v=g_hash_table_lookup(t->table,k?k:""); int64_t r=v?(v->kind==UXV_I64?v->i64:(int64_t)v->f64):0; ohash_remove(t,k?k:""); return r; }
 UX_EXPORT double uxc_dict_pop_f64(void* h,const char* k){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t) return 0; UXValue* v=g_hash_table_lookup(t->table,k?k:""); double r=v?(v->kind==UXV_F64?v->f64:(double)v->i64):0; ohash_remove(t,k?k:""); return r; }
-UX_EXPORT const char* uxc_dict_pop_str(void* h,const char* k){ UXOrderedHash* t=as_ohash(h,C_DICT); static __declspec(thread) char buf[4096]; buf[0]=0; if(!t) return buf; UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(v&&v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } ohash_remove(t,k?k:""); return buf; }
+UX_EXPORT const char* uxc_dict_pop_str(void* h,const char* k){ UXOrderedHash* t=as_ohash(h,C_DICT); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(!t) return buf; UXValue* v=g_hash_table_lookup(t->table,k?k:""); if(v&&v->kind==UXV_STR&&v->str){ strncpy(buf,v->str,sizeof(buf)-1); buf[sizeof(buf)-1]=0; } ohash_remove(t,k?k:""); return buf; }
 UX_EXPORT const char* uxc_dict_first_key(void* h){ UXOrderedHash* t=as_ohash(h,C_DICT); const char* k=ohash_key_at(t,0); return k?k:""; }
 UX_EXPORT const char* uxc_dict_last_key(void* h){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t||t->orderedKeys->len==0) return ""; const char* k=ohash_key_at(t,(int64_t)t->orderedKeys->len-1); return k?k:""; }
 UX_EXPORT int uxc_dict_pop_first(void* h){ UXOrderedHash* t=as_ohash(h,C_DICT); if(!t||t->orderedKeys->len==0) return 0; const char* k=ohash_key_at(t,0); return ohash_remove(t,k); }
@@ -298,7 +301,7 @@ UX_EXPORT void* uxc_set_to_list(void* h){ UXOrderedHash* t=as_ohash(h,C_SET); GP
 UX_EXPORT void* uxc_set_clone(void* h){ UXOrderedHash* src=as_ohash(h,C_SET); void* outH=uxc_set_new(); UXOrderedHash* dst=as_ohash(outH,C_SET); if(src){ guint i; for(i=0;i<src->orderedKeys->len;i++) ohash_set(dst,(const char*)g_ptr_array_index(src->orderedKeys,i),NULL); } return outH; }
 UX_EXPORT void uxc_set_add_range(void* h, void* listH){ UXOrderedHash* t=as_ohash(h,C_SET); GPtrArray* src=as_list(listH); if(!t||!src) return; guint i; for(i=0;i<src->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(src,i); const char* s=(v->kind==UXV_STR&&v->str)?v->str:""; ohash_set(t,s,NULL); } }
 UX_EXPORT void uxc_set_remove_range(void* h, void* listH){ UXOrderedHash* t=as_ohash(h,C_SET); GPtrArray* src=as_list(listH); if(!t||!src) return; guint i; for(i=0;i<src->len;i++){ UXValue* v=(UXValue*)g_ptr_array_index(src,i); const char* s=(v->kind==UXV_STR&&v->str)?v->str:""; ohash_remove(t,s); } }
-UX_EXPORT const char* uxc_set_pop(void* h){ UXOrderedHash* t=as_ohash(h,C_SET); static __declspec(thread) char buf[4096]; buf[0]=0; if(!t||t->orderedKeys->len==0) return buf; const char* k=(const char*)g_ptr_array_index(t->orderedKeys,0); strncpy(buf,k,sizeof(buf)-1); buf[sizeof(buf)-1]=0; ohash_remove(t,buf); return buf; }
+UX_EXPORT const char* uxc_set_pop(void* h){ UXOrderedHash* t=as_ohash(h,C_SET); static UXC_THREAD_LOCAL char buf[4096]; buf[0]=0; if(!t||t->orderedKeys->len==0) return buf; const char* k=(const char*)g_ptr_array_index(t->orderedKeys,0); strncpy(buf,k,sizeof(buf)-1); buf[sizeof(buf)-1]=0; ohash_remove(t,buf); return buf; }
 
 // ---------- SORTED TREE ----------
 UX_EXPORT void* uxc_tree_new(void){ return coll_new(C_TREE,g_tree_new_full(str_cmp,NULL,g_free,val_free)); }
@@ -316,14 +319,50 @@ UX_EXPORT int uxc_tree_get_kind(void* h,const char* k){ GTree* t=as_tree(h); UXV
 UX_EXPORT int uxc_tree_remove(void* h,const char* k){ GTree* t=as_tree(h); return t?g_tree_remove(t,k?k:""):0; }
 
 // ---------- N-ARY NODE TREE ----------
-UX_EXPORT void* uxc_node_new_str(const char* s){ GNode* n=g_node_new(val_new_str(s)); return coll_new(C_NODE,n); }
-UX_EXPORT void uxc_node_free(void* h){ UXCollection* c=as_coll(h,C_NODE); if(c){ g_node_destroy((GNode*)c->obj); g_free(c);} }
-UX_EXPORT void* uxc_node_append_child_str(void* h,const char* s){ UXCollection* c=as_coll(h,C_NODE); if(!c) return NULL; GNode* child=g_node_new(val_new_str(s)); g_node_append((GNode*)c->obj,child); return coll_new(C_NODE,child); }
+/* Every GNode owns its public handle and text. Freeing a subtree also
+ * releases descendants for which the caller did not retain a handle. */
+typedef struct { UXCollection handle; char *text; } UXNode;
+UX_EXPORT void* uxc_node_new_str(const char* s){
+    UXNode* entry = g_new0(UXNode,1);
+    entry->handle.kind = C_NODE;
+    entry->handle.obj = g_node_new(entry);
+    entry->text = g_strdup(s ? s : "");
+    return &entry->handle;
+}
+static gboolean release_node(GNode* n, gpointer context){
+    (void)context;
+    UXNode* entry = n->data;
+    g_free(entry->text);
+    g_free(entry);
+    return FALSE;
+}
+UX_EXPORT void uxc_node_free(void* h){
+    UXCollection* c = as_coll(h,C_NODE);
+    if(!c) return;
+    GNode* root = c->obj;
+    g_node_traverse(root,G_POST_ORDER,G_TRAVERSE_ALL,-1,release_node,NULL);
+    g_node_destroy(root);
+}
+UX_EXPORT void* uxc_node_append_child_str(void* h,const char* s){
+    UXCollection* parent = as_coll(h,C_NODE);
+    if(!parent) return NULL;
+    UXCollection* child = uxc_node_new_str(s);
+    g_node_append(parent->obj,child->obj);
+    return child;
+}
 UX_EXPORT int64_t uxc_node_child_count(void* h){ UXCollection* c=as_coll(h,C_NODE); return c?g_node_n_children((GNode*)c->obj):0; }
 UX_EXPORT int64_t uxc_node_depth(void* h){ UXCollection* c=as_coll(h,C_NODE); return c?g_node_depth((GNode*)c->obj):0; }
 UX_EXPORT int64_t uxc_node_max_height(void* h){ UXCollection* c=as_coll(h,C_NODE); return c?g_node_max_height((GNode*)c->obj):0; }
-UX_EXPORT const char* uxc_node_get_str(void* h){ UXCollection* c=as_coll(h,C_NODE); if(!c) return ""; GNode* n=(GNode*)c->obj; UXValue* v=(UXValue*)n->data; return (v&&v->kind==UXV_STR&&v->str)?v->str:""; }
+UX_EXPORT const char* uxc_node_get_str(void* h){
+    UXNode* entry = (UXNode*)as_coll(h,C_NODE);
+    return entry ? entry->text : "";
+}
 
+#if defined(_WIN32)
+#define UX_MODULE(name) #name ".dll"
+#else
+#define UX_MODULE(name) "lib" #name ".so"
+#endif
 // ---------- Separate module availability ----------
 static int runtime_module_available(const char* module_name){
 #if defined(_WIN32)
@@ -332,9 +371,11 @@ static int runtime_module_available(const char* module_name){
     FreeLibrary(module);
     return 1;
 #else
-    (void)module_name;
-    return 0;
+    void* module = dlopen(module_name,RTLD_NOW | RTLD_LOCAL);
+    if(!module) return 0;
+    dlclose(module);
+    return 1;
 #endif
 }
-UX_EXPORT int uxc_graph_backend_available(void){ return runtime_module_available("uxgraph.dll"); }
-UX_EXPORT int uxc_dataframe_backend_available(void){ return runtime_module_available("uxdataframe.dll"); }
+UX_EXPORT int uxc_graph_backend_available(void){ return runtime_module_available(UX_MODULE(uxgraph)); }
+UX_EXPORT int uxc_dataframe_backend_available(void){ return runtime_module_available(UX_MODULE(uxdataframe)); }
