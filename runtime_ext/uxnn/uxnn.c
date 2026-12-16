@@ -32,6 +32,7 @@ typedef struct UxNNNeuron {
 } UxNNNeuron;
 
 typedef struct UxNNLayer {
+    int owned;
     int type;
     int input_dim;
     int output_dim;
@@ -140,7 +141,7 @@ static UxNNLayer* uxnn_alloc_layer(int type, int in, int out, int act) {
 }
 UXNN_API void* uxnn_layer_dense_create(int input_dim, int output_dim, int activation) { return uxnn_alloc_layer(UXNN_LAYER_DENSE,input_dim,output_dim,activation); }
 UXNN_API void* uxnn_layer_activation_create(int dim, int activation) { return uxnn_alloc_layer(UXNN_LAYER_ACTIVATION,dim,dim,activation); }
-UXNN_API void uxnn_layer_free(void* layer) { if(!layer)return; UxNNLayer* l=(UxNNLayer*)layer; free(l->W); free(l->b); free(l->last_input); free(l->last_z); free(l->last_a); free(l); }
+UXNN_API void uxnn_layer_free(void* layer) { if(!layer)return; UxNNLayer* l=(UxNNLayer*)layer; if(l->owned)return; free(l->W); free(l->b); free(l->last_input); free(l->last_z); free(l->last_a); free(l); }
 UXNN_API int uxnn_layer_input_dim(void* layer) { UxNNLayer* l=(UxNNLayer*)layer; return l?l->input_dim:0; }
 UXNN_API int uxnn_layer_output_dim(void* layer) { UxNNLayer* l=(UxNNLayer*)layer; return l?l->output_dim:0; }
 UXNN_API void uxnn_layer_set_weight(void* layer, int out_idx, int in_idx, double v) { UxNNLayer* l=(UxNNLayer*)layer; if(!l||!l->W||out_idx<0||out_idx>=l->output_dim||in_idx<0||in_idx>=l->input_dim)return; l->W[(size_t)out_idx*l->input_dim+in_idx]=v; }
@@ -151,7 +152,7 @@ UXNN_API void uxnn_layer_init(void* layer, int init_kind, double scale) {
     UxNNLayer* l=(UxNNLayer*)layer; if(!l||!l->W) return;
     double r=scale;
     if (r <= 0.0) r = 0.1;
-    if (init_kind == UXNN_INIT_XAVIER) r = sqrt(6.0/(double)(l->input_dim+l->output_dim));
+    if (init_kind == UXNN_INIT_XAVIER) r = sqrt(6.0/((double)l->input_dim+l->output_dim));
     if (init_kind == UXNN_INIT_HE) r = sqrt(6.0/(double)(l->input_dim));
     for (int o=0;o<l->output_dim;o++) for (int i=0;i<l->input_dim;i++) {
         l->W[(size_t)o*l->input_dim+i] = (init_kind==UXNN_INIT_ZEROS) ? 0.0 : uxnn_rand_uniform(-r,r);
@@ -185,15 +186,15 @@ UXNN_API void* uxnn_network_create(void) {
 }
 UXNN_API void uxnn_network_free(void* net) {
     UxNNNetwork* n=(UxNNNetwork*)net; if(!n) return;
-    for(int i=0;i<n->count;i++) uxnn_layer_free(n->layers[i]);
+    for(int i=0;i<n->count;i++) { n->layers[i]->owned=0; uxnn_layer_free(n->layers[i]); }
     free(n->layers); free(n->buf_a); free(n->buf_b); free(n);
 }
 static int uxnn_network_reserve(UxNNNetwork* n,int c){ if(c<=n->cap)return 1; int nc=n->cap*2; if(nc<c)nc=c; UxNNLayer** p=(UxNNLayer**)realloc(n->layers,(size_t)nc*sizeof(UxNNLayer*)); if(!p)return 0; n->layers=p; n->cap=nc; return 1; }
 UXNN_API int uxnn_network_add_layer(void* net, void* layer) {
-    UxNNNetwork* n=(UxNNNetwork*)net; UxNNLayer* l=(UxNNLayer*)layer; if(!n||!l)return 0;
+    UxNNNetwork* n=(UxNNNetwork*)net; UxNNLayer* l=(UxNNLayer*)layer; if(!n||!l||l->owned)return 0;
     if(n->count>0 && n->layers[n->count-1]->output_dim != l->input_dim) return 0;
     if(!uxnn_network_reserve(n,n->count+1)) return 0;
-    n->layers[n->count++]=l; return 1;
+    l->owned=1; n->layers[n->count++]=l; return 1;
 }
 UXNN_API int uxnn_network_layer_count(void* net){UxNNNetwork*n=(UxNNNetwork*)net;return n?n->count:0;}
 UXNN_API int uxnn_network_input_dim(void* net){UxNNNetwork*n=(UxNNNetwork*)net;return (n&&n->count>0)?n->layers[0]->input_dim:0;}
@@ -201,8 +202,12 @@ UXNN_API int uxnn_network_output_dim(void* net){UxNNNetwork*n=(UxNNNetwork*)net;
 static int uxnn_ensure_buffers(UxNNNetwork* n) {
     int maxd=0; for(int i=0;i<n->count;i++){ if(n->layers[i]->input_dim>maxd)maxd=n->layers[i]->input_dim; if(n->layers[i]->output_dim>maxd)maxd=n->layers[i]->output_dim; }
     if(maxd<=n->buf_cap) return 1;
-    double* a=(double*)realloc(n->buf_a,(size_t)maxd*sizeof(double)); double* b=(double*)realloc(n->buf_b,(size_t)maxd*sizeof(double));
-    if(!a||!b) return 0; n->buf_a=a; n->buf_b=b; n->buf_cap=maxd; return 1;
+    double* a=(double*)realloc(n->buf_a,(size_t)maxd*sizeof(double));
+    if(!a) return 0;
+    n->buf_a=a;
+    double* b=(double*)realloc(n->buf_b,(size_t)maxd*sizeof(double));
+    if(!b) return 0;
+    n->buf_b=b; n->buf_cap=maxd; return 1;
 }
 UXNN_API void uxnn_network_forward_ptr(void* net, const double* input, double* output) {
     UxNNNetwork* n=(UxNNNetwork*)net; if(!n||n->count<=0||!input||!output)return;
@@ -216,19 +221,35 @@ UXNN_API void uxnn_network_forward_ptr(void* net, const double* input, double* o
 }
 UXNN_API int uxnn_network_predict_argmax_ptr(void* net, const double* input) {
     UxNNNetwork*n=(UxNNNetwork*)net; if(!n||n->count<=0||!input)return -1;
+    if(!uxnn_ensure_buffers(n))return -1;
     int od=uxnn_network_output_dim(net); double* out=(double*)calloc((size_t)od,sizeof(double)); if(!out)return -1;
     uxnn_network_forward_ptr(net,input,out); int idx=0; for(int i=1;i<od;i++) if(out[i]>out[idx]) idx=i; free(out); return idx;
 }
 UXNN_API double uxnn_network_mse_ptr(void* net, const double* x, const double* y, int sample_count, int input_dim, int output_dim) {
     if(!net||!x||!y||sample_count<=0||input_dim<=0||output_dim<=0)return 0.0;
+    if(input_dim!=uxnn_network_input_dim(net)||output_dim!=uxnn_network_output_dim(net))return 0.0;
+    if(!uxnn_ensure_buffers(net))return 0.0;
     double* out=(double*)calloc((size_t)output_dim,sizeof(double)); if(!out)return 0.0;
     double loss=0.0; for(int s=0;s<sample_count;s++){ uxnn_network_forward_ptr(net,x+(size_t)s*input_dim,out); for(int j=0;j<output_dim;j++){ double e=out[j]-y[(size_t)s*output_dim+j]; loss += e*e; } }
-    free(out); return loss/(double)(sample_count*output_dim);
+    free(out); return loss/((double)sample_count*output_dim);
 }
+/* Convert dL/da to dL/dz in place. Softmax couples all outputs. */
+static void uxnn_backprop_activation(const UxNNLayer* l, double* grad) {
+    if (l->activation == UXNN_ACT_SOFTMAX) {
+        double dot = 0.0;
+        for (int i=0; i<l->output_dim; ++i) dot += grad[i]*l->last_a[i];
+        for (int i=0; i<l->output_dim; ++i) grad[i] = l->last_a[i]*(grad[i]-dot);
+    } else {
+        for (int i=0; i<l->output_dim; ++i)
+            grad[i] *= uxnn_act_deriv_from_z(l->activation, l->last_z[i]);
+    }
+}
+
 UXNN_API double uxnn_network_train_mse_sgd_ptr(void* net, const double* x, const double* y, int sample_count, int input_dim, int output_dim, int epochs, double lr) {
     UxNNNetwork*n=(UxNNNetwork*)net; if(!n||!x||!y||sample_count<=0||epochs<=0||lr<=0.0)return 0.0;
     if(n->count<=0||n->count>4096) return 0.0;
     if(uxnn_network_input_dim(net)!=input_dim || uxnn_network_output_dim(net)!=output_dim) return 0.0;
+    if(!uxnn_ensure_buffers(n))return 0.0;
     double** delta=(double**)calloc((size_t)n->count,sizeof(double*)); if(!delta)return 0.0;
     for(int i=0;i<n->count;i++){ delta[i]=(double*)calloc((size_t)n->layers[i]->output_dim,sizeof(double)); if(!delta[i]){for(int k=0;k<i;k++)free(delta[k]);free(delta);return 0.0;} }
     double* out=(double*)calloc((size_t)output_dim,sizeof(double));
@@ -238,10 +259,17 @@ UXNN_API double uxnn_network_train_mse_sgd_ptr(void* net, const double* x, const
             const double* in=x+(size_t)s*input_dim;
             uxnn_network_forward_ptr(net,in,out);
             UxNNLayer* last=n->layers[n->count-1];
-            for(int j=0;j<last->output_dim;j++){ double e=out[j]-y[(size_t)s*output_dim+j]; delta[n->count-1][j]=2.0*e/(double)output_dim * uxnn_act_deriv_from_z(last->activation,last->last_z[j]); }
+            for(int j=0;j<last->output_dim;j++){ double e=out[j]-y[(size_t)s*output_dim+j]; delta[n->count-1][j]=2.0*e/(double)output_dim; }
+            uxnn_backprop_activation(last,delta[n->count-1]);
             for(int li=n->count-2;li>=0;li--){
                 UxNNLayer* l=n->layers[li]; UxNNLayer* nxt=n->layers[li+1];
-                for(int i=0;i<l->output_dim;i++){ double sum=0.0; if(nxt->W){ for(int j=0;j<nxt->output_dim;j++) sum += nxt->W[(size_t)j*nxt->input_dim+i]*delta[li+1][j]; } delta[li][i]=sum*uxnn_act_deriv_from_z(l->activation,l->last_z[i]); }
+                for(int i=0;i<l->output_dim;i++){
+                    double sum = nxt->W ? 0.0 : delta[li+1][i];
+                    if(nxt->W) for(int j=0;j<nxt->output_dim;j++)
+                        sum += nxt->W[(size_t)j*nxt->input_dim+i]*delta[li+1][j];
+                    delta[li][i]=sum;
+                }
+                uxnn_backprop_activation(l,delta[li]);
             }
             for(int li=0;li<n->count;li++){
                 UxNNLayer* l=n->layers[li]; if(!l->W) continue;

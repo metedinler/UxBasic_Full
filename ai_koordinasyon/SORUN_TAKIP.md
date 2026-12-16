@@ -11958,3 +11958,24 @@ mevcut satır sayısı kadar yer ayrılıyor. NaN bölme oranı reddediliyor.
 KAPSAM-007 açık. uxdataset 34/34 C işlevi ve 34 uXBasic sarmalayıcısı
 AST ve MIR üzerinden sınandı. Linux ctypes çağrı kapsamı 415/846.
 AST çalıştırması varsayılan REPORT_ONLY kipinde yapıldı.
+
+### KAPSAM-053 — uxnn eğitiminde gradyan kaybı ve katman sahipliği (çözüldü)
+
+Ayrı aktivasyonun gradyanı önceki katmana iletiliyor. Softmax için
+çıktılar arası türevler de kullanılıyor. Eşit logit, (0,1) hedef, x=1
+ve 0.5 öğrenme oranında ilk güncelleme hem birleşik hem ayrı katmanda
+(-0.125, 0.125). MSE boyut uyuşmazlığında ileri geçişe girmiyor.
+Ağ aynı katmanı ikinci kez kabul etmiyor. Kısmi tampon büyütme
+başarısızlığında geçerli adresler korunuyor.
+
+### KAPSAM-054 — Linux uxnn tensör köprüsü (çözüldü)
+
+uxtensor.dll için libuxtensor.so C uygulaması derleniyor.
+uxnn 31/31 C işlevi, 33/33 uXBasic sarmalayıcısı sınandı.
+AST ve MIR testinde ReLU üzerinden kayıp 1 değerinden 0.25 değerine indi.
+AST izin listesi bulunmadan REPORT_ONLY kipinde çalıştı.
+KAPSAM-007 açık. Linux ctypes kapsamı 444/890, uxtensor 1/44.
+Paket açılarak 31 ELF denetimi tekrarlandı.
+
+    python3 tests/support/check_numeric_libraries.py linux/out/lib
+    python3 tests/nn_wrappers/check.py linux/run_uxb.sh

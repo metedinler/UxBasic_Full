@@ -35,6 +35,7 @@ UXNN_API void uxnn_layer_forward_ptr(void* layer, const double* input, double* o
 
 UXNN_API void* uxnn_network_create(void);
 UXNN_API void uxnn_network_free(void* net);
+/* Success transfers ownership to net until network_free. On failure ownership is unchanged. */
 UXNN_API int uxnn_network_add_layer(void* net, void* layer);
 UXNN_API int uxnn_network_layer_count(void* net);
 UXNN_API int uxnn_network_input_dim(void* net);

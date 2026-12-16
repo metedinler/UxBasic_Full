@@ -191,3 +191,5 @@ if __name__ == "__main__":
     check_graph(direct)
     from check_uxdataset import check_dataset
     check_dataset(direct)
+    from check_uxnn import check_nn
+    check_nn(direct)

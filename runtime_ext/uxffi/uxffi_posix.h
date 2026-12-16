@@ -31,7 +31,7 @@ static HMODULE LoadLibraryA(const char *name) {
         UXFFI_LIBRARY(uxmath), UXFFI_LIBRARY(uxmathcore), UXFFI_LIBRARY(uxaimath),
         UXFFI_LIBRARY(uxstats), UXFFI_LIBRARY(uxstats2), UXFFI_LIBRARY(uxmatrix),
         UXFFI_LIBRARY(uxdataset), UXFFI_LIBRARY(uxgraph), UXFFI_LIBRARY(uxnn),
-        UXFFI_LIBRARY(uxnn2), UXFFI_LIBRARY(uxnn3), UXFFI_LIBRARY(uxregex),
+        UXFFI_LIBRARY(uxtensor), UXFFI_LIBRARY(uxnn2), UXFFI_LIBRARY(uxnn3), UXFFI_LIBRARY(uxregex),
         UXFFI_LIBRARY(uxcompress), UXFFI_LIBRARY(uxclz), UXFFI_LIBRARY(uxb_bigfp),
         UXFFI_LIBRARY(uxb_fp80), UXFFI_LIBRARY(uxb_fp128)
     };
