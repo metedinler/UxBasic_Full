@@ -11827,3 +11827,25 @@ ctypes üzerinden çağrıldı. Payda C++ ve iç yardımcı sembolleri de içeri
 UNMAPPED bu çalıştırmada ctypes çağrısı görülmediğini gösterir.
 Ayrı uxclz C++ testi geçti. Bu sayım uXBasic sarmalayıcılarının ve
 motorların test kapsamını ölçmez.
+
+### KAPSAM-038 — uxmathcore SET uzunluk kaybı (çözüldü)
+
+Üç elemanlı tamponun ilk elemanına SET uygulandığında uzunluk bire
+düşüyordu. Artık yalnızca mevcut aralığın ötesinde büyütme yapılıyor.
+
+### KAPSAM-039 — uxmathcore 64 bit tam sayı hassasiyeti (çözüldü)
+
+9007199254740993 değeri double dönüşümünde 9007199254740992 oluyordu.
+I64 ve U64 hücrelerinin tam sayı okuma, yazma, ekleme ve doldurma
+yolları 64 bit deseni doğrudan taşıyor. Aynı tip ve iki 64 bit tam
+sayı tipi arasındaki CAST işlemleri de bitleri koruyor.
+
+### KAPSAM-040 — uxmathcore kendine ekleme (çözüldü)
+
+APPEND ile kaynak ve hedef aynı tampon olduğunda kopyalanacak eleman
+sayısı büyümeden önce saklanıyor. Üç elemanı kendine ekleyip altı
+değeri denetleyen C testi ASan ve UBSan ile geçti.
+
+KAPSAM-007 açık. tests/support/check_math_buffers.py ile uxmath 42/42
+ve uxmathcore 66/66 C sembolü çağrıldı. 19 Linux kitaplığında ctypes
+çağrı kapsamı 253/846 oldu. uXBasic motor kapsamı ayrı izleniyor.

@@ -1,6 +1,7 @@
 #include "uxmathcore.h"
 #include <stdlib.h>
 #include <stdint.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
 #include <float.h>
@@ -174,8 +175,11 @@ UXMATHCORE_API int uxmathcore_buffer_append(void* dst, void* src) {
     UxMathBuffer* s = as_buf(src);
     if (!d || !s || d->elem_type != s->elem_type) return UXMC_FAIL;
     int old = d->count;
-    if (!uxmathcore_buffer_resize(d, old + s->count)) return UXMC_FAIL;
-    memcpy(d->data + (size_t)old * d->elem_size, s->data, (size_t)s->count * s->elem_size);
+    /* src may be dst. Preserve the source length across resize. */
+    int added = s->count;
+    if (!added) return UXMC_OK;
+    if (added > INT_MAX - old || !uxmathcore_buffer_resize(d, old + added)) return UXMC_FAIL;
+    memcpy(d->data + (size_t)old * d->elem_size, s->data, (size_t)added * s->elem_size);
     return UXMC_OK;
 }
 
@@ -226,14 +230,14 @@ UXMATHCORE_API int uxmathcore_buffer_get_f64(void* h, int index, double* out_val
 UXMATHCORE_API int uxmathcore_buffer_set_f64(void* h, int index, double value) {
     UxMathBuffer* b = as_buf(h);
     if (!b || index < 0) return UXMC_FAIL;
-    if (!uxmathcore_buffer_resize(b, index + 1)) return UXMC_FAIL;
+    if (index == INT_MAX || (index >= b->count && !uxmathcore_buffer_resize(b, index + 1))) return UXMC_FAIL;
     return set_from_f64_raw(b, index, value);
 }
 UXMATHCORE_API int uxmathcore_buffer_push_f64(void* h, double value) {
     UxMathBuffer* b = as_buf(h);
     if (!b) return UXMC_FAIL;
     int idx = b->count;
-    if (!uxmathcore_buffer_resize(b, idx + 1)) return UXMC_FAIL;
+    if (idx == INT_MAX || !uxmathcore_buffer_resize(b, idx + 1)) return UXMC_FAIL;
     return set_from_f64_raw(b, idx, value);
 }
 UXMATHCORE_API int uxmathcore_buffer_fill_f64(void* h, double value) {
@@ -246,22 +250,62 @@ UXMATHCORE_API int uxmathcore_buffer_fill_f64(void* h, double value) {
 UXMATHCORE_API int uxmathcore_buffer_get_i64(void* h, int index, long long* out_value) {
     UxMathBuffer* b = as_buf(h);
     if (!b || !out_value || index < 0 || index >= b->count) return UXMC_FAIL;
-    *out_value = get_as_i64_raw(b, index);
+    if (b->elem_type == UXMC_TYPE_I64 || b->elem_type == UXMC_TYPE_U64)
+        memcpy(out_value, b->data + (size_t)index * b->elem_size, sizeof(*out_value));
+    else
+        *out_value = get_as_i64_raw(b, index);
     return UXMC_OK;
 }
-UXMATHCORE_API int uxmathcore_buffer_set_i64(void* h, int index, long long value) { return uxmathcore_buffer_set_f64(h, index, (double)value); }
-UXMATHCORE_API int uxmathcore_buffer_push_i64(void* h, long long value) { return uxmathcore_buffer_push_f64(h, (double)value); }
-UXMATHCORE_API int uxmathcore_buffer_fill_i64(void* h, long long value) { return uxmathcore_buffer_fill_f64(h, (double)value); }
+UXMATHCORE_API int uxmathcore_buffer_set_i64(void* h, int index, long long value) {
+    UxMathBuffer* b = as_buf(h);
+    if (!b || index < 0 || index == INT_MAX) return UXMC_FAIL;
+    if (b->elem_type != UXMC_TYPE_I64 && b->elem_type != UXMC_TYPE_U64)
+        return uxmathcore_buffer_set_f64(h, index, (double)value);
+    if (index >= b->count && !uxmathcore_buffer_resize(b, index + 1)) return UXMC_FAIL;
+    memcpy(b->data + (size_t)index * b->elem_size, &value, sizeof(value));
+    return UXMC_OK;
+}
+UXMATHCORE_API int uxmathcore_buffer_push_i64(void* h, long long value) {
+    UxMathBuffer* b = as_buf(h);
+    return b ? uxmathcore_buffer_set_i64(b, b->count, value) : UXMC_FAIL;
+}
+UXMATHCORE_API int uxmathcore_buffer_fill_i64(void* h, long long value) {
+    UxMathBuffer* b = as_buf(h);
+    if (!b) return UXMC_FAIL;
+    for (int i = 0; i < b->count; ++i)
+        if (!uxmathcore_buffer_set_i64(b, i, value)) return UXMC_FAIL;
+    return UXMC_OK;
+}
 
 UXMATHCORE_API int uxmathcore_buffer_get_u64(void* h, int index, unsigned long long* out_value) {
     UxMathBuffer* b = as_buf(h);
     if (!b || !out_value || index < 0 || index >= b->count) return UXMC_FAIL;
-    *out_value = get_as_u64_raw(b, index);
+    if (b->elem_type == UXMC_TYPE_I64 || b->elem_type == UXMC_TYPE_U64)
+        memcpy(out_value, b->data + (size_t)index * b->elem_size, sizeof(*out_value));
+    else
+        *out_value = get_as_u64_raw(b, index);
     return UXMC_OK;
 }
-UXMATHCORE_API int uxmathcore_buffer_set_u64(void* h, int index, unsigned long long value) { return uxmathcore_buffer_set_f64(h, index, (double)value); }
-UXMATHCORE_API int uxmathcore_buffer_push_u64(void* h, unsigned long long value) { return uxmathcore_buffer_push_f64(h, (double)value); }
-UXMATHCORE_API int uxmathcore_buffer_fill_u64(void* h, unsigned long long value) { return uxmathcore_buffer_fill_f64(h, (double)value); }
+UXMATHCORE_API int uxmathcore_buffer_set_u64(void* h, int index, unsigned long long value) {
+    UxMathBuffer* b = as_buf(h);
+    if (!b || index < 0 || index == INT_MAX) return UXMC_FAIL;
+    if (b->elem_type != UXMC_TYPE_I64 && b->elem_type != UXMC_TYPE_U64)
+        return uxmathcore_buffer_set_f64(h, index, (double)value);
+    if (index >= b->count && !uxmathcore_buffer_resize(b, index + 1)) return UXMC_FAIL;
+    memcpy(b->data + (size_t)index * b->elem_size, &value, sizeof(value));
+    return UXMC_OK;
+}
+UXMATHCORE_API int uxmathcore_buffer_push_u64(void* h, unsigned long long value) {
+    UxMathBuffer* b = as_buf(h);
+    return b ? uxmathcore_buffer_set_u64(b, b->count, value) : UXMC_FAIL;
+}
+UXMATHCORE_API int uxmathcore_buffer_fill_u64(void* h, unsigned long long value) {
+    UxMathBuffer* b = as_buf(h);
+    if (!b) return UXMC_FAIL;
+    for (int i = 0; i < b->count; ++i)
+        if (!uxmathcore_buffer_set_u64(b, i, value)) return UXMC_FAIL;
+    return UXMC_OK;
+}
 
 UXMATHCORE_API int uxmathcore_buffer_get_byte(void* h, int index, unsigned char* out_value) {
     UxMathBuffer* b = as_buf(h);
@@ -288,9 +332,15 @@ UXMATHCORE_API int uxmathcore_buffer_copy_to_ptr(void* h, void* dst, int elem_co
 UXMATHCORE_API int uxmathcore_buffer_cast(void* src, int dst_type, void** out_handle) {
     UxMathBuffer* s = as_buf(src);
     if (!s || !out_handle || !valid_type(dst_type)) return UXMC_FAIL;
+    if (dst_type == s->elem_type) return uxmathcore_buffer_clone(src, out_handle);
     UxMathBuffer* d = (UxMathBuffer*)uxmathcore_buffer_create(dst_type, s->count);
     if (!d) return UXMC_FAIL;
-    for (int i = 0; i < s->count; ++i) set_from_f64_raw(d, i, get_as_f64_raw(s, i));
+    if ((s->elem_type == UXMC_TYPE_I64 && dst_type == UXMC_TYPE_U64) ||
+        (s->elem_type == UXMC_TYPE_U64 && dst_type == UXMC_TYPE_I64)) {
+        if (s->count) memcpy(d->data, s->data, (size_t)s->count * s->elem_size);
+    } else {
+        for (int i = 0; i < s->count; ++i) set_from_f64_raw(d, i, get_as_f64_raw(s, i));
+    }
     *out_handle = d;
     return UXMC_OK;
 }
