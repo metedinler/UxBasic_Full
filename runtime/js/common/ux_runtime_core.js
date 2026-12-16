@@ -1029,6 +1029,167 @@
     },
   };
 
+  // Node fallback for the MIR file ABI. Explicit host adapters retain priority.
+  const fileIds = new Map([
+    ["OPEN", 50], ["CLOSE", 51], ["GET", 52], ["PUT", 53], ["SEEK", 54],
+    ["EOF", 55], ["LOF", 56], ["INPUTF", 57], ["FILE_PRINT_BEGIN", 58],
+    ["FILE_PRINT_ITEM", 59], ["FILE_PRINT_END", 60]
+  ]);
+  let fileFs;
+  const files = new Map();
+  const filePrint = [];
+  const fileInteger = (value, label, minimum = 0) => {
+    if (!Number.isSafeInteger(value) || value < minimum) throw new Error('UXB_JS_FILE_ARGUMENT: ' + label);
+    return value;
+  };
+  const fileChannel = value => {
+    const channel = fileInteger(value, 'channel must be in 1..255', 1);
+    if (channel > 255) throw new Error('UXB_JS_FILE_CHANNEL_RANGE: ' + channel);
+    return channel;
+  };
+  const fileState = channel => {
+    channel = fileChannel(channel);
+    const file = files.get(channel);
+    if (!file) throw new Error('UXB_JS_FILE_NOT_OPEN: ' + channel);
+    return file;
+  };
+  const fileCloseAll = () => {
+    let failure;
+    for (const [channel, file] of files) {
+      try { fileFs.closeSync(file.fd); } catch (error) { failure ??= error; }
+      files.delete(channel);
+    }
+    filePrint.length = 0;
+    if (failure) throw failure;
+  };
+  const fileWrite = (file, bytes) => {
+    if (!file.writable) throw new Error('UXB_JS_FILE_NOT_WRITABLE');
+    let done = 0;
+    while (done < bytes.length) {
+      const count = fileFs.writeSync(file.fd, bytes, done, bytes.length - done, file.position);
+      if (count <= 0) throw new Error('UXB_JS_FILE_SHORT_WRITE');
+      done += count;
+      file.position += count;
+    }
+    if (file.mode === 'APPEND') file.position = fileFs.fstatSync(file.fd).size;
+  };
+  const filePosition = (file, position) => {
+    position = fileInteger(position, 'position must be at least 1', 1);
+    const offset = (position - 1) * (file.mode === 'RANDOM' ? file.recordLength : 1);
+    fileInteger(offset, 'position overflow');
+    return offset;
+  };
+  const fileCall = (id, args) => {
+    fileFs ??= require("node:fs");
+    const argc = args.length;
+    try {
+      if (id === 50) {
+        const path = String(args[0]), rawMode = String(args[1]).toUpperCase();
+        const mode = ({I:'INPUT', IN:'INPUT', O:'OUTPUT', A:'APPEND', B:'BINARY', R:'RANDOM', RAND:'RANDOM'})[rawMode] || rawMode;
+        const channel = fileChannel(args[2]);
+        if (files.has(channel)) throw new Error('UXB_JS_FILE_CHANNEL_IN_USE: ' + channel);
+        const flags = {INPUT:'r', OUTPUT:'w', APPEND:'a', BINARY:'r+', RANDOM:'r+'}[mode];
+        if (!flags) throw new Error('UXB_JS_FILE_MODE: ' + mode);
+        const recordLength = mode === 'RANDOM' ? (argc === 4 ? fileInteger(args[3], 'record length', 1) : 4) : 0;
+        let fd;
+        try { fd = fileFs.openSync(path, flags); }
+        catch (error) {
+          if ((mode !== 'BINARY' && mode !== 'RANDOM') || error.code !== 'ENOENT') throw error;
+          fd = fileFs.openSync(path, 'w+');
+        }
+        try {
+          const position = mode === 'APPEND' ? fileFs.fstatSync(fd).size : 0;
+          files.set(channel, {fd, mode, position, recordLength,
+            readable:mode !== 'OUTPUT' && mode !== 'APPEND', writable:mode !== 'INPUT'});
+        } catch (error) { fileFs.closeSync(fd); throw error; }
+        return 1;
+      }
+      if (id === 51) {
+        if (!argc) { fileCloseAll(); return 1; }
+        const channel = fileChannel(args[0]), file = fileState(channel);
+        fileFs.closeSync(file.fd);
+        files.delete(channel);
+        return 1;
+      }
+      if (id === 60) {
+        const context = filePrint.pop();
+        if (!context) throw new Error('UXB_JS_FILE_PRINT_CONTEXT');
+        const lineEnd = typeof process !== 'undefined' && process.platform === 'win32' ? '\r\n' : '\n';
+        const tail = context.sep === ';' || context.sep === ',' ? '' : lineEnd;
+        fileWrite(fileState(context.channel), new TextEncoder().encode(context.text + tail));
+        return 1;
+      }
+      if (id === 59) {
+        const context = filePrint[filePrint.length - 1];
+        if (!context) throw new Error('UXB_JS_FILE_PRINT_CONTEXT');
+        context.text += typeof args[0] === "number" ? formatNumber(args[0]) : String(args[0]);
+        context.sep = args[1] || "";
+        if (context.sep === ',') context.text += '\t';
+        else if (context.sep === ' ') context.text += ' ';
+        return 0;
+      }
+      const file = fileState(args[0]);
+      if (id === 58) {
+        if (!file.writable) throw new Error('UXB_JS_FILE_NOT_WRITABLE');
+        filePrint.push({channel:args[0], text:'', sep:''});
+        return 0;
+      }
+      if (id === 55) return file.position >= fileFs.fstatSync(file.fd).size ? -1 : 0;
+      if (id === 56) return fileFs.fstatSync(file.fd).size;
+      if (id === 54) {
+        if (argc === 2) {
+          if (file.mode !== 'BINARY' && file.mode !== 'RANDOM') throw new Error('UXB_JS_FILE_SEEK_MODE');
+          file.position = filePosition(file, args[1]);
+        }
+        return file.mode === 'RANDOM' ? Math.floor(file.position / file.recordLength) + 1 : file.position + 1;
+      }
+      if (id === 57) {
+        if (!file.readable) throw new Error('UXB_JS_FILE_NOT_READABLE');
+        const parts = [], buffer = Buffer.alloc(4096);
+        for (;;) {
+          const count = fileFs.readSync(file.fd, buffer, 0, buffer.length, file.position);
+          if (!count) break;
+          const newline = buffer.subarray(0, count).indexOf(10);
+          const length = newline < 0 ? count : newline;
+          parts.push(Buffer.from(buffer.subarray(0, length)));
+          file.position += length + (newline < 0 ? 0 : 1);
+          if (newline >= 0) break;
+        }
+        let bytes = Buffer.concat(parts);
+        if (bytes.length && bytes[bytes.length - 1] === 13) bytes = bytes.subarray(0, bytes.length - 1);
+        return (new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes));
+      }
+      if (id === 52 || id === 53) {
+        if (file.mode !== 'BINARY' && file.mode !== 'RANDOM') throw new Error('UXB_JS_FILE_BINARY_MODE');
+        const isGet = id === 52;
+        if (isGet && !file.readable) throw new Error('UXB_JS_FILE_NOT_READABLE');
+        if (!isGet && !file.writable) throw new Error('UXB_JS_FILE_NOT_WRITABLE');
+        const hasPosition = argc >= (isGet ? 2 : 3);
+        const hasWidth = argc === (isGet ? 3 : 4);
+        const width = hasWidth ? args[2] : file.mode === 'RANDOM' ? file.recordLength : 4;
+        if (![1,2,4].includes(width) || (file.mode === 'RANDOM' && width !== file.recordLength))
+          throw new Error('UXB_JS_FILE_TRANSFER_WIDTH: requires 1, 2 or 4 bytes and matching RANDOM length');
+        if (hasPosition && args[1] >= 0) file.position = filePosition(file, args[1]);
+        const buffer = Buffer.alloc(width);
+        if (isGet) {
+          const count = fileFs.readSync(file.fd, buffer, 0, width, file.position);
+          if (count !== width) throw new Error('UXB_JS_FILE_READ_PAST_END');
+          file.position += count;
+          return width === 4 ? buffer.readInt32LE() : buffer.readUIntLE(0, width);
+        }
+        const value = args[argc - 1];
+        if (!Number.isSafeInteger(value)) throw new Error('UXB_JS_FILE_BINARY_INTEGER_REQUIRED');
+        if (width === 4) buffer.writeInt32LE(value | 0);
+        else buffer.writeUIntLE((value >>> 0) & (width === 1 ? 255 : 65535), 0, width);
+        fileWrite(file, buffer);
+        return width;
+      }
+      throw new Error('UXB_JS_FILE_OPERATION_UNBOUND: ' + id);
+    } catch (error) {
+      throw new Error('UXB_JS_FILE_IO: ' + error.message, {cause:error});
+    }
+  };
+
   uxb.host = {
     _call: null,
     install(callFunction) {
@@ -1077,6 +1238,10 @@
         }
         default:
           if (typeof uxb.host._call !== "function") {
+            const fileId = fileIds.get(normalized);
+            if (fileId && typeof require === "function" && typeof process !== "undefined" && process.versions?.node) {
+              return fileCall(fileId, args);
+            }
             return fail("UXB_HOST_BINDING_MISSING", `UXB host binding missing: ${name}`);
           }
           return await uxb.host._call(String(name), Array.isArray(args) ? args : []);

@@ -1,3 +1,4 @@
+#include once "src/mir/mir_file_service.bi"
 #include once "src/mir/mir_print_service.bi"
 #include once "src/parser/ast.fbs"
 #include once "src/parser/ast_node_kind_id.fbs"
@@ -173,4 +174,16 @@ If UXBMIRPrintService("CONSOLE_PRINT") <> 0 Then End 86
 If UXBMIRPrintService("CONSOLE_PRINT", 1) <> UXB_MIR_PRINT_VALUE Then End 87
 If UXBMIRPrintService("CONSOLE_PRINTLN", 1) <> UXB_MIR_PRINT_LINE Then End 88
 If UXBMIRPrintService("PRINT_USER") <> 0 Then End 89
+If UXBMIRFileService("OPEN") <> 50 Then End 90
+If UXBMIRFileService("CLOSE") <> 51 Then End 91
+If UXBMIRFileService("GET") <> 52 Then End 92
+If UXBMIRFileService("PUT") <> 53 Then End 93
+If UXBMIRFileService("SEEK") <> 54 Then End 94
+If UXBMIRFileService("EOF") <> 55 Then End 95
+If UXBMIRFileService("LOF") <> 56 Then End 96
+If UXBMIRFileService("INPUTF") <> 57 Then End 97
+If UXBMIRFileService("FILE_PRINT_BEGIN") <> 58 Then End 98
+If UXBMIRFileService("FILE_PRINT_ITEM") <> 59 Then End 99
+If UXBMIRFileService("FILE_PRINT_END") <> 60 Then End 100
+If UXBMIRFileService("OPEN_USER") <> 0 Then End 101
 Print "PASS numeric IR"

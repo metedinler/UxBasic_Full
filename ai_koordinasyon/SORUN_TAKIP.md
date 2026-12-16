@@ -11586,3 +11586,26 @@ bırakır. Linux AST ve MIR hem derlemede hem dağıtım paketinde geçti.
 linux/test_shell_win64.sh Wine üzerinde AST ve MIR kaynaklı x64 programlarında
 23, 124 ve 0 kodlarını ve arka plan çıktı dosyasını doğruladı. Windows'ta
 alt süreç ağacının tamamının süre sonunda sonlanması bu testte ölçülmedi.
+
+## KAPSAM-021 — MIR dosya çağrıları ve JS OPEN (belirtilen kapsamda düzeltildi)
+
+tests/file_services/channel.uxb iki satırı yazar, kapatır, yeniden açar ve okur.
+Önce JS motorunda UXB_HOST_BINDING_MISSING (OPEN) hatası oluştu.
+MIR yorumlayıcısı, x64 ve WASM üreticileri dosya kararları için
+src/mir/mir_file_service.bi içindeki ortak 50–60 kimliklerini kullanıyor.
+Eski CALL metni ve x64 destek listesi korundu. Node.js CommonJS ortamında
+özel sağlayıcı yoksa dosyalar node:fs ile açılıyor. Tarayıcı ve QuickJS
+için dış sağlayıcı gerekiyor. JS tarafındaki ad tablosu ayrıca tutuluyor.
+
+AST, MIR, Node.js, WASM ve Wine altında iki x64 programı 39 ve FILE
+satırlarını üretti. Gerçek dosyalarda Linux LF, Windows CRLF kullandı.
+node tests/file_services/node_channels.cjs metin, APPEND, BINARY,
+RANDOM, kanal sınırları, EOF/LOF ve özel sağlayıcı önceliğini sınar.
+Tüm motorların ikili dosya desteğinin eşitliği henüz doğrulanmadı.
+
+## KAPSAM-022 — Eksik uxb_embed_guard.py (düzeltildi)
+
+JS ve WASM üreteçlerinin ortak Python bağımlılığı eksikti. Yeniden
+uygulanan modül --check ile üretilen gövdeyi kaynakla karşılaştırır.
+Eski özet biçimini taşıyan aynı gövdeleri kabul eder. Eski biçimdeki
+gövde değişirse üzerine yazmadan önce farkı incelemek ve --force kullanmak gerekir.
