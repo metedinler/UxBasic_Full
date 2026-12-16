@@ -89,6 +89,18 @@ If canonical.sourceLine <> 42 OrElse canonical.tryTargetPlus1 <> 5 Then End 20
 If canonical.declaredOperandTypes(15) <> "PTR TO I32" Then End 21
 If canonical.operands(16) <> "p16" OrElse canonical.declaredOperandTypes(16) <> "I32" Then End 81
 If canonical.operandTypeIds(16) <> UXB_TID_PTR OrElse canonical.operandTypes(16) <> "PTR TO I32" Then End 82
+raw.operandCount = 101
+If raw.HasOperandStorage() Then End 83
+raw.ReserveOperands(raw.operandCount)
+If raw.HasOperandStorage() = 0 Then End 84
+raw.operands(100) = "last"
+raw.operandTypes(100) = "PTR TO I32"
+raw.declaredOperandTypes(100) = "I32"
+canonical = raw
+raw.operands(100) = "changed"
+raw.operandTypes(100) = "I32"
+If canonical.operands(16) <> "p16" OrElse canonical.operands(100) <> "last" Then End 85
+If canonical.operandTypeIds(100) <> UXB_TID_PTR OrElse canonical.declaredOperandTypes(100) <> "I32" Then End 86
 canonical.resultName = "r2"
 canonical.sourceColumn = 9
 If canonical.result <> "r2" OrElse canonical.srcLoc.colNo <> 9 Then End 22

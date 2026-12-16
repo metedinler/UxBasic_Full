@@ -12310,10 +12310,16 @@ Düzeltme ile normal FUNCTION ve SUB çağrıları 16 bağımsız argümanı ta�
 
 tests/elf_stack/sixteen.uxb 1496, sixteen_ref.uxb son BYREF parametresine yazdıktan sonra 36 verdi. AST, MIR, JS, WASM, Windows x64 (AST ve MIR üzerinden Wine altında) ve Linux ELF64 sonuçları aynı.
 
-### KAPSAM-091 — 16 üzeri çağrılarda ortak temsil (açık)
+### KAPSAM-091 — 16 üzeri çağrılarda ortak temsil (normal FUNCTION ve SUB için çözüldü)
 
 17 argümanlı ağırlıklı toplam AST üzerinde 1785, MIR üzerinde 11 çıkış kodlu sınır hatası veriyor. Sabit kaydı her argüman için büyütmek tüm komutların bellek maliyetini artırıyor. Tasarımda genel bir üst sınır saptanmadı. Çağrıya özel değişken uzunluklu argüman listesi ve parametre türleri birlikte değerlendirilmeli.
 
 ### KAPSAM-092 — Eşzamanlı Linux derlemelerinde boş main.c (düzeltildi)
 
 İki farklı hedef dosyaya yapılan derlemeler linux/out/main.c ve main.o dosyalarını paylaşıyordu. Bağlayıcı main simgesini bulamadı. linux/build_linux.sh artık ortak dosyalara yazmadan önce flock kilidini alıyor. Derleme sırasında aynı kilidi ikinci kez alma testi kilidin tutulduğunu doğruladı.
+
+#### KAPSAM-091 doğrulaması
+
+Normal CALL işlemleri için tek tek argüman seçen iki liste kaldırıldı. FUNCTION ve SUB aynı MIRAppendCall yolunu kullanıyor. Etiketler, türler, BYREF bildirimleri, doğrulayıcı ve Linux ELF64 yordam dizileri çağrı uzunluğunu izliyor. İlk sekiz alan kayıt içinde. Ek alanlarda ad, bildirilen tür, sayısal tür kimliği ve tür yazımı birlikte saklanıyor. FreeBASIC Linux x64 üzerinde SizeOf(MIRIRInstruction) 1760 bayttan 1112 bayta indi. Ayrı dizilerin ve dizgilerin içeriği bu ölçüme dahil değil.
+
+tests/long_calls altında 17, 24, 33, 64 ve 100 argümanla ağırlıklı toplam ve son BYREF parametresine yazma sınandı. Beklenen toplam n(n+1)(2n+1)/6. AST, MIR, JS, WASM, Windows x64 (Wine üzerinden AST ve MIR üretimi) ve Linux ELF64 sonuçları eşleşti. 100 bir test noktasıdır. ABI10, METHOD_CALL ve TASK kendilerine ait sözleşmeleri korur. tests/compiler_consolidation/numeric_ir.bas uzun kayıt kopyasında kaynak değişince hedefin etkilenmediğini denetler.
