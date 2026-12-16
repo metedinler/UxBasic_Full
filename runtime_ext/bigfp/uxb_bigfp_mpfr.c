@@ -18,6 +18,8 @@
 #define UXB_EXPORT
 #endif
 
+#include "uxb_bigfp.h"
+
 #ifndef UXB_RND
 #define UXB_RND MPFR_RNDN
 #endif
@@ -220,7 +222,16 @@ UXB_EXPORT int uxb_ball_precision(void *handle) {
 UXB_EXPORT int uxb_ball_from_str(const char *src, void *handle) {
     if (!src || !handle) return 0;
     UXB_Ball *x = (UXB_Ball*)handle;
-    if (mpfr_set_str(x->mid, src, 10, UXB_RND) != 0) return 0;
+    // Accept the exact-point format emitted by uxb_ball_to_str.
+    // Never discard a nonzero uncertainty.
+    char *end;
+    mpfr_t mid;
+    mpfr_init2(mid, x->precision_bits);
+    mpfr_strtofr(mid, src, &end, 10, UXB_RND);
+    int ok = end != src && (!*end || strcmp(end, " +/- 0") == 0);
+    if (ok) mpfr_swap(mid, x->mid);
+    mpfr_clear(mid);
+    if (!ok) return 0;
     mpfr_set_ui(x->rad, 0, UXB_RND);
     return 1;
 }

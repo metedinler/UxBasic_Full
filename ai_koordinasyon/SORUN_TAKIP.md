@@ -12255,3 +12255,12 @@ LISTGET ve DICTGET için aynı semantik tür çıkarımı kullanılıyor. MIR x6
 Tür bilgili yazma ve kayan nokta dönüşü ortaklaştırıldı. LISTADD, LISTSET ve DICTSET ile kayan nokta hücresine yazılan tamsayılar semantik aşamada dönüştürülüyor.
 
 Doğrulama için tests/collection_roundtrip dizininde 11 örnek var. AST, MIR, JS ve WASM toplam 44/44 geçti. Linux deposunda linux/test_event_win64.sh ile çalışma zamanı dizini ve --collections verilerek NASM, MinGW ve Wine üzerinden AST-x64 ve MIR-x64 çalıştırıldı (22/22). Örnekler STRING, boş metin, F32, F64, tamsayıdan F64 dönüşümü ve I32 -2 değerini kapsıyor. DICT anahtarları STRING. Geniş kayan nokta ve ANY bu testlerin kapsamı dışında.
+
+### KAPSAM-081 — BIGFP C başlığı (düzeltildi)
+BIGF, BIGD ve BALL from_str işlevlerinin başarı kodu int olarak bildirildi. Linux tüketicisi artık Windows bildirimine bağımlı değil. MPFR ve BIGINIT köprüsü aynı başlığı kullanıyor.
+
+### KAPSAM-082 — BALL ve BIGINIT metin köprüsü (nokta değerleri düzeltildi)
+BALL çıktısındaki " +/- 0" eki sonraki işlemde okunuyor. BIGF, BIGD ve BALL için metin köprüsü sıfıra bölmede sözleşmedeki NULL sonucunu veriyor. runtime_ext/bigfp/tests/api.c Linux derlemesine eklendi. 53 dış işlev çağrıldı ve ASan/UBSan testi geçti. adim35_big_number iki yorumlayıcıda 8 olumlu ve 2 beklenen olumsuz sonuç verdi.
+
+### KAPSAM-083 — BALL aralıkları (açık)
+Sıfırdan farklı yarıçaplı metinler reddediliyor. Belirsizlik içeren bölmede sıfırı kapsayan payda denetimi, dışa yuvarlama ve güvenli yarıçap hesabı ayrıca doğrulanmalı.

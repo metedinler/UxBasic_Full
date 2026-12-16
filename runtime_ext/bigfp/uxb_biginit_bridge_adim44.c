@@ -8,33 +8,8 @@
 #endif
 #include "uxb_bigi_gmp.h"
 
-extern void* uxb_bigf_init(int precision);
-extern int uxb_bigf_from_str(const char* value, void* handle);
-extern void uxb_bigf_to_str(void* handle, char* out, int out_len);
-extern void uxb_bigf_free(void* handle);
-extern void* uxb_bigd_init(int precision);
-extern int uxb_bigd_from_str(const char* value, void* handle);
-extern void uxb_bigd_to_str(void* handle, char* out, int out_len);
-extern void uxb_bigd_free(void* handle);
-extern void* uxb_ball_init(int precision);
-extern int uxb_ball_from_str(const char* value, void* handle);
-extern void uxb_ball_to_str(void* handle, char* out, int out_len);
-extern void uxb_ball_free(void* handle);
-extern void uxb_bigf_add(void* a, void* b, void* out);
-extern void uxb_bigf_sub(void* a, void* b, void* out);
-extern void uxb_bigf_mul(void* a, void* b, void* out);
-extern void uxb_bigf_div(void* a, void* b, void* out);
-extern int uxb_bigf_cmp(void* a, void* b);
-extern void uxb_bigd_add(void* a, void* b, void* out);
-extern void uxb_bigd_sub(void* a, void* b, void* out);
-extern void uxb_bigd_mul(void* a, void* b, void* out);
-extern void uxb_bigd_div(void* a, void* b, void* out);
-extern int uxb_bigd_cmp(void* a, void* b);
-extern void uxb_ball_add(void* a, void* b, void* out);
-extern void uxb_ball_sub(void* a, void* b, void* out);
-extern void uxb_ball_mul(void* a, void* b, void* out);
-extern void uxb_ball_div(void* a, void* b, void* out);
-extern int uxb_ball_cmp_mid(void* a, void* b);
+#define UXB_EXPORT UXB_BIG_EXPORT
+#include "uxb_bigfp.h"
 
 static int kind_is(const char* kind, const char* expected) {
     return kind && expected && _stricmp(kind, expected) == 0;
@@ -161,7 +136,13 @@ const char* __uxb_rt_big_binop_text(const char* kind, int op, const char* a, con
             if (kind_is(kind, "BIGF")) fn = op == 1 ? uxb_bigf_add : op == 2 ? uxb_bigf_sub : op == 3 ? uxb_bigf_mul : op == 4 ? uxb_bigf_div : NULL;
             else if (kind_is(kind, "BIGD")) fn = op == 1 ? uxb_bigd_add : op == 2 ? uxb_bigd_sub : op == 3 ? uxb_bigd_mul : op == 4 ? uxb_bigd_div : NULL;
             else if (kind_is(kind, "BALL")) fn = op == 1 ? uxb_ball_add : op == 2 ? uxb_ball_sub : op == 3 ? uxb_ball_mul : op == 4 ? uxb_ball_div : NULL;
-            if (fn) fn(ha, hb, hr); else ok = 0;
+            if (op == 4) {
+                // hr is still zero. Check the parsed divisor, including signed zero.
+                int (*cmp)(void*, void*) = kind_is(kind, "BIGF") ? uxb_bigf_cmp :
+                    kind_is(kind, "BIGD") ? uxb_bigd_cmp : uxb_ball_cmp_mid;
+                if (cmp(hb, hr) == 0) ok = 0;
+            }
+            if (fn && ok) fn(ha, hb, hr); else ok = 0;
         }
         if (ok) text = big_handle_to_heap_text(kind, hr);
     }

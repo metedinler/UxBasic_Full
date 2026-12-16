@@ -1,0 +1,73 @@
+#include "uxb_bigfp.h"
+#include "uxb_bigi_gmp.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    int (*size)(void);
+    void *(*init)(int);
+    void (*release)(void *);
+    int (*precision)(void *);
+    int (*parse)(const char *, void *);
+    void (*format)(void *, char *, int);
+    void (*copy)(void *, void *);
+    void (*ops[4])(void *, void *, void *);
+    int (*cmp)(void *, void *);
+} Api;
+
+#define API(p,prec,cmp) {p##_handle_size,p##_init,p##_free,prec,p##_from_str,p##_to_str, \
+    p##_copy,{p##_add,p##_sub,p##_mul,p##_div},cmp}
+
+int main(void) {
+    Api api[] = {API(uxb_bigf,uxb_bigf_precision,uxb_bigf_cmp),
+                 API(uxb_bigd,uxb_bigd_precision_digits,uxb_bigd_cmp),
+                 API(uxb_ball,uxb_ball_precision,uxb_ball_cmp_mid)};
+    char buf[512];
+    assert(uxb_big_runtime_version() == 1);
+    for (int i=0; i<3; ++i) {
+        Api f=api[i];
+        void *a=f.init(128), *b=f.init(128), *r=f.init(128);
+        assert(a && b && r && f.size()==sizeof(void*) && f.precision(a)==128);
+        assert(!f.parse("bad",a) && f.parse("12",a) && f.parse("3",b));
+        assert(f.cmp(a,b)>0);
+        f.copy(a,r);
+        assert(!f.cmp(a,r));
+        const char *expected[]={"15","9","36","4"};
+        for (int j=0;j<4;++j) {
+            f.ops[j](a,b,r);
+            f.format(r,buf,sizeof buf);
+            assert(f.parse(buf,r));
+            assert(f.parse(expected[j],b) && !f.cmp(r,b));
+            assert(f.parse("3",b));
+        }
+        if (i==2) assert(!f.parse("4 +/- 1",r));
+        f.release(a); f.release(b); f.release(r);
+    }
+    void *a=uxb_bigi_init(), *b=uxb_bigi_init(), *r=uxb_bigi_init();
+    assert(uxb_bigi_from_str(a,"17",10) && uxb_bigi_from_str(b,"5",10));
+    assert(uxb_bigi_cmp(a,b)>0);
+    int (*ops[])(void*,void*,void*)={uxb_bigi_add,uxb_bigi_sub,uxb_bigi_mul,uxb_bigi_tdiv_q,uxb_bigi_mod};
+    const char *values[]={"22","12","85","3","2"};
+    for(int j=0;j<5;++j) {
+        assert(ops[j](r,a,b) && uxb_bigi_to_str(r,buf,sizeof buf,10));
+        assert(!strcmp(buf,values[j]));
+    }
+    uxb_bigi_free(a); uxb_bigi_free(b); uxb_bigi_free(r);
+    const char *kinds[]={"BIGI","BIGF","BIGD","BALL"};
+    for(int i=0;i<4;++i) {
+        const char *k=kinds[i];
+        void *h=__uxb_rt_biginit(k,"9007199254740993",128);
+        assert(h && __uxb_rt_big_to_str(k,h,buf,sizeof buf));
+        assert(__uxb_rt_big_cmp_text(k,buf,"9007199254740992",128)>0);
+        __uxb_rt_big_free(k,h);
+        const char *x=__uxb_rt_biginit_text(k,"12",128);
+        assert(x);
+        const char *y=__uxb_rt_big_binop_text(k,4,x,"2",128);
+        assert(y && !strcmp(y,i==3?"6 +/- 0":"6"));
+        assert(!__uxb_rt_big_binop_text(k,4,x,"-0",128));
+        free((void*)x); free((void*)y);
+    }
+    puts("PASS BIGI BIGF BIGD BALL");
+}
