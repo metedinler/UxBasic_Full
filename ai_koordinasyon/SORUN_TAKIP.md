@@ -1,5 +1,25 @@
 # uXBasic Sorun Takip Defteri
 
+## S-101 — AST-x64 dizi sınırları
+
+AST-x64 parametreyi bildirimin adıyla aramadan önce geçerli yordamda
+çözüyor. Çağıranın ilettiği tanımlayıcıdan alt ve üst sınırlar okunuyor.
+MIR ve AST-x64 sabit boyutları src/semantic/array_literal_bounds.fbs
+üzerinden okuyor. Önceki yardımcı adları ve MIR tanıları korundu.
+forward_bounds örneğinde iki yordam üzerinden geçen dizinin uzunluğu
+REDIM sonrasında sırasıyla 4, 7 ve 1 oluyor.
+
+Linux üzerinde linux/test_event_win64.sh <runtime> --bounds ile sekiz
+örnek iki yolda derlenip Wine altında çalıştırıldı. 16/16 çıktı eşleşti.
+Beş olumsuz örnek her iki yolda anlamsal aşamada reddedildi.
+param_bounds, forward_bounds, static_1d, static_multidim ayrıca AST,
+MIR, JS ve WASM ile de geçti. Önceki AST-x64 array_bounds_param
+reddi giderildi. param_bounds ve REDIM örneklerinin motor listeleri
+genişletildi. Beklenen çıktı dosyaları değiştirilmedi.
+
+Bu kapsam bir boyutlu parametreler ve tek bildirimli sabit çok boyutlu
+dizilerin sınır sorgularıdır. Çok boyutlu parametrelerin çalışma anındaki
+boyut sayısı ve sınırları bu testlerle doğrulanmadı.
 ## S-003 ve S-396 — x64 olay çağrıları
 
 AST-x64 artık açık SLOT kaydı olmayan parametresiz EVENT gövdesini

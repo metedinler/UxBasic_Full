@@ -3,6 +3,7 @@
 Declare Function X64DcaKind(ByRef ps As ParseState, ByRef nameText As String) As Integer
 Declare Function X64DcaDescriptor(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef nameText As String, ByVal regName As String) As Integer
 #include once "cg_context.fbs"
+#include once "../../semantic/array_literal_bounds.fbs"
 #include once "../../semantic/layout/layout_string_owners.fbs"
 Dim Shared gX64CallTextOffsets(0 To 2047) As Integer
 Dim Shared gX64CallTextCount As Integer
@@ -8355,10 +8356,8 @@ Private Function X64EmitBuiltinCall(ByRef ps As ParseState, ByVal nodeIdx As Int
         End If
     End If
 
-    ' S-101: LBOUND/UBOUND(array [, dimension]). The legacy backend keeps no run-time array
-    ' descriptor (a parameter is a biased base pointer), so only a one-dimensional array declared
-    ' ONCE with compile-time bounds folds to a constant here; every other form is refused with a
-    ' clear message instead of computing something wrong (default MIR-x64 supports them all).
+    ' S-101: parameter and dynamic array descriptors store bounds in
+    ' qwords 1 and 2. Only static declarations can fold to constants.
     If UCase(builtinName) = "LBOUND" Or UCase(builtinName) = "UBOUND" Then
         handledOut = 1
         Dim bndLabel As String
@@ -8387,14 +8386,50 @@ Private Function X64EmitBuiltinCall(ByRef ps As ParseState, ByVal nodeIdx As Int
         End If
         Dim bndName As String
         bndName = Trim(ps.ast.nodes(bndArrNode).value)
+        ' Resolve a formal before any same-named array elsewhere in the AST.
+        Dim bndStride As Integer
+        If cg.currentRoutineLabel <> "" AndAlso X64ParamArrayElemBytes(cg, bndName, bndStride) <> 0 Then
+            If bndDim <> 1 Then
+                errText = "x64-codegen: " & bndLabel & " dimension " & X64ToStr(bndDim) & " is out of range: array " & bndName & " has 1 dimension"
+                Return 0
+            End If
+            Dim bndParamOffset As Integer
+            If X64TryFindLocalOffset(cg, bndName, bndParamOffset) = 0 Then
+                errText = "x64-codegen: array parameter slot missing: " & bndName
+                Return 0
+            End If
+            X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(bndParamOffset)
+            X64EmitText cg, IIf(bndLabel = "UBOUND", "    mov rax, [rcx + 16]", "    mov rax, [rcx + 8]")
+            Return 1
+        End If
         Dim bndDeclCount As Integer
         bndDeclCount = 0
+        Dim bndDecl As Integer = -1
         Dim bndScan As Integer
         For bndScan = 0 To ps.ast.count - 1
             Dim bndScanKindId As Integer = ps.ast.nodes(bndScan).kindNormalizedId
             If bndScanKindId <> UXB_AST_KIND_DIM_DECL And bndScanKindId <> UXB_AST_KIND_REDIM_DECL Then Continue For
-            If X64Upper(Trim(ps.ast.nodes(bndScan).value)) = X64Upper(bndName) Then bndDeclCount += 1
+            If X64Upper(Trim(ps.ast.nodes(bndScan).value)) = X64Upper(bndName) Then
+                bndDeclCount += 1
+                bndDecl = bndScan
+            End If
         Next bndScan
+        If bndDeclCount = 1 AndAlso ps.ast.nodes(bndDecl).kindId = UXB_AST_KIND_DIM_DECL Then
+            Dim boundsIdx As Integer = ps.ast.nodes(bndDecl).firstChild
+            Do While boundsIdx >= 0
+                If ps.ast.nodes(boundsIdx).kindId = UXB_AST_KIND_DIM_BOUNDS Then
+                    Dim firstDim As Integer = ps.ast.nodes(boundsIdx).firstChild
+                    If firstDim >= 0 AndAlso ps.ast.nodes(firstDim).nextSibling >= 0 Then
+                        Dim dimLo As Integer, dimHi As Integer
+                        If MIRArrayDimBoundsConstAt(ps, boundsIdx, bndDim, dimLo, dimHi, errText) = 0 Then Return 0
+                        X64EmitText cg, "    mov rax, " & X64ToStr(IIf(bndLabel = "UBOUND", dimHi, dimLo))
+                        Return 1
+                    End If
+                    Exit Do
+                End If
+                boundsIdx = ps.ast.nodes(boundsIdx).nextSibling
+            Loop
+        End If
         ' S-529: the bounds of a dynamic scalar array are read from its descriptor (qword 1 = lower, qword 2 = upper)
         If X64SdaKind(ps, bndName) <> 0 Then
             If bndDim <> 1 Then
@@ -8420,7 +8455,7 @@ Private Function X64EmitBuiltinCall(ByRef ps As ParseState, ByVal nodeIdx As Int
                 Return 1
             End If
         End If
-        errText = "x64-codegen: the legacy AST-x64 backend supports " & bndLabel & " only for a one-dimensional array declared once with compile-time bounds; arrays with REDIM or run-time bounds, array parameters and several dimensions need the default MIR-x64 backend"
+        errText = "x64-codegen: the legacy AST-x64 backend supports " & bndLabel & " for static literal dimensions or one-dimensional arrays with a known descriptor"
         Return 0
     End If
 
