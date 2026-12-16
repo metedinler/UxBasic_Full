@@ -1,5 +1,29 @@
 # uXBasic Sorun Takip Defteri
 
+## S-003 ve S-396 — x64 olay çağrıları
+
+AST-x64 artık açık SLOT kaydı olmayan parametresiz EVENT gövdesini
+doğrudan çağırıyor. Argüman yoksa sıfır kullanılıyor. İç içe çağrıda
+üst çağrının TASKIN ve TASKOUT değerleri yığında saklanıp geri yükleniyor.
+Bağlı olaylar ve açık parametre bildiren yordamlar mevcut yollarında kaldı.
+SLOT yordamının AST türü sayısal kimlikle seçiliyor.
+
+MIR-x64 üzerinde doğrudan çağrı, kapalı olayları da çalıştırıyordu.
+event_off fazladan SHOULD_NOT_PRINT, event_pair iki kez UNEXPECTED
+yazıyordu. Olay girişinde bağlanan numaranın çalışma anındaki etkinlik
+bayrağına bakılıyor. Kayıtsız adla çağrı kabul ediliyor. S-396 kapsamında
+numarayla çağrı ve dinamik açma kapama ayrıca sınanmalı.
+
+event_nested, dış olayın 42 girdisini önce 91 ile sonra argümansız
+tetiklenen iç olaydan sonra da görmesini sınar. Beklenen sıra 42, 91,
+42, 0, 42. Linux deposundaki linux/test_event_win64.sh beş örneğin
+her birini iki x64 yoluyla NASM, MinGW-w64 ve Wine kullanarak sınar.
+
+Beş olay örneği altı motorda 30/30 geçti. Windows hedefli on EXE
+Linux üzerinde Wine ile çalıştırıldı. 38 örneğin iki x64 yolundaki
+76 denemesinde NASM 67 nesne üretti. Sekiz negatif test ve AST-x64
+array_bounds_param reddedildi. Önceki sürümle ortak başarılı çıktılarda
+yalnız üç bağlı MIR olayının assembly metni değişti.
 ## Sayısal kararlar ve x64 karşılaştırması
 
 X64Upper, Step3NodeKind ve yerel ASTNode kopyalarını kapsayan ek tarama
