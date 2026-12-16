@@ -245,13 +245,13 @@ Private Function ExecValueToFloat(ByRef ev As ExecValue) As Double
 End Function
 
 Private Function ExecIsQuad(ByRef ev As ExecValue) As Integer
-    Return ev.valueType = EXEC_VT_FLOAT And ev.externalPrecision = 128
+    Return ev.valueType = EXEC_VT_FLOAT And (ev.externalPrecision = 128 Or ev.externalPrecision = 80)
 End Function
 
 Private Sub ExecSetQuad(ByRef ev As ExecValue, ByRef q As UXBInterpValue)
     ExecValueSetFloat ev, q.floatValue
-    ev.typeName = "F128"
-    ev.externalPrecision = 128
+    ev.typeName = q.typeName
+    ev.externalPrecision = IIf(q.kind = UXB_VAL_F80, 80, 128)
     ev.externalText = q.stringValue
 End Sub
 
@@ -951,39 +951,6 @@ Private Sub ExecValueSetI64(ByRef ev As ExecValue, ByVal value As LongInt)
     ev.u64Value = CULngInt(value)
 End Sub
 
-Private Sub ExecF80StoreRaw(ByVal baseAddr As UByte Ptr, ByVal value As Double)
-    Dim bits As ULongInt = *CPtr(ULongInt Ptr, @value)
-    Dim signWord As UShort = CShort((bits Shr 63) Shl 15)
-    Dim expD As Integer = CInt((bits Shr 52) And &H7FFULL)
-    Dim fracBits As ULongInt = bits And &H000FFFFFFFFFFFFFULL
-    Dim sig As ULongInt
-    Dim exp80 As Integer
-    If expD = 0 Then
-        sig = fracBits Shl 11
-        exp80 = IIf(fracBits = 0, 0, 16383 - 1022)
-    ElseIf expD = &H7FF Then
-        sig = &H8000000000000000ULL Or (fracBits Shl 11): exp80 = &H7FFF
-    Else
-        sig = &H8000000000000000ULL Or (fracBits Shl 11): exp80 = expD - 1023 + 16383
-    End If
-    *CPtr(ULongInt Ptr, baseAddr) = sig
-    *CPtr(UShort Ptr, baseAddr + 8) = signWord Or CUShort(exp80)
-End Sub
-
-Private Function ExecF80LoadRaw(ByVal baseAddr As UByte Ptr) As Double
-    Dim sig As ULongInt = *CPtr(ULongInt Ptr, baseAddr)
-    Dim ew As UShort = *CPtr(UShort Ptr, baseAddr + 8)
-    Dim exp80 As Integer = CInt(ew And &H7FFF)
-    Dim signBits As ULongInt = IIf((ew And &H8000) <> 0, &H8000000000000000ULL, 0ULL)
-    Dim expD As Integer = IIf(exp80 = 0, 0, IIf(exp80 = &H7FFF, &H7FF, exp80 - 16383 + 1023))
-    If expD < 0 Then expD = 0
-    If expD > &H7FF Then expD = &H7FF
-    Dim outBits As ULongInt = signBits Or (CULngInt(expD) Shl 52) Or ((sig And &H7FFFFFFFFFFFFFFFULL) Shr 11)
-    Dim result As Double
-    *CPtr(ULongInt Ptr, @result) = outBits
-    Return result
-End Function
-
 Private Sub ExecArrayRawGet(ByRef arr As ExecArray, ByVal elemIndex As Integer, ByRef declType As String, ByRef valueOut As ExecValue)
     Dim t As String
     t = UCase(Trim(declType))
@@ -996,7 +963,8 @@ Private Sub ExecArrayRawGet(ByRef arr As ExecArray, ByVal elemIndex As Integer, 
     Case "F64", "DOUBLE"
         ExecValueSetFloat valueOut, *CPtr(Double Ptr, baseAddr)
     Case "F80", "EXTENDED"
-        ExecValueSetFloat valueOut, ExecF80LoadRaw(baseAddr)
+        Dim q As UXBInterpValue = UXBQuadResult(baseAddr, UXB_VAL_F80)
+        ExecSetQuad valueOut, q
     Case "I64", "LONGINT"
         ExecValueSetI64 valueOut, *CPtr(LongInt Ptr, baseAddr)
     Case "U64", "ULONGINT", "PTR", "STRPTR", "WSTRPTR"
@@ -1028,7 +996,8 @@ Private Sub ExecArrayRawSet(ByRef arr As ExecArray, ByVal elemIndex As Integer, 
     Case "F64", "DOUBLE"
         *CPtr(Double Ptr, baseAddr) = ExecValueToFloat(valueIn)
     Case "F80", "EXTENDED"
-        ExecF80StoreRaw baseAddr, ExecValueToFloat(valueIn)
+        Dim wideText As String = ExecQuadInput(valueIn)
+        If UXBQuadReady(UXB_VAL_F80) Then wideRuntime(UXB_VAL_F80).parseFn(StrPtr(wideText), baseAddr)
     Case "I64", "LONGINT"
         *CPtr(LongInt Ptr, baseAddr) = CLngInt(ExecValueToU64(valueIn))
     Case "U64", "ULONGINT", "PTR", "STRPTR", "WSTRPTR"
@@ -1128,11 +1097,11 @@ Private Function ExecApplyDeclaredType(ByRef sourceValue As ExecValue, ByRef dec
         ExecValueSetU64 convertedOut, ExecValueToU64(sourceValue)
     Case "F32", "SINGLE"
         ExecValueSetFloat convertedOut, CDbl(CSng(ExecValueToFloat(sourceValue)))
-    Case "F128"
-        Dim q As UXBInterpValue = UXBQuadFromText(ExecQuadInput(sourceValue))
+    Case "F128", "F80", "EXTENDED", "EXT"
+        Dim q As UXBInterpValue = UXBQuadFromText(ExecQuadInput(sourceValue), IIf(declaredType = "F128", UXB_VAL_F128, UXB_VAL_F80))
         If q.kind = UXB_VAL_ERROR Then errText = q.errorText: Return 0
         ExecSetQuad convertedOut, q
-    Case "F64", "DOUBLE", "F80", "EXTENDED"
+    Case "F64", "DOUBLE"
         ExecValueSetFloat convertedOut, ExecValueToFloat(sourceValue)
     Case "PTR", "STRPTR", "WSTRPTR"
         ExecValueSetU64 convertedOut, ExecValueToU64(sourceValue)
@@ -1377,7 +1346,7 @@ Private Sub ExecNormalizeVarToDeclaredInteger(ByRef es As ExecState, ByVal idx A
     Dim floatDeclType As String
     floatDeclType = UCase(Trim(es.vars(idx).declType))
     If Left(floatDeclType, 5) = "TYPE_" Then floatDeclType = Mid(floatDeclType, 6)
-    If floatDeclType = "F32" Or floatDeclType = "SINGLE" Or floatDeclType = "F128" Then
+    If floatDeclType = "F32" Or floatDeclType = "SINGLE" Or floatDeclType = "F128" Or floatDeclType = "F80" Or floatDeclType = "EXTENDED" Or floatDeclType = "EXT" Then
         Select Case es.vars(idx).value.valueType
         Case EXEC_VT_INTEGER, EXEC_VT_I64, EXEC_VT_U64_PTR, EXEC_VT_FLOAT
             Dim asSingleValue As ExecValue

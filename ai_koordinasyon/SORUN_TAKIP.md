@@ -12075,3 +12075,20 @@ F80 yorumlayıcı aritmetiğinde Double ara değerleri sürüyor. F128 karışı
 tip dönüşümleri, üstel işlemler, taşmalar, tam NaN davranışı, çalışma
 zamanı bulunmayan kurulumlar ve tüm kod üreticilerinde eşitlik ayrıca
 doğrulanmalı. Windows derlemesi bu turda çalıştırılmadı.
+
+### KAPSAM-064 — F80 temel işlemlerinde F64 ara değer kaybı (çözüldü)
+
+F80 ve F128 aynı sayısal işlem seçimini ve ayrı çalışma zamanı tablolarını
+kullanıyor. F80 dört işlem, tekli eksi ve karşılaştırmalarında libuxb_fp80
+çağrılıyor. AST ve MIR üzerinde 2^63 + 1 değeri dizi ve TYPE alanından
+kaybolmadan geri alındı. Alanın iki yanındaki I32 değerleri korundu.
+F80 1.0000000000000000001 - 1 sonucu doğrudan kütüphane çağrısıyla aynı.
+
+    python3 tests/fp_ext/check.py linux/run_uxb.sh
+
+Linux derlemesi ve pakette 11 × 2 denetim geçti. Genel 725/725, ELF
+31/31, xtestx R2 38/38, sürüm 45/45 ve proje 30/30 (son üçü her motorda).
+Sayısal IR taramasında doğrudan 0, dolaylı 0, arşiv 597, diğer 17.
+KAPSAM-063 açık. Karışık hassasiyetli tam sayı örneği geçti. Kesirli
+değerleri genişletirken ondalık metin üzerinden dönüşüm, üstel işlemler,
+NaN, eksik çalışma zamanı ve diğer kod üreticileri ayrıca sınanmalı.

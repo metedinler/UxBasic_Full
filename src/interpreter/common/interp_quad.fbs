@@ -2,75 +2,93 @@
 #define UXB_INTERP_QUAD_FBS
 #include once "../../mir/mir_opcode_id.fbs"
 
-' The existing pointer ABI takes 16-byte payloads. Keep 36 significant
+' The existing pointer ABI takes 16-byte payloads. Keep 21 or 36 significant
 ' digits between operations so binary128 values round-trip without F64.
 Type UXBQuadParse As Sub Cdecl(ByVal s As ZString Ptr, ByVal dst As Any Ptr)
 Type UXBQuadFormat As Sub Cdecl(ByVal src As Any Ptr, ByVal dst As ZString Ptr, ByVal cap As Long)
 Type UXBQuadBinary As Sub Cdecl(ByVal a As Any Ptr, ByVal b As Any Ptr, ByVal dst As Any Ptr)
 Type UXBQuadCompare As Function Cdecl(ByVal a As Any Ptr, ByVal b As Any Ptr) As Long
-Private Dim Shared quadParse As UXBQuadParse, quadFormat As UXBQuadFormat
-Private Dim Shared quadAdd As UXBQuadBinary, quadSub As UXBQuadBinary
-Private Dim Shared quadMul As UXBQuadBinary, quadDiv As UXBQuadBinary
-Private Dim Shared quadCompare As UXBQuadCompare
+Type UXBWideRuntime
+    modulePtr As Any Ptr
+    parseFn As UXBQuadParse
+    formatFn As UXBQuadFormat
+    addFn As UXBQuadBinary
+    subFn As UXBQuadBinary
+    mulFn As UXBQuadBinary
+    divFn As UXBQuadBinary
+    cmpFn As UXBQuadCompare
+End Type
 
-Private Function UXBQuadReady() As Integer
-    Static modulePtr As Any Ptr
-    If modulePtr = 0 Then
-#ifdef __FB_WIN32__
-        modulePtr = DyLibLoad("uxb_fp128.dll")
-#else
-        modulePtr = DyLibLoad("libuxb_fp128.so")
-#endif
-        If modulePtr = 0 Then Return 0
-        quadParse = DyLibSymbol(modulePtr, "uxb_f128_from_str")
-        quadFormat = DyLibSymbol(modulePtr, "uxb_f128_to_str")
-        quadAdd = DyLibSymbol(modulePtr, "uxb_f128_add")
-        quadSub = DyLibSymbol(modulePtr, "uxb_f128_sub")
-        quadMul = DyLibSymbol(modulePtr, "uxb_f128_mul")
-        quadDiv = DyLibSymbol(modulePtr, "uxb_f128_div")
-        quadCompare = DyLibSymbol(modulePtr, "uxb_f128_cmp")
-    End If
-    Return quadParse <> 0 And quadFormat <> 0 And quadAdd <> 0 And quadSub <> 0 And quadMul <> 0 And quadDiv <> 0 And quadCompare <> 0
+Private Dim Shared wideRuntime(UXB_VAL_F128 To UXB_VAL_F80) As UXBWideRuntime
+
+Private Function UXBIsWide(ByVal k As Integer) As Integer
+    Return k = UXB_VAL_F80 Or k = UXB_VAL_F128
 End Function
 
-Private Function UXBQuadResult(ByVal dataPtr As Any Ptr) As UXBInterpValue
+Private Function UXBQuadReady(ByVal k As Integer) As Integer
+    If UXBIsWide(k) = 0 Then Return 0
+    With wideRuntime(k)
+        If .modulePtr = 0 Then
+            Dim bits As String = IIf(k = UXB_VAL_F80, "80", "128")
+            Dim prefix As String = "uxb_f" & bits & "_"
+#ifdef __FB_WIN32__
+            .modulePtr = DyLibLoad("uxb_fp" & bits & ".dll")
+#else
+            .modulePtr = DyLibLoad("libuxb_fp" & bits & ".so")
+#endif
+            If .modulePtr = 0 Then Return 0
+            .parseFn = DyLibSymbol(.modulePtr, prefix & "from_str")
+            .formatFn = DyLibSymbol(.modulePtr, prefix & "to_str")
+            .addFn = DyLibSymbol(.modulePtr, prefix & "add")
+            .subFn = DyLibSymbol(.modulePtr, prefix & "sub")
+            .mulFn = DyLibSymbol(.modulePtr, prefix & "mul")
+            .divFn = DyLibSymbol(.modulePtr, prefix & "div")
+            .cmpFn = DyLibSymbol(.modulePtr, prefix & "cmp")
+        End If
+        Return .parseFn <> 0 And .formatFn <> 0 And .addFn <> 0 And .subFn <> 0 And .mulFn <> 0 And .divFn <> 0 And .cmpFn <> 0
+    End With
+End Function
+
+Private Function UXBQuadResult(ByVal dataPtr As Any Ptr, ByVal k As Integer) As UXBInterpValue
     Dim buf As ZString * 96
-    quadFormat(dataPtr, @buf, SizeOf(buf))
+    If UXBQuadReady(k) = 0 Then Return UXBInterpValueError(22, "wide float runtime unavailable")
+    wideRuntime(k).formatFn(dataPtr, @buf, SizeOf(buf))
     Dim result As UXBInterpValue = UXBInterpValueFloat(Val(buf))
-    result.kind = UXB_VAL_F128
-    result.typeName = "F128"
+    result.kind = k
+    result.typeName = IIf(k = UXB_VAL_F80, "F80", "F128")
     result.stringValue = buf
     Return result
 End Function
 
-Private Function UXBQuadFromText(ByVal s As String) As UXBInterpValue
-    If UXBQuadReady() = 0 Then Return UXBInterpValueError(22, "F128 runtime unavailable")
+Private Function UXBQuadFromText(ByVal s As String, ByVal k As Integer) As UXBInterpValue
+    If UXBQuadReady(k) = 0 Then Return UXBInterpValueError(22, "wide float runtime unavailable")
     Dim raw(0 To 15) As UByte
     If InStr(s,"D") Or InStr(s,"d") Then
         For i As Integer = 0 To Len(s)-1
             If s[i]=68 Or s[i]=100 Then s[i]=101
         Next
     End If
-    quadParse(StrPtr(s), @raw(0))
-    Return UXBQuadResult(@raw(0))
+    wideRuntime(k).parseFn(StrPtr(s), @raw(0))
+    Return UXBQuadResult(@raw(0), k)
 End Function
 
 Private Function UXBQuadOp(ByVal opId As Integer, ByRef lhs As UXBInterpValue, ByRef rhs As UXBInterpValue) As UXBInterpValue
-    If UXBQuadReady() = 0 Then Return UXBInterpValueError(22, "F128 runtime unavailable")
+    Dim k As Integer = IIf(lhs.kind = UXB_VAL_F128 Or rhs.kind = UXB_VAL_F128, UXB_VAL_F128, UXB_VAL_F80)
+    If UXBQuadReady(k) = 0 Then Return UXBInterpValueError(22, "wide float runtime unavailable")
     Dim a(0 To 15) As UByte, b(0 To 15) As UByte, z(0 To 15) As UByte
     Dim sa As String = UXBInterpValueToString(lhs), sb As String = UXBInterpValueToString(rhs)
-    quadParse(StrPtr(sa), @a(0))
-    quadParse(StrPtr(sb), @b(0))
+    wideRuntime(k).parseFn(StrPtr(sa), @a(0))
+    wideRuntime(k).parseFn(StrPtr(sb), @b(0))
     Select Case opId
-    Case UXB_OPID_MIR_ADD, UXB_OPID_MIR_FADD, UXB_OPID_SYMBOL_2B: quadAdd(@a(0), @b(0), @z(0))
-    Case UXB_OPID_MIR_SUB, UXB_OPID_MIR_FSUB, UXB_OPID_SYMBOL_2D: quadSub(@a(0), @b(0), @z(0))
-    Case UXB_OPID_MIR_MUL, UXB_OPID_MIR_FMUL, UXB_OPID_SYMBOL_2A: quadMul(@a(0), @b(0), @z(0))
-    Case UXB_OPID_MIR_DIV, UXB_OPID_MIR_FDIV, UXB_OPID_SYMBOL_2F: quadDiv(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_ADD, UXB_OPID_MIR_FADD, UXB_OPID_SYMBOL_2B: wideRuntime(k).addFn(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_SUB, UXB_OPID_MIR_FSUB, UXB_OPID_SYMBOL_2D: wideRuntime(k).subFn(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_MUL, UXB_OPID_MIR_FMUL, UXB_OPID_SYMBOL_2A: wideRuntime(k).mulFn(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_DIV, UXB_OPID_MIR_FDIV, UXB_OPID_SYMBOL_2F: wideRuntime(k).divFn(@a(0), @b(0), @z(0))
     Case UXB_OPID_MIR_NEG, UXB_OPID_MIR_FNEG
-        a(15) Xor= 128
-        Return UXBQuadResult(@a(0))
+        a(IIf(k = UXB_VAL_F80, 9, 15)) Xor= 128
+        Return UXBQuadResult(@a(0), k)
     Case Else
-        Dim cmp As Integer = quadCompare(@a(0), @b(0))
+        Dim cmp As Integer = wideRuntime(k).cmpFn(@a(0), @b(0))
         Dim unordered As Integer = InStr(LCase(sa),"nan") Or InStr(LCase(sb),"nan")
         Select Case opId
         Case UXB_OPID_MIR_EQ, UXB_OPID_SYMBOL_3D: Return UXBInterpValueBool(cmp=0 And unordered=0)
@@ -80,8 +98,8 @@ Private Function UXBQuadOp(ByVal opId As Integer, ByRef lhs As UXBInterpValue, B
         Case UXB_OPID_MIR_LE, UXB_OPID_SYMBOL_3C3D: Return UXBInterpValueBool(cmp<=0 And unordered=0)
         Case UXB_OPID_MIR_GE, UXB_OPID_SYMBOL_3E3D: Return UXBInterpValueBool(cmp>=0 And unordered=0)
         End Select
-        Return UXBInterpValueError(22, "unsupported F128 operation")
+        Return UXBInterpValueError(22, "unsupported wide float operation")
     End Select
-    Return UXBQuadResult(@z(0))
+    Return UXBQuadResult(@z(0), k)
 End Function
 #endif
