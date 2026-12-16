@@ -1,9 +1,27 @@
 #include once "src/parser/ast.fbs"
 #include once "src/parser/ast_node_kind_id.fbs"
+Private Sub CheckKindKeys(ByVal spelling As String)
+    Dim node As ASTNode
+    node.kind = spelling
+    If node.kindUpperId <> UXBAstExactKindId(UCase(spelling)) Then End 58
+    If node.kindNormalizedId <> UXBAstExactKindId(UCase(Trim(spelling))) Then End 59
+End Sub
+
+Private Sub CheckOpKeys(ByVal spelling As String)
+    Dim node As ASTNode
+    node.op = spelling
+    If node.opUpperId <> UXBExactOpcodeId(UCase(spelling)) Then End 60
+    If node.opNormalizedId <> UXBExactOpcodeId(UCase(Trim(spelling))) Then End 61
+    If node.opTrimmedId <> UXBExactOpcodeId(Trim(spelling)) Then End 62
+End Sub
+
 Dim a As ASTNode
 a.kind = "IDENT"
 If a.kindId <> 3 Or a.kind <> "IDENT" Then End 1
 For i As Integer = 1 To UXB_AST_KIND_COUNT - 1
+    CheckKindKeys UXBAstKindNames(i)
+    CheckKindKeys LCase(UXBAstKindNames(i))
+    CheckKindKeys " " & LCase(UXBAstKindNames(i)) & " "
     a.kind = UXBAstKindNames(i)
     If a.kindId <> i Or a.kindExactId <> i Or a.kind <> UXBAstKindNames(i) Then End 2
 Next
@@ -89,6 +107,9 @@ Print "AST"; UXB_AST_KIND_COUNT - 1; " MIR"; UXB_OPID_MAX
 ' Exact keys must never normalize an operator or promote a legacy spelling.
 For i As Integer = 1 To UXB_OPID_MAX
     Dim opName As String = UXBOpcodeNameFromId(i)
+    CheckOpKeys opName
+    CheckOpKeys LCase(opName)
+    CheckOpKeys " " & LCase(opName) & " "
     a.op = opName
     If a.opId <> i OrElse a.op <> opName Then End 33
     raw.opcode = "unregistered"
@@ -129,4 +150,12 @@ For i As Integer = 1 To UXB_OPID_MAX
     If UXBMIRStep4HasVerifyRule(spelling) <> IIf(ruleName <> "", 1, 0) Then End 48
     If UXBMIRCanBePureScalar(spelling) <> IIf(ruleName = "verify_arith" Or ruleName = "verify_expr", 1, 0) Then End 49
 Next
+#define UXB_KEY(symbol, number, spelling) CheckKindKeys spelling : CheckKindKeys " " & LCase(spelling) & " "
+#include "src/parser/ast_legacy_keys.bi"
+#undef UXB_KEY
+#define UXB_KEY(symbol, number, spelling) CheckOpKeys spelling : CheckOpKeys " " & LCase(spelling) & " "
+#include "src/mir/op_legacy_keys.bi"
+#undef UXB_KEY
+CheckKindKeys " unregistered "
+CheckOpKeys " unregistered "
 Print "PASS numeric IR"

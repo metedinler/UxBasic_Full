@@ -34,6 +34,12 @@ LEGACY_KIND = re.compile(
     r'\bcase\s+ASTK_|\b\w*ChildByKind\s*\([^"\n]*?,\s*ASTK_|(?:<>|=)\s*ASTK_', re.I)
 
 
+# Recovering an ID via an AST or MIR spelling property adds a lookup to every visit.
+RELOOKUP = re.compile(
+    r'\bUXB(?:AstExactKind|ExactOpcode)Id\(\s*(?:(?:UCase|Trim|X64Upper|SemTnUp)\(\s*)*'
+    r'[\w.]+(?:\([\w.()]+\))?\.(?:kind|op|opcode)\s*\)', re.I)
+
+
 def inspect(name, text):
     # Join FreeBASIC continuations without changing the first line number.
     pending = ''
@@ -49,6 +55,9 @@ def inspect(name, text):
             continue
         branch = re.split(r'\s+then\b', line, maxsplit=1, flags=re.I)[0]
         # Round-trip tests intentionally exercise the public spelling API.
+        if name.startswith('src/') and 'exact' in line.lower():
+            for lookup in RELOOKUP.finditer(line):
+                yield 'dispatch', f'{name}:{start}: {lookup.group()}'
         if name.startswith('src/') and 'childbykind' in line.lower():
             if any(k.strip().upper() in AST for k in CHILD_LOOKUP.findall(line)):
                 yield 'dispatch', f'{name}:{start}: {line[:180]}'

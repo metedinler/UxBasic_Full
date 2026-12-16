@@ -127,3 +127,29 @@ LOOP anahtar sözcüğüne takılmadan doğrudan değer döngüsünü sınar.
 sözleşmeler ve tür parametreli koleksiyonlar AST, MIR ve JS üzerinde
 denetlenir. Hata örnekleri sıfırdan farklı çıkış ve eşleşen tanı gerektirir.
 Koleksiyon tanılarında argümanlar kaynak çağrısındaki sıraya göre 1'den başlar.
+
+## AST ve MIR kimliklerini yeniden kullanma
+
+Kanonik bir AST düğümünde tür kararı için doğrudan `kindId`, operatörün
+tam yazımı için `opId` kullanılabilir. Kayıtlı MIR komutunda `opcodeId`
+zaten kırpılmış ve büyük harfe çevrilmiş adın kimliğidir. Karar verirken
+komut metnini okuyup aynı adı tekrar aramak gerekmez.
+
+Eski çağrıların yazım kurallarını koruyan AST özellikleri aşağıdadır.
+Bu özellikler kayıt boyutunu değiştirmez.
+
+| Özellik | Önceki eşleştirme |
+|---|---|
+| kindUpperId | Türü boşluklarını koruyarak büyük harfe çevir |
+| kindNormalizedId | Türü kırp, büyük harfe çevir, eski negatif anahtarları da tanı |
+| opUpperId | Operatörü boşluklarını koruyarak büyük harfe çevir |
+| opTrimmedId | Operatörü yalnızca kırp |
+| opNormalizedId | Operatörü kırp ve büyük harfe çevir |
+
+Kanonik olmayan yazımlarda gerektiğinde özgün metin kullanılır. Örneğin
+`" add "` için yalnızca kırpma ve yalnızca büyük harfe çevirme ADD
+kimliğini üretmez. İkisini birlikte uygulayan özellik ADD kimliğini verir.
+`tests/compiler_consolidation/numeric_ir.bas` bu özellikleri katalog boyunca
+eski eşleştirme sonuçlarıyla karşılaştırır. Statik tarama doğrudan alan
+üzerinden yapılan tekrar aramalarını da bildirir. Yerel değişkenlere
+aktarılan tüm metinlerin kaynağını izleyen bir veri akışı analizi içermez.
