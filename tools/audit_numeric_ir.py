@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSIONS = {'.bas', '.fbs', '.bi', '.uxbh', '.uxmh', '.uxb', '.js', '.c', '.h', '.cpp', '.py', '.ps1', '.sh'}
 # Match decisions, excluding assignments in the body of a one-line If.
-TAG = r'(?:[A-Z0-9_]+_(?:STMT|EXPR|DECL)|MIR_[A-Z0-9_]+)'
+TAG = r'(?:[A-Z0-9_]+_(?:STMT|EXPR|DECL)|(?:GENERIC|TYPE)_(?:PARAM|ARG)|MIR_[A-Z0-9_]+)'
 CASE = re.compile(r'^case\s+(?:"[^"]+"\s*,\s*)*"' + TAG + '"', re.I)
 COMPARE = re.compile(r'(?:<>|=)\s*"(' + TAG + ')"', re.I)
 BRANCH = re.compile(r'^(?:if|elseif|while|do while|return)\s+', re.I)
@@ -88,6 +88,27 @@ def inspect(name, text):
             yield category, f'{name}:{start}: {branch[:180]}'
 
 
+# Candidates for review, not proof of a dispatch violation. A local may be
+# reassigned, or may need its original spelling for diagnostics as well.
+LOCAL_KIND = re.compile(
+    r'\b(\w+)(?:\s+As\s+String)?\s*=\s*(?:(?:UCase|Trim)\(\s*)*'
+    r'\w+\.ast\.nodes\([^)]*\)\.kind\b', re.I)
+LOCAL_ID = re.compile(r'\bUXBAstExactKindId\(\s*(\w+)\s*\)', re.I)
+
+
+def indirect_lookups(name, text):
+    origins = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        code = line.split("'", 1)[0]
+        if re.match(r'^\s*end\s+(function|sub|property)\b', code, re.I):
+            origins.clear()
+        if match := LOCAL_KIND.search(code):
+            origins[match[1].lower()] = number
+        for key in sorted(set(LOCAL_ID.findall(code))):
+            if key.lower() in origins:
+                yield 'indirect', f'{name}:{number}: {key} from line {origins[key.lower()]}'
+
+
 def main():
     counts = Counter()
     matches = []
@@ -116,8 +137,12 @@ def main():
         if path.suffix.lower() in {'.bas', '.fbs', '.bi'}:
             counts['freebasic'] += 1
             matches.extend(inspect(name, text))
+            if '--indirect' in sys.argv and name.startswith('src/'):
+                matches.extend(indirect_lookups(name, text))
     totals = Counter(category for category, _ in matches)
     print(dict(counts), 'dispatch', totals['dispatch'], 'other', len(matches) - totals['dispatch'])
+    if '--indirect' in sys.argv:
+        print('indirect', totals['indirect'])
     for category, location in matches:
         print(category, location)
     return int(bool(totals['dispatch']) and '--strict' in sys.argv)

@@ -3,6 +3,7 @@
 Private Sub CheckKindKeys(ByVal spelling As String)
     Dim node As ASTNode
     node.kind = spelling
+    If node.kindLookupId <> UXBAstExactKindId(spelling) Then End 63
     If node.kindUpperId <> UXBAstExactKindId(UCase(spelling)) Then End 58
     If node.kindNormalizedId <> UXBAstExactKindId(UCase(Trim(spelling))) Then End 59
 End Sub
@@ -128,6 +129,9 @@ If canonical.sourceTag <> UXB_SOURCE_FUNCTION_LABEL OrElse canonical.sourceAstKi
 raw.sourceAstKind = "custom"
 If raw.sourceTag <> UXB_SOURCE_OTHER OrElse raw.sourceAstKind <> "custom" Then End 39
 
+#define UXB_KEY(symbol, number, spelling) CheckKindKeys(LCase(spelling)) : CheckKindKeys(" " & spelling & " ")
+#include "src/parser/ast_legacy_keys.bi"
+#undef UXB_KEY
 #define UXB_KEY(symbol, number, spelling) If UXBAstExactKindId(spelling) <> symbol OrElse UXBAstNodeKindIdFromName(spelling) <> 0 Then End 40
 #include "src/parser/ast_legacy_keys.bi"
 #undef UXB_KEY

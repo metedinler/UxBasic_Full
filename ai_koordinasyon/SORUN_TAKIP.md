@@ -1,5 +1,27 @@
 # uXBasic Sorun Takip Defteri
 
+## AST kimlikleri ve S-218, S-239, S-396 kontrolü
+
+`python3 tools/audit_numeric_ir.py --strict --indirect` artık yerel
+değişkene alınan AST adının aynı yordamda UXBAstExactKindId ile tekrar
+aranmasını da raporluyor. Full c3c19d7 üzerinde 309 satır bulundu.
+Önce semantic_pass içinde 33, sonra kalan modüllerde 276 satır dönüştürüldü.
+Bu tarama doğrudan ast.nodes(...).kind, UCase ve Trim kalıplarını izler.
+X64Upper, Step3NodeKind ve yerel ASTNode kopyaları ayrı incelenmeli.
+Sıfır eşleşme tüm dönüşümlerin bittiği anlamına gelmez.
+
+GENERIC_PARAM, TYPE_PARAM, GENERIC_ARG ve TYPE_ARG eski yazımları yalnız
+arama için -46 ile -49 arasındaki anahtarları kullanıyor. Kayıt ve dışa
+aktarımda kullanılan kimlikler değişmedi. numeric_ir.bas eski yazımları
+küçük harfli ve boşluklu biçimleriyle de denetliyor.
+
+S-218 için BYTE bugün I8 olarak ayrıştırılıyor. İki eski eksik SLOT testi
+adla tanımlı EVENT çağrısını reddetmeyi bekliyor. Semantik geçiş doğrudan
+çağrıya izin veriyor. S-239 ve S-396 aynı numarayı reddetmeyi isterken
+tasktable_slot_overwrite_yama5 son kaydın kullanılmasını bekliyor.
+Bu beklentiler değiştirilmedi. S-396 içindeki SLOT adıyla ve numarayla
+tetikleme, doğrudan EVENT çağrısından ayrı sınanmalı.
+
 ## S-003 — Kapalı olay ve bağımsız SLOT kayıtları
 
 MIR, TRIGGER çağrısında kapalı olayın gövdesini çalıştırıyordu.
