@@ -11764,3 +11764,23 @@ s229 örneği AST, MIR, JS, WASM, AST-x64 ve MIR-x64 üzerinde 42/42 geçti.
 İki x64 yolu Wine üzerinde sınandı. s229b, s229d ve s229e için AST-x64
 test listesine eklendi. Dinamik REDIM kayıt dizileri AST-x64 genel
 denetiminde hâlâ reddediliyor. Bu sonuçlar o kısıtı kaldırmıyor.
+
+### KAPSAM-034 — AST-x64 REDIM kayıt dizileri (kısmi)
+
+Tek boyutlu, STRING sahibi olmayan TYPE kayıtlarında mevcut dizi
+tanımlayıcısı ve yerleşim boyutu kullanılıyor. İki alan adresi hesabı
+X64EmitFieldRootAddress içinde birleştirildi. tests/record_resize içindeki
+grow ve local_rows, alt sınır, PRESERVE ve temizleme denetimlerinde
+altı yolda 12/12 geçti. STRING alanlı dinamik kayıt denemesi AST-x64
+üretiminde açıkça reddedildi. Çok boyutlu dinamik kayıtlar ve STRING
+alanlarının kopyalama ve bırakma işlemleri açık.
+
+### KAPSAM-035 — REDIM sırasında BYREF kayıt geri yazımı (tek boyut çözüldü)
+
+AST yorumlayıcısı shrink örneğinde silinen kaydın eski alan adresini
+kullanıyor ve UNREACHABLE yazıyordu. AST-x64 bu çağrıyı reddediyordu.
+Artık alanın kayıt içindeki konumu ve mantıksal indis saklanıyor.
+Dönüşte güncel sınırlar ve veri adresi kullanılıyor. resize_call altı
+yolda iki alanı da yeni bloğa yazdı. negative/shrink altı yolda sınır
+hatası verdi. Windows çıktıları Wine üzerinde çalıştırıldı.
+Çalıştırma komutları tests/record_resize/README.md içindedir.

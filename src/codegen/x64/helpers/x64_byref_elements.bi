@@ -1,6 +1,7 @@
 Type X64ByRefElement
     off As Integer
     textOffset As Integer
+    fieldOffset As Integer
     dynamicName As String
     scratch As String
 End Type
@@ -10,25 +11,34 @@ Private Function X64EmitByRefArgumentAddress(ByRef ps As ParseState, ByVal argNo
     Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER
         Return X64EmitAddrOfVar(cg, Trim(ps.ast.nodes(argNode).value), errText)
     Case UXB_AST_KIND_FIELD_EXPR
-        ' S-229 lowers record arguments to scalar fields. Only stage fields
-        ' whose storage stays at the same address throughout the call.
-        Dim root As Integer = argNode
-        Do While root >= 0 AndAlso ps.ast.nodes(root).kindNormalizedId = UXB_AST_KIND_FIELD_EXPR
-            root = ps.ast.nodes(root).left
-        Loop
-        Dim rootName As String, subscript As Integer, strideBytes As Integer
-        If root < 0 Then
-            errText = "AST-x64: missing BYREF field base"
-            Return 0
-        End If
-        If X64TryExtractIndexedTarget(ps, root, rootName, subscript) <> 0 Then
-            If X64SdaKind(ps, rootName) <> 0 OrElse X64ParamArrayElemBytes(cg, rootName, strideBytes) <> 0 Then
-                errText = "AST-x64: BYREF field of resizable array unsupported (S-167-L)"
+        ' S-229: a resized record needs both its logical index and the
+        ' scalar leaf offset. Never retain the old data pointer.
+        Dim rootName As String, fieldPath As String, rootType As String, fieldType As String
+        Dim root As Integer, fieldSize As Integer, fieldOffset As Integer
+        If X64ResolveFieldInfo(ps, argNode, cg, rootName, fieldPath, root, rootType, fieldOffset, fieldType, fieldSize, errText) = 0 Then Return 0
+        Dim arrayName As String, subscript As Integer, strideBytes As Integer
+        If root >= 0 AndAlso X64TryExtractIndexedTarget(ps, root, arrayName, subscript) <> 0 Then
+            If X64ParamArrayElemBytes(cg, arrayName, strideBytes) <> 0 Then
+                errText = "AST-x64: BYREF field of array parameter unsupported (S-167-L)"
                 Return 0
             End If
+            If X64SdaKind(ps, arrayName) <> 0 Then
+                strideBytes = X64SdaStride(ps, arrayName)
+                If fieldOffset < 0 OrElse fieldSize <= 0 OrElse fieldOffset > strideBytes - fieldSize Then
+                    errText = "AST-x64: invalid dynamic record field layout"
+                    Return 0
+                End If
+                item.dynamicName = arrayName
+                item.fieldOffset = fieldOffset
+                If X64EmitExprToRax(ps, subscript, cg, errText) = 0 Then Return 0
+                X64EmitText cg, "    mov [rsp + " & X64ToStr(item.off) & "], rax"
+                If X64EmitSdaElementAddr(ps, cg, arrayName) = 0 Then Return 0
+                X64EmitText cg, "    lea rax, [rcx + " & X64ToStr(fieldOffset) & "]"
+            End If
         End If
-        Dim fieldType As String, fieldSize As Integer
-        If X64EmitAddrOfFieldExpr(ps, argNode, cg, fieldType, fieldSize, errText) = 0 Then Return 0
+        If item.dynamicName = "" Then
+            If X64EmitAddrOfFieldExpr(ps, argNode, cg, fieldType, fieldSize, errText) = 0 Then Return 0
+        End If
         If fieldSize <> X64ByRefValueBytes(paramType) OrElse X64TypeNameIsStringLike(fieldType) <> X64TypeNameIsStringLike(paramType) Then
             errText = "AST-x64: incompatible BYREF field storage"
             Return 0
@@ -111,7 +121,7 @@ Private Function X64CommitByRefElements(ByRef ps As ParseState, ByRef cg As X64C
                 errText = "AST-x64: missing array descriptor for BYREF writeback"
                 Return 0
             End If
-            X64EmitText cg, "    mov r10, rcx"
+            X64EmitText cg, "    lea r10, [rcx + " & X64ToStr(items(i).fieldOffset) & "]"
         Else
             X64EmitText cg, "    mov r10, " & saved
         End If

@@ -21,9 +21,10 @@ def run(args, cwd, *, build=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parent / "negative" / "shrink.uxb")
     args = parser.parse_args()
     compiler = args.compiler.resolve()
-    source = Path(__file__).resolve().parent / "negative" / "shrink.uxb"
+    source = args.source.resolve()
     with TemporaryDirectory() as root:
         for engine in ("AST", "MIR", "JS", "WASM"):
             folder = Path(root) / engine
