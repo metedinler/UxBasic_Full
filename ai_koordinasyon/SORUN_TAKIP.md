@@ -11629,3 +11629,32 @@ wasm_typed_instructions.fbs içindeki çağrı sonrası geri yazma, aynı hücre
 paylaşan parametreler ve global erişimler için yetersiz. Beklenen sonuçlar
 korundu. İki x64 yolunda byref_alias_basic ve byref_with_local_shadow
 yeniden geçti. Eski AST-x64 açık kaydı için üstteki kapanış geçerlidir.
+
+### KAPSAM-024 — WASM skaler BYREF görünürlüğü (bildirilen iki vaka düzeltildi)
+
+Doğrudan çağrılarda modül değişkenleri ve aynı yerelin birden çok parametreye
+aktarılması için gerekli bağları taşıyan WASM fonksiyonları üretiliyor.
+Aynı bağlar yeniden kullanılıyor. İç içe ve özyinelemeli çağrılar bu
+bağları koruyor. Genel dışa aktarılan fonksiyon imzası değişmedi.
+Farklı bağ düzenleri ek fonksiyon üretebildiğinden WAT boyutu artabilir.
+
+- routine_scope 14/16 iken 16/16 oldu. byref_alias_basic 5/9/9/11 verdi.
+- byref_contract içindeki üç pozitif örnek AST/MIR/JS/WASM üzerinde 12/12 geçti.
+- byref_visibility/forward ve distinct aynı yereli aktarma, özyineleme,
+  gölgeleme ve ters sırada farklı değişkenlerle çağırmayı doğruluyor.
+  Alan ve dizi elemanı takma adlarının tüm birleşimleri sınanmadı.
+
+## KAPSAM-025 — WASM sanal metotta aynı değişken (düzeltildi)
+
+twin 6/6 yerine 3/4, override_alias 31/31 yerine 11/21 üretiyordu.
+Host 94 çalışma anında seçilen metoda ait bağları kullanıyor. Negatif
+seçici, modülün dışa aktardığı çağrı yeri bilgisini gösterir. Bu özelliği
+kullanan WASM için aynı sürümün JS çalışma zamanı gereklidir.
+Dört byref_visibility örneği AST, MIR, JS, WASM ve Windows MIR-x64
+(Wine) üzerinde 20/20 geçti. Beklenen sonuçlarda değişiklik yapılmadı.
+
+## KAPSAM-026 — S-167-L AST-x64 metot BYREF (açık)
+
+Windows AST-x64 forward ve distinct örneklerini çalıştırıyor. twin ve
+override_alias için NASM üretimi S-167-L tanısıyla reddediliyor. ABI'de
+alıcı ile birlikte parametre adresleri taşınmadan denetim kaldırılmamalı.

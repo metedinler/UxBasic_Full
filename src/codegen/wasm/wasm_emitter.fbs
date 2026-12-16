@@ -499,7 +499,7 @@ Private Function UXBWasmEmitOneInstruction(ByRef module As MIRModule, ByRef ins 
             For wasmArgIdx = 1 To ins.operandCount - 1
                 outText &= UXBWasmEmitValue(ins.operands(wasmArgIdx))
             Next wasmArgIdx
-            outText &= "      call $" & UXBWasmSafeName(wasmCallTarget) & Chr(10)
+            outText &= "      call $" & UXBWasmDirectTarget(module, wasmCallFnIdx, ins, 1) & Chr(10)
             outText &= UXBWasmEmitByRefStoreBack(module.functions(wasmCallFnIdx), ins, 1)
             If Trim(ins.result) <> "" Then
                 outText &= UXBWasmEmitVarSet(ins.result)
@@ -743,7 +743,7 @@ Private Function UXBWasmEmitOneInstruction(ByRef module As MIRModule, ByRef ins 
         End If
         Dim targetName As String
         targetName = UCase(Trim(ins.operands(0)))
-        If Left(targetName, 11) = "__VT_SLOT__:" Then
+        If Left(targetName, 12) = "__VT_SLOT__:" Then
             Dim slotPos As Integer
             slotPos = InStrRev(targetName, ":")
             If slotPos <= 0 Then
@@ -760,7 +760,7 @@ Private Function UXBWasmEmitOneInstruction(ByRef module As MIRModule, ByRef ins 
             ' to the callee, and position 2 reads operands(startIndex + 2) -- so the base that makes the first argument operands(4)
             ' is 2. With 4 the first two arguments were skipped (`c.Scale(7)` ran with 0).
             Dim vtMethodFn As Integer = UXBWasmFindVirtualTargetFn(module, ins)
-            outText = UXBWasmEmitHostCall16(94, ins, 2, ins.result, ins.operands(1), LTrim(Str(slotId)))
+            outText = UXBWasmEmitHostCall16(94, ins, 2, ins.result, ins.operands(1), UXBWasmVirtualSelector(module, ins, slotId))
             If vtMethodFn >= 0 Then outText &= UXBWasmEmitHostByRefTail(module.functions(vtMethodFn), ins, 3)
             Return outText
         End If
@@ -785,9 +785,10 @@ Private Function UXBWasmEmitOneInstruction(ByRef module As MIRModule, ByRef ins 
             Dim paramOffset As Integer = IIf(Trim(ins.operands(1)) <> "", 1, 0)
             outText &= UXBWasmTypedValue(ins.operands(ai), module.functions(directFn).paramVarTypes(ai - 4 + paramOffset))
         Next ai
-        outText &= "      call $" & UXBWasmSafeName(targetName) & Chr(10)
         Dim methodFn As Integer = UXBWasmFindFunctionIndex(module, targetName)
-        If methodFn >= 0 Then outText &= UXBWasmEmitByRefStoreBack(module.functions(methodFn), ins, 4 - IIf(Trim(ins.operands(1)) <> "", 1, 0))
+        If methodFn < 0 Then errText = "WASM method target not found": Return ""
+        outText &= "      call $" & UXBWasmDirectTarget(module, methodFn, ins, 4 - IIf(Trim(ins.operands(1)) <> "", 1, 0)) & Chr(10)
+        outText &= UXBWasmEmitByRefStoreBack(module.functions(methodFn), ins, 4 - IIf(Trim(ins.operands(1)) <> "", 1, 0))
         If Trim(ins.result) <> "" Then
             Dim resultFn As Integer = UXBWasmFindFunctionIndex(module, targetName)
             outText &= UXBWasmConvert(module.functions(resultFn).returnType, UXBWasmValueType(ins.result)) & UXBWasmEmitVarSet(ins.result)
@@ -820,7 +821,7 @@ Private Function UXBWasmEmitOneInstruction(ByRef module As MIRModule, ByRef ins 
             Return ""
         End If
         Dim vtCallFn As Integer = UXBWasmFindVirtualTargetFn(module, ins)
-        outText = UXBWasmEmitHostCall16(94, ins, 2, ins.result, ins.operands(1), LTrim(Str(virtualSlotId)))
+        outText = UXBWasmEmitHostCall16(94, ins, 2, ins.result, ins.operands(1), UXBWasmVirtualSelector(module, ins, virtualSlotId))
         If vtCallFn >= 0 Then outText &= UXBWasmEmitHostByRefTail(module.functions(vtCallFn), ins, 3)
         Return outText
 
@@ -1037,7 +1038,7 @@ Private Sub UXBWasmCollectInstructionNames(ByRef ins As MIRIRInstruction, ByRef 
     End Select
 End Sub
 
-Private Function UXBWasmEmitFunction(ByRef module As MIRModule, ByRef originalFn As MIRFunction, ByRef errText As String) As String
+Private Function UXBWasmEmitFunction(ByRef module As MIRModule, ByRef originalFn As MIRFunction, ByRef errText As String, ByVal variantId As Integer = -1) As String
     Dim fn As MIRFunction
     If UXBWebPrepareControlFlow(originalFn, fn, errText) = 0 Then Return ""
     Dim outText As String
@@ -1054,6 +1055,11 @@ Private Function UXBWasmEmitFunction(ByRef module As MIRModule, ByRef originalFn
 
     UXBWasmPrepareValueTypes module, fn
     fnName = UXBWasmSafeName(fn.name)
+    gWasmRefBindings = ""
+    If variantId >= 0 Then
+        fnName = UXBWasmRefLabel(variantId)
+        gWasmRefBindings = gWasmRefVariants(variantId).bindings
+    End If
     knownNames = ""
     localDecls = ""
     ' names this function declares itself shadow same-named module globals
@@ -1318,6 +1324,10 @@ Public Function UXBWasmEmitWatFromMIR(ByRef module As MIRModule, ByRef watPath A
         outText &= "  (global $__U_" & unionRootSafe & " i32 (i32.const " & Trim(Str(unionRootStart)) & "))" & Chr(10)
     Next unionRootIndex
 
+    gWasmRefExports = ""
+    gWasmRefSiteCount = 0
+    gWasmRefCount = 0
+    ReDim gWasmRefVariants(0 To 7)
     For i = 0 To module.functionCount - 1
         fnText = UXBWasmEmitFunction(module, module.functions(i), errText)
         If errText <> "" Then Return 0
@@ -1325,6 +1335,15 @@ Public Function UXBWasmEmitWatFromMIR(ByRef module As MIRModule, ByRef watPath A
         outText &= "  (export " & Chr(34) & UXBWasmSafeName(module.functions(i).name) & Chr(34) & " (func $" & UXBWasmSafeName(module.functions(i).name) & "))" & Chr(10)
     Next i
 
+    Dim refIndex As Integer = 0
+    Do While refIndex < gWasmRefCount
+        fnText = UXBWasmEmitFunction(module, module.functions(gWasmRefVariants(refIndex).fnIndex), errText, refIndex)
+        If errText <> "" Then Return 0
+        outText &= fnText
+        refIndex += 1
+    Loop
+    gWasmRefBindings = ""
+    outText &= gWasmRefExports
     If gUxbWasmNeedIpow64 <> 0 Then outText &= UXBWasmIpow64Wat()
     outText &= gWasmStringData & ")" & Chr(10)
     ' Literal pages precede memory.grow (GOSUB); never overlap VIRTUAL or UNION.
