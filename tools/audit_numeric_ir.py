@@ -110,6 +110,14 @@ def indirect_lookups(name, text):
 
 
 def main():
+    from hashlib import sha256
+    frozen = {}
+    if '--archive-baseline' in sys.argv:
+        for line in (ROOT / 'tools/numeric_ir_archive.sha256').read_text().splitlines():
+            digest, name = line.split('  ', 1)
+            if not name.startswith('tests/'):
+                raise ValueError(name)
+            frozen[name] = digest
     counts = Counter()
     matches = []
     raw = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT)
@@ -136,11 +144,18 @@ def main():
             counts['source'] += 1
         if path.suffix.lower() in {'.bas', '.fbs', '.bi'}:
             counts['freebasic'] += 1
-            matches.extend(inspect(name, text))
+            archived = False
+            if name in frozen:
+                archived = sha256(data.replace(b'\r\n', b'\n')).hexdigest() == frozen.pop(name)
+                if not archived:
+                    matches.append(('dispatch', name + ': archive checksum changed'))
+            for category, location in inspect(name, text):
+                matches.append(('archive' if archived and category == 'dispatch' else category, location))
             if '--indirect' in sys.argv and name.startswith('src/'):
                 matches.extend(indirect_lookups(name, text))
+    matches.extend(("dispatch", name + ": missing archive file") for name in frozen)
     totals = Counter(category for category, _ in matches)
-    print(dict(counts), 'dispatch', totals['dispatch'], 'other', len(matches) - totals['dispatch'])
+    print(dict(counts), 'dispatch', totals['dispatch'], 'archive', totals['archive'], 'other', len(matches) - totals['dispatch'] - totals['archive'])
     if '--indirect' in sys.argv:
         print('indirect', totals['indirect'])
     for category, location in matches:

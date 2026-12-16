@@ -1,5 +1,13 @@
 # uXBasic Sorun Takip Defteri
 
+## Kapsam ve doğrulama sırası
+
+1. KAPSAM-001 açık. İki depoda erişilen arşivlerin tüm tests ve xtestx yolları mevcut. Ana doc ve docs arşivi eksik olduğu için tasarım koleksiyonunun tamlığı doğrulanmadı.
+2. KAPSAM-006 ayrıştırıldı. tools/audit_numeric_ir.py --strict tüm tarihsel kopyaları da denetler. --archive-baseline ile yalnızca 33 doğrulanmış tests dosyasındaki 597 eski karşılaştırma ayrı raporlanır. Dosya kaybı veya içerik değişikliği bu denetimi durdurur. Satır sonları normalleştirilir.
+3. KAPSAM-003 açık. Linux AST üzerinde adim08_call_dll, adim15_call_dll_beep ve 32_winapi_messagebox_decl başarısız. Windows koşusunda davranışı ve Linux hedefinde beklenen tanıyı ayrı doğrula.
+4. KAPSAM-004 ve KAPSAM-005 açık. BYTE takma adı ve iki SLOT eksikliği testi başarıyla derleniyor. Eski olumsuz beklentileri değiştirmeden önce BYTE ve adlandırılmış EVENT sözleşmelerini tasarımla karşılaştır.
+5. KAPSAM-007 açık. python3 tools/coverage_inventory.py inventory.csv ile bildirimleri çıkar. UNMAPPED, o satır için motor kanıtı bağlanmadığını gösterir. Önce dil öğelerini olumlu, sınır ve hatalı girdilerle sınayıp beklenen çıktı ve tanı ile eşleştir. WAT dönüşümünü ve WASM yürütmesini ayrı izle. Sonra 47 kitaplık ve 1131 sarmalayıcı kaydını doğrula. DLL dışa aktarımları bağımlılıkları da içerir. Linux'ta linux/check_libraries.py linux/out/lib calls.json ile 17 kitaplıkta 57 farklı sembol çağrısı kaydedildi. Bu çağrılar uXBasic sarmalayıcı kapsamını kanıtlamaz.
+
 ## S-108 ve S-037 — Hamle-3 çağrı zinciri
 
 Eski hamle3_chain_mir_x64 örneği nesneleri oluşturmuyor, parametresiz
@@ -12,14 +20,13 @@ adresi hesaplarken çağrıyı bir kez yürütüp NULL denetimi yapıyor.
 Altı motorun beşi eski kodla geçiyordu. Düzeltilen AST-x64 de
 MinGW-w64 ve Wine ile doğrulandı.
 
-### Açık bulgu — sınıf alanlarının ortak referans üzerinden güncellenmesi
+### KAPSAM-002 çözüldü — ortak sınıf referansı
 
-ai_koordinasyon/repro/nested_class_alias.uxb iki farklı yoldan aynı
-Leaf nesnesine erişiyor. Beklenen 19, 23, 23, 23. AST ve MIR çıktısı
-0, 0, 19, 4. Alana yazma ve okuma yolları sınıf referansları ile satır
-içi TYPE alanlarını ayırmalı. Yalnız hedefi geçici bir değişkene alan
-deneme doğrudan okumayı düzeltmediği için yayımlanmadı. Hamle-3
-başarısı bu ayrı sorunu kapatmıyor.
+tests/oop_parity/class_field_alias_store.uxb artık 19, 23, 23, 23 üretiyor.
+DELETE dönüşümünden sonra sınıf alanları işaretleniyor. Ara alıcı yazmada
+bir kez hesaplanıyor. class_field_nested ile birlikte AST, MIR, JS, WASM
+ve Wine altında AST-x64 ve MIR-x64 yollarında doğrulandı.
+
 ## S-101 — AST-x64 dizi sınırları
 
 AST-x64 parametreyi bildirimin adıyla aramadan önce geçerli yordamda
