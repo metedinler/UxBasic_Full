@@ -706,7 +706,7 @@
         // S-652: degistirici islemler (ADD/PUSH/SET/REMOVE/CLEAR) basarida dilin DOGRU degeri -1'i dondurur (AST, MIR, x64 ile ayni);
         // gecersiz dizin AST ve MIR gibi calisma anı hatasidir.
         if (o === "ADD" || o === "PUSH") { c.value.push(args[0]); return -1; }
-        if (o === "GET") return c.value[Number(args[0]) | 0];
+        if (o === "GET") { const i = Number(args[0]) | 0; if (i < 0 || i >= c.value.length) return fail("UXB_COLLECTION_INDEX", "LIST index out of range"); return c.value[i]; }
         if (o === "SET") {
           const i = Number(args[0]) | 0;
           if (i < 0 || i >= c.value.length) return fail("UXB_COLLECTION_INDEX", "LIST index out of range");
@@ -723,7 +723,7 @@
         if (o === "LEN") return c.value.length;
       } else if (c.kind === "DICT") {
         if (o === "SET") { c.value.set(String(args[0]), args[1]); return -1; }
-        if (o === "GET") return c.value.get(String(args[0]));
+        if (o === "GET") { const k = String(args[0]); if (!c.value.has(k)) return fail("UXB_COLLECTION_KEY", "DICT key not found"); return c.value.get(k); }
         if (o === "KEYAT") { const i = Number(args[0]) | 0; const keys = Array.from(c.value.keys()); if (i < 0 || i >= keys.length) return fail("UXB_COLLECTION_INDEX", "DICT key index out of range"); return keys[i]; }
         if (o === "VALUEAT") { const i = Number(args[0]) | 0; const values = Array.from(c.value.values()); if (i < 0 || i >= values.length) return fail("UXB_COLLECTION_INDEX", "DICT value index out of range"); return values[i]; }
         if (o === "HAS") return c.value.has(String(args[0])) ? -1 : 0;   // S-569/S-246: dilde DOGRU = -1 (AST, MIR, x64 ile ayni)

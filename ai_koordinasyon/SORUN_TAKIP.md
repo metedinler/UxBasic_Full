@@ -12196,3 +12196,38 @@ motorda 18/18. Windows x64 çıktıları NASM ve MinGW ile derlenip Wine
 altında çalıştırıldı. AST/MIR/JS/WASM için P6 82/82, oop_parity
 içinde çıktı ve motor listesi olan 85 olumlu örnekte 323/323.
 Linux genel 725/725, ELF 31/31. Bu seçki tüm arşivi kapsamaz.
+
+### KAPSAM-073 — Koleksiyon sonuçları ve sınırlar (çözüldü)
+
+S-652 kararı uyarınca başarılı değiştirme -1 döndürür. SETREMOVE ile
+aynı üye iki kez silinse de sonuç -1. AST-x64 artık temizleme ve silme
+çağrılarını bağlıyor ve yerel durum kodunu denetliyor. MIR yorumlayıcı
+koleksiyon işlemlerini ortak 22 kimlikle seçiyor. WASM'de geçersiz
+LISTGET, LISTSET, LISTREMOVE ve DICTGET, JS'de geçersiz LISTGET ve
+DICTGET artık hatayla duruyor. p6_remove, s652_koleksiyon_sonuc,
+p6_kurucu, p6_kurucu_okuma ve dört olumsuz örnek altı motorda 48/48.
+x64 yolları NASM, MinGW ve Wine ile çalıştırıldı.
+
+### KAPSAM-074 — S-543 Linux yığını (başlatıcıda çözüldü)
+
+8 MiB ile derin ve sonsuz özyineleme AST/MIR'de çöküyordu. Linux
+run_uxb.sh alt süreçte yumuşak sınırı gerektiğinde 128 MiB'a yükseltir.
+Daha yüksek sınırı korur ve sistemin katı sınırını aşmaz. T(900) ve
+sonsuz çağrıda beklenen tanı 4/4 geçti. Doğrudan ikiliyi çalıştıranlar
+ve katı sınırı düşük ortamlar için bu güvence yoktur.
+
+S-534 Linux LF dosya uzunlukları 8 ve 4, Windows CRLF için 11 ve 5.
+Runner Linux AST/MIR beklentilerini ayrı okur. kv_kapanis 370/380
+sonucundan 376/380'e çıktı. P6 107/107, r2_typed_collections 39/39,
+genel Linux 725/725, ELF 31/31. Tüm arşiv taraması değildir.
+
+### KAPSAM-075 — S-691 IEEE çıktı biçimi (açık)
+
+Linux AST ve MIR sıfıra bölmede inf, -inf, nan yerine INF, -INF, NAN
+yazıyor. İki karşılaştırma başarısız. Beklenti korundu.
+
+### KAPSAM-076 — S-780 Linux sistem çağrıları (açık)
+
+s780_dll_sifir_arguman AST ve MIR üzerinde Win32 API unavailable
+tanısıyla duruyor. GetTickCount, GetCurrentProcessId, Sleep ve abs
+için Linux karşılıklarıyla sıfır argüman sözleşmesi sınanmalı.

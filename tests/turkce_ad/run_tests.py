@@ -66,6 +66,10 @@ def main():
             expected = test_root / 'expected' / source.stem
             output_file = expected.with_suffix('.txt')
             case = {'output': output_file.read_text(encoding='utf-8-sig').strip().replace('\r', '') if output_file.exists() else ''}
+            # File lengths differ when PRINT writes LF on Linux and CRLF on Windows.
+            linux_output = expected.with_suffix('.linux.txt')
+            if sys.platform.startswith('linux') and linux_output.exists():
+                case['linux_output'] = linux_output.read_text(encoding='utf-8-sig').strip().replace('\r', '')
             engines_file = expected.with_suffix('.engines.txt')
             if engines_file.exists():
                 engine_lines = [line.strip() for line in engines_file.read_text(encoding='utf-8-sig').splitlines()
@@ -167,6 +171,8 @@ def main():
 
     def run_case(task):
         name, case, engine = task
+        if engine in ('AST', 'MIR') and 'linux_output' in case and sys.platform.startswith('linux'):
+            case = dict(case, output=case['linux_output'])
         evidence = output / name / engine
         evidence.mkdir(parents=True, exist_ok=True)
         source = test_root / (name + '.uxb')
