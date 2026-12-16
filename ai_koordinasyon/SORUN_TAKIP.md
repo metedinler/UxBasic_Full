@@ -30,6 +30,24 @@ bloklar arası etkinlik durumları henüz tam doğrulanmadı. EVENT adı ve yuva
 numarası görev örneği kimliğinden ayrıdır. TASK ve TASKGROUP yaşam döngüsü,
 THREAD ve PARALEL yürütmesi, görev PIPE ve boru operatörü ayrı sınanmalı.
 
+## S-396 ve KAPSAM-010 — kayıt korunarak açma ve kapatma
+
+Aynı blokta önceden bağlanmış bir EVENT için ON SLOT Pulse ve OFF SLOT 7
+aynı kaydı adı veya numarasıyla bulur. OFF kaydı silmez. ON yeniden
+etkinleştirir. H-005 uyarınca aynı numaraya sonradan gelen bağın adı geçerlidir.
+
+Önce ON EVENT Tick, OFF EVENT Tick örneği yalnız AST ve iki x64 yolunda
+çalışıyordu. MIR yorumlayıcısı RT_LIBRARY_CALL, JS ve WASM eksik SLOT_ON
+hatası veriyordu. src/mir/mir_slot_service.bi içindeki ortak sayısal hizmet
+kimlikleriyle denetim eklendi. JS ve WASM aynı etkinlik kaydını kullanıyor.
+MIR yorumlayıcısı yüklü yerel çalışma zamanına da etkinlik durumunu iletiyor.
+
+tests/r2_call_context/slot_toggle, slot_toggle_alias, slot_toggle_rebind
+sırasıyla olay adını, yuva adını ve numarasını, yeniden bağlama sonrasında
+etkinleştirmeyi kapsar. Kayıt bulunmadığında ve numara aralık dışındayken
+tanı ON veya OFF adını gösterir. Dinamik kayıt kaldırma, farklı bloklardan
+erişim ve birden çok yuvanın aynı hedefte bağımsız durumu hâlâ açık.
+
 ## S-396 ve KAPSAM-005 — statik SLOT çözümleme
 
 KAPSAM-005 kapandı. S-396 kısmen uygulandı. Adı verilen EVENT doğrudan
@@ -41,12 +59,12 @@ TRIGGER SLOT Kaydet ve TRIGGER SLOT 5 hedefi semantik aşamada ortak
 görev düğümüne çözümlenir. Kısa ad bir görevle çakışırsa doğrudan görev
 önce gelir. slot_alias ve slot_disabled ile veri aktarımı ve OFF durumu
 AST, MIR, JS, WASM ve Wine altında AST-x64 ve MIR-x64 yollarında sınandı.
-Linux deposundaki linux/test_slot_contract.sh yedi hata örneğini AST ve
+Linux deposundaki linux/test_slot_contract.sh dokuz hata örneğini AST ve
 MIR ile kontrol eder. linux/test_event_win64.sh Windows çıktılarını denetler.
 
 KAPSAM-008 açık. İki ayrı numara aynı hedefin ON/OFF durumunu paylaşıyordu.
 Açık SLOT çağrısı böyle bir hedefte artık tanı verir. Bağ başına bağımsız
-çalışma zamanı durumu, bloklar arası çözümleme ve dinamik ON/OFF SLOT
+çalışma zamanı durumu, bloklar arası çözümleme ve dinamik yuva numaraları
 henüz desteklenmiyor. Aynı numarayı tekrar kullanma kararı KAPSAM-009 içinde güncellendi.
 S-396 içindeki görev tutamacı ve PIPE sonuçları bu değişikliğin dışında.
 

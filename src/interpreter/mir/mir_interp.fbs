@@ -2,6 +2,7 @@
 #define UXB_MIR_INTERP_FBS
 
 #include once "../../mir/mir_instruction.fbs"
+#include once "../../mir/mir_slot_service.bi"
 #include once "../../mir/mir_exc_fields.fbs"
 #include once "../common/interp_context.fbs"
 #include once "mir_interp_state.fbs"
@@ -871,6 +872,79 @@ Private Function UXBMIRInterpExecTaskRuntimeCall( _
         Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "MIR method target not found: " & callName)
     End If
 
+    Dim slotService As Integer = UXBMIRSlotService(callName)
+    Select Case slotService
+    Case UXB_MIR_SLOT_DEF
+        handledOut = 1
+        If ins.operandCount < 5 Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "SLOT_DEF kind,name,id,routine ister")
+        Dim kindText As String
+        Dim nameText As String
+        Dim routineName As String
+        kindText = UXBMIRInterpOperandText(st, ins, 1)
+        nameText = UXBMIRInterpOperandText(st, ins, 2)
+        routineName = UXBMIRInterpOperandText(st, ins, 4)
+        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("TASK", kindText, nameText), routineName
+        Return UXBInterpValueVoid()
+
+    Case UXB_MIR_SLOT_ON, UXB_MIR_SLOT_OFF
+        handledOut = 1
+        If ins.operandCount <> 3 Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "SLOT control requires a bound target")
+        Dim controlKind As String = UXBMIRInterpOperandText(st, ins, 1)
+        Dim controlTarget As String = ins.operands(2)
+        Dim activeKey As String = UXBMIRInterpSlotKey("SLOTACTIVE", controlKind, controlTarget)
+        If UXBMIRInterpGetTextVar(st, activeKey) = "" Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "SLOT control target not bound")
+        Dim enableSlot As Integer = IIf(slotService = UXB_MIR_SLOT_ON, 1, 0)
+        UXBMIRInterpSetTextVar st, activeKey, Str(enableSlot)
+        Dim boundId As String = UXBMIRInterpGetTextVar(st, UXBMIRInterpSlotKey("SLOTID", controlKind, controlTarget))
+        If boundId <> "" AndAlso uxb_runtime_is_loaded() Then uxb_slot_control ValInt(boundId), enableSlot
+        Return UXBInterpValueVoid()
+
+    Case UXB_MIR_SLOT_BIND
+        handledOut = 1
+        If ins.operandCount < 6 Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "SLOT_BIND name,id,state,kind,target ister")
+        Dim bindName As String
+        Dim stateText As String
+        Dim bindKind As String
+        Dim targetName As String
+        bindName = UXBMIRInterpOperandText(st, ins, 1)
+        stateText = UXBMIRInterpOperandText(st, ins, 3)
+        bindKind = UXBMIRInterpOperandText(st, ins, 4)
+        targetName = UXBMIRInterpOperandText(st, ins, 5)
+
+        ' UXB_FIX_YAMA5: Bazı canonical/MIR geçişlerinde kind operandı __tN
+        ' geçici değişkeni henüz çözülemezse "0" olarak dönebiliyor. Slot
+        ' bağını 0 türüne yazmak yerine taskTable/label tablosundan gerçek
+        ' EVENT/PIPE/THREAD/PARALEL türünü yeniden çöz.
+        bindKind = UXBMIRInterpResolveTaskKind(st, bindKind, targetName)
+
+        Dim routineName As String
+        routineName = UXBMIRInterpResolveTaskRoutine(st, bindKind, targetName)
+        If Trim(routineName) = "" And UXBMIRInterpTaskKindValid(bindKind) <> 0 Then
+            routineName = UXBMIRInterpLaneLabelName(bindKind, targetName)
+        End If
+
+        If UXBMIRInterpTaskKindValid(bindKind) = 0 Then
+            Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "SLOT_BIND hedef turu cozulemedi: " & targetName)
+        End If
+
+        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTROUTINE", bindKind, targetName), routineName
+        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTACTIVE", bindKind, targetName), IIf(UXBMIRInterpSlotUpper(stateText) = "OFF", "0", "1")
+        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTKIND", "TASK", targetName), UXBMIRInterpSlotUpper(bindKind)
+        ' MIR keeps deterministic label execution; native DLL receives the same slot metadata.
+        Dim nativeSlotId As Integer
+        nativeSlotId = ValInt(UXBMIRInterpOperandText(st, ins, 2))
+        If nativeSlotId >= 0 And nativeSlotId < 256 Then
+            UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTID", bindKind, targetName), Str(nativeSlotId)
+            If uxb_runtime_is_loaded() = 0 Then uxb_runtime_try_init()
+            If uxb_runtime_is_loaded() Then
+                uxb_task_register nativeSlotId, bindKind, targetName
+                uxb_slot_bind nativeSlotId, bindKind, targetName
+                uxb_slot_control nativeSlotId, IIf(UXBMIRInterpSlotUpper(stateText) = "OFF", 0, 1)
+            End If
+        End If
+        Return UXBInterpValueVoid()
+    End Select
+
     Select Case callName
     Case "OPEN"
         handledOut = 1
@@ -1093,62 +1167,6 @@ Private Function UXBMIRInterpExecTaskRuntimeCall( _
 #else
         UXBRuntimeWriteOutput ctx.runtime, Chr(10), RT_PRINT
 #endif
-        Return UXBInterpValueVoid()
-
-    Case "SLOT_DEF"
-        handledOut = 1
-        If ins.operandCount < 5 Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "SLOT_DEF kind,name,id,routine ister")
-        Dim kindText As String
-        Dim nameText As String
-        Dim routineName As String
-        kindText = UXBMIRInterpOperandText(st, ins, 1)
-        nameText = UXBMIRInterpOperandText(st, ins, 2)
-        routineName = UXBMIRInterpOperandText(st, ins, 4)
-        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("TASK", kindText, nameText), routineName
-        Return UXBInterpValueVoid()
-
-    Case "SLOT_BIND"
-        handledOut = 1
-        If ins.operandCount < 6 Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "SLOT_BIND name,id,state,kind,target ister")
-        Dim bindName As String
-        Dim stateText As String
-        Dim bindKind As String
-        Dim targetName As String
-        bindName = UXBMIRInterpOperandText(st, ins, 1)
-        stateText = UXBMIRInterpOperandText(st, ins, 3)
-        bindKind = UXBMIRInterpOperandText(st, ins, 4)
-        targetName = UXBMIRInterpOperandText(st, ins, 5)
-
-        ' UXB_FIX_YAMA5: Bazı canonical/MIR geçişlerinde kind operandı __tN
-        ' geçici değişkeni henüz çözülemezse "0" olarak dönebiliyor. Slot
-        ' bağını 0 türüne yazmak yerine taskTable/label tablosundan gerçek
-        ' EVENT/PIPE/THREAD/PARALEL türünü yeniden çöz.
-        bindKind = UXBMIRInterpResolveTaskKind(st, bindKind, targetName)
-
-        Dim routineName As String
-        routineName = UXBMIRInterpResolveTaskRoutine(st, bindKind, targetName)
-        If Trim(routineName) = "" And UXBMIRInterpTaskKindValid(bindKind) <> 0 Then
-            routineName = UXBMIRInterpLaneLabelName(bindKind, targetName)
-        End If
-
-        If UXBMIRInterpTaskKindValid(bindKind) = 0 Then
-            Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "SLOT_BIND hedef turu cozulemedi: " & targetName)
-        End If
-
-        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTROUTINE", bindKind, targetName), routineName
-        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTACTIVE", bindKind, targetName), IIf(UXBMIRInterpSlotUpper(stateText) = "OFF", "0", "1")
-        UXBMIRInterpSetTextVar st, UXBMIRInterpSlotKey("SLOTKIND", "TASK", targetName), UXBMIRInterpSlotUpper(bindKind)
-        ' MIR keeps deterministic label execution; native DLL receives the same slot metadata.
-        Dim nativeSlotId As Integer
-        nativeSlotId = ValInt(UXBMIRInterpOperandText(st, ins, 2))
-        If nativeSlotId >= 0 And nativeSlotId < 256 Then
-            If uxb_runtime_is_loaded() = 0 Then uxb_runtime_try_init()
-            If uxb_runtime_is_loaded() Then
-                uxb_task_register nativeSlotId, bindKind, targetName
-                uxb_slot_bind nativeSlotId, bindKind, targetName
-                uxb_slot_control nativeSlotId, IIf(UXBMIRInterpSlotUpper(stateText) = "OFF", 0, 1)
-            End If
-        End If
         Return UXBInterpValueVoid()
 
     Case "TASK_TRIGGER"
