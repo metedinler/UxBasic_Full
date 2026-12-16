@@ -197,3 +197,5 @@ if __name__ == "__main__":
     check_nn2(direct)
     from check_uxnn3 import check_nn3
     check_nn3(direct)
+    from check_uxtensor import check_tensor
+    check_tensor(direct)

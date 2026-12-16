@@ -1,6 +1,7 @@
 #include "uxtensor.h"
 #include <stdlib.h>
 #include <stdint.h>
+#include <limits.h>
 #include <string.h>
 #include <math.h>
 
@@ -64,7 +65,7 @@ static UXTensor* tensor_alloc(int dtype, int ndim, const long long* shape) {
     long long es = elem_size_for(dtype);
     if (!es || !shape_ok(ndim, shape)) return NULL;
     long long sz = compute_size(ndim, shape);
-    if (sz < 1) return NULL;
+    if (sz < 1 || (uint64_t)sz > PTRDIFF_MAX / es) return NULL;
     UXTensor* t = (UXTensor*)calloc(1, sizeof(UXTensor));
     if (!t) return NULL;
     t->dtype = dtype;
@@ -152,7 +153,7 @@ DLL_EXPORT void* uxtensor_reshape_copy(void* handle, int ndim, const long long* 
 
 DLL_EXPORT void* uxtensor_slice_axis0_copy(void* handle, long long start, long long count) {
     UXTensor* a = (UXTensor*)handle;
-    if (!a || a->ndim < 1 || start < 0 || count < 1 || start + count > a->shape[0]) return NULL;
+    if (!a || a->ndim < 1 || start < 0 || count < 1 || start > a->shape[0] - count) return NULL;
     long long newshape[UXTENSOR_MAX_DIMS];
     for (int i=0;i<a->ndim;i++) newshape[i] = a->shape[i];
     newshape[0] = count;
@@ -260,26 +261,38 @@ DLL_EXPORT double uxtensor_sum_f64(void* ah) {
 
 DLL_EXPORT double uxtensor_mean_f64(void* a) { UXTensor* t=(UXTensor*)a; if(!t||t->size<1) return NAN; return uxtensor_sum_f64(a)/(double)t->size; }
 
+/* BLAS arguments are narrowed to int. Negative strides start at the
+   high end of the supplied buffer for DDOT and DAXPY. */
+static int valid_vector(long long n, const double *x, long long inc) {
+    if (!x || n<1 || n>INT_MAX || !inc || inc < -INT_MAX || inc>INT_MAX) return 0;
+    return n-1 <= (PTRDIFF_MAX/(long long)sizeof(double)-1)/llabs(inc);
+}
+
 DLL_EXPORT double uxtensor_blas_ddot(long long n, const double* x, long long incx, const double* y, long long incy) {
+    if(!valid_vector(n,x,incx)||!valid_vector(n,y,incy)) return NAN;
 #ifndef UXTENSOR_NO_OPENBLAS
     return cblas_ddot((int)n, x, (int)incx, y, (int)incy);
 #else
+    if(incx<0) x+=(1-n)*incx;
+    if(incy<0) y+=(1-n)*incy;
     double s=0.0; for(long long i=0;i<n;i++) s += x[i*incx]*y[i*incy]; return s;
 #endif
 }
 
 DLL_EXPORT int uxtensor_blas_daxpy(long long n, double alpha, const double* x, long long incx, double* y, long long incy) {
-    if(!x||!y||n<1) return 0;
+    if(!valid_vector(n,x,incx)||!valid_vector(n,y,incy)) return 0;
 #ifndef UXTENSOR_NO_OPENBLAS
     cblas_daxpy((int)n, alpha, x, (int)incx, y, (int)incy);
 #else
+    if(incx<0) x+=(1-n)*incx;
+    if(incy<0) y+=(1-n)*incy;
     for(long long i=0;i<n;i++) y[i*incy] += alpha*x[i*incx];
 #endif
     return 1;
 }
 
 DLL_EXPORT int uxtensor_blas_dscal(long long n, double alpha, double* x, long long incx) {
-    if(!x||n<1) return 0;
+    if(incx<=0||!valid_vector(n,x,incx)) return 0;
 #ifndef UXTENSOR_NO_OPENBLAS
     cblas_dscal((int)n, alpha, x, (int)incx);
 #else
@@ -293,18 +306,26 @@ DLL_EXPORT double uxtensor_dot_f64(void* ah, void* bh) {
     return uxtensor_blas_ddot(a->size, f64data(a), 1, f64data(b), 1);
 }
 
-DLL_EXPORT double uxtensor_norm2_f64(void* a) { double d=uxtensor_dot_f64(a,a); return d<0.0?NAN:sqrt(d); }
+DLL_EXPORT double uxtensor_norm2_f64(void* a) {
+    UXTensor *t=a;
+    if(!t || t->dtype!=UXTENSOR_DTYPE_F64) return NAN;
+    double norm=0;
+    for(long long i=0;i<t->size;i++) norm=hypot(norm,f64data(t)[i]);
+    return norm;
+}
 
 DLL_EXPORT int uxtensor_blas_dgemm_rowmajor(long long m, long long n, long long k, double alpha, const double* a, const double* b, double beta, double* c) {
-    if(!a||!b||!c||m<1||n<1||k<1) return 0;
+    if(!a||!b||!c||m<1||n<1||k<1||m>INT_MAX||n>INT_MAX||k>INT_MAX) return 0;
+    const long long limit=PTRDIFF_MAX/sizeof(double);
+    if(m*k>limit || k*n>limit || m*n>limit) return 0;
 #ifndef UXTENSOR_NO_OPENBLAS
     cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)m, (int)n, (int)k, alpha, a, (int)k, b, (int)n, beta, c, (int)n);
 #else
     for(long long i=0;i<m;i++) {
         for(long long j=0;j<n;j++) {
             double s=0.0;
-            for(long long kk=0;kk<k;kk++) s += a[i*k+kk]*b[kk*n+j];
-            c[i*n+j] = alpha*s + beta*c[i*n+j];
+            if(alpha!=0.0) for(long long kk=0;kk<k;kk++) s += a[i*k+kk]*b[kk*n+j];
+            c[i*n+j] = alpha*s + (beta==0.0 ? 0.0 : beta*c[i*n+j]);
         }
     }
 #endif
@@ -332,7 +353,7 @@ DLL_EXPORT void* uxtensor_transpose2d_f64(void* ah) {
 DLL_EXPORT void* uxtensor_matvec2d_f64(void* ah, void* xh) {
     UXTensor *a=(UXTensor*)ah, *x=(UXTensor*)xh;
     if(!a||!x||a->dtype!=UXTENSOR_DTYPE_F64||x->dtype!=UXTENSOR_DTYPE_F64||a->ndim!=2||x->ndim!=1) return NULL;
-    if(a->shape[1]!=x->shape[0]) return NULL;
+    if(a->shape[1]!=x->shape[0]||a->shape[0]>INT_MAX||a->shape[1]>INT_MAX) return NULL;
     long long s[1]={a->shape[0]}; UXTensor* o=tensor_alloc(UXTENSOR_DTYPE_F64,1,s); if(!o) return NULL;
 #ifndef UXTENSOR_NO_OPENBLAS
     cblas_dgemv(CblasRowMajor, CblasNoTrans, (int)a->shape[0], (int)a->shape[1], 1.0, f64data(a), (int)a->shape[1], f64data(x), 1, 0.0, f64data(o), 1);

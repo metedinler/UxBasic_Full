@@ -161,4 +161,29 @@ FUNCTION Transpose2D(a AS U64) AS U64
     RETURN CALL(DLL, "uxtensor.dll", "uxtensor_transpose2d_f64", PTR, CDECL, "PTR", a)
 END FUNCTION
 
+' Shape buffers contain ndim consecutive native I64 values. BLAS buffers contain F64.
+FUNCTION Create(kind AS I32, rank AS I32, shapePtr AS PTR) AS U64
+    RETURN CALL(DLL, "uxtensor.dll", "uxtensor_create", PTR, CDECL, "I32,I32,PTR", kind, rank, shapePtr)
+END FUNCTION
+
+FUNCTION ReshapeCopy(t AS U64, rank AS I32, shapePtr AS PTR) AS U64
+    RETURN CALL(DLL, "uxtensor.dll", "uxtensor_reshape_copy", PTR, CDECL, "PTR,I32,PTR", t, rank, shapePtr)
+END FUNCTION
+
+FUNCTION BlasDDot(n AS I64, xp AS U64, incx AS I64, yp AS U64, incy AS I64) AS F64
+    RETURN CALL(DLL, "uxtensor.dll", "uxtensor_blas_ddot", F64, CDECL, "I64,PTR,I64,PTR,I64", n, xp, incx, yp, incy)
+END FUNCTION
+
+FUNCTION BlasDAxpy(n AS I64, alpha AS F64, xp AS U64, incx AS I64, yp AS U64, incy AS I64) AS I32
+    RETURN CALL(DLL, "uxtensor.dll", "uxtensor_blas_daxpy", I32, CDECL, "I64,F64,PTR,I64,PTR,I64", n, alpha, xp, incx, yp, incy)
+END FUNCTION
+
+FUNCTION BlasDScal(n AS I64, alpha AS F64, xp AS U64, incx AS I64) AS I32
+    RETURN CALL(DLL, "uxtensor.dll", "uxtensor_blas_dscal", I32, CDECL, "I64,F64,PTR,I64", n, alpha, xp, incx)
+END FUNCTION
+
+FUNCTION BlasDGemmRowMajor(m AS I64, n AS I64, k AS I64, alpha AS F64, ap AS U64, bp AS U64, beta AS F64, cp AS U64) AS I32
+    RETURN CALL(DLL, "uxtensor.dll", "uxtensor_blas_dgemm_rowmajor", I32, CDECL, "I64,I64,I64,F64,PTR,PTR,F64,PTR", m, n, k, alpha, ap, bp, beta, cp)
+END FUNCTION
+
 END NAMESPACE

@@ -12023,3 +12023,24 @@ alan içeren dosya artık reddediliyor. Bu daha katı bir okuma davranışıdır
 uxnn3 C 35/35 (ASan ve UBSan ile de geçti, sızıntı denetimi kapalı).
 35 uXBasic sarmalayıcısı AST (REPORT_ONLY) ve MIR üzerinde sınandı.
 Linux ctypes 495/890, KAPSAM-007 açık. Paket ELF denetimleri 31/31.
+
+### KAPSAM-059 — uxtensor dilim ve BLAS sınırları (çözüldü)
+
+Dilim başlangıcı ve uzunluğu toplama taşmasına yol açmadan denetleniyor.
+Boyutlar ayrılabilecek bayt sayısıyla, BLAS değişkenleri int ve adres
+sınırlarıyla karşılaştırılıyor. DDOT ve DAXPY negatif adımda tamponun
+üst ucundan başlıyor. DSCAL pozitif adım istiyor. DGEMM beta=0 iken eski
+çıktıyı okumuyor. Norm hesabı 1e200 ve 1e-200 büyüklüklerinde sınandı.
+
+### KAPSAM-060 — uxtensor sarmalayıcıları (çözüldü)
+
+Create ve ReshapeCopy, VARPTR ile alınan I64 boyut dizisini PTR olarak
+alıyor. BlasDDot, BlasDAxpy, BlasDScal ve BlasDGemmRowMajor eklendi.
+
+    python3 tests/support/check_numeric_libraries.py linux/out/lib
+    python3 tests/nn_wrappers/check.py linux/run_uxb.sh
+
+C 44/44 ve uXBasic 44/44. AST (REPORT_ONLY) ve MIR beklenen çıktıyı
+verdi. ASan ve UBSan geçti, sızıntı denetimi kapalı. Linux yerleşik C
+uygulaması sınandı. OpenBLAS başlıkları yoktu. Paket ELF 31/31.
+KAPSAM-007 açık. Linux ctypes kapsamı 538/890.

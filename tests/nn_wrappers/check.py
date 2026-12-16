@@ -9,6 +9,7 @@ here = Path(__file__).resolve().parent
 compiler = Path(sys.argv[1]).resolve()
 expected = "1 uxnn-c-fallback 2 1 3 1 1 1 1 2 1 1 2 1 1 2 0 2 0 1 0.25 1.5".split()
 cases = {
+    "tensor": "1 fallback-c 3 5 25 1 1 2 2 2 4 8 8 9 2 0 25 1 1 7 1 24 14 0 13 4 14 24 24 7 4 4 7".split(),
     "nn": expected,
     "nn2": ["2", "uxnn2 pure-c training core", *"0 1 1 1 2 1 1 0.25 1 0.625 0.625 0".split()],
     "nn3": ["3", "0", "invalid dataset dimensions",
