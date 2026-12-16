@@ -1,0 +1,248 @@
+--- a/src/runtime/exec/exec_call_dispatch_helpers.fbs+++ b/src/runtime/exec/exec_call_dispatch_helpers.fbs@@ -892,6 +892,233 @@     Return 1
+ End Function
+ 
++
++' HAMLE-2 / 2026-06-06
++' Zincirli nesne-metot runtime cozumu.
++' Hamle-1 parser yamasinin urettigi CALL_EXPR.left alanini gerçek receiver AST olarak kullanir.
++' Böylece alici sadece isim olmak zorunda kalmaz:
++'   obj.child.method()
++'   factory().method()
++'   obj.method().next()
++'   a.b.c()
++' Eski string tabanli ExecEvalMethodCall korunur ve statik Class.method()/SUPER.method() icin geri uyumluluk saglar.
++Private Function ExecMethodLeafName(ByRef callNameRaw As String) As String
++    Dim s As String
++    s = UCase(Trim(callNameRaw))
++    If s = "" Then Return ""
++
++    Dim i As Integer
++    For i = Len(s) To 1 Step -1
++        If Mid(s, i, 1) = "." Then
++            If i >= Len(s) Then Return ""
++            Return UCase(Trim(Mid(s, i + 1)))
++        End If
++    Next i
++
++    Return s
++End Function
++
++Private Function ExecResolveReceiverExpr(ByRef ps As ParseState, ByRef es As ExecState, ByVal receiverNodeIdx As Integer, ByRef receiverTypeOut As String, ByRef receiverAddrOut As Integer, ByRef errText As String) As Integer
++    receiverTypeOut = ""
++    receiverAddrOut = 0
++
++    If receiverNodeIdx < 0 Or receiverNodeIdx >= ps.ast.count Then
++        errText = "exec: method receiver expression invalid"
++        Return 0
++    End If
++
++    Dim rk As String
++    rk = UCase(Trim(ps.ast.nodes(receiverNodeIdx).kind))
++
++    ' Class.method() ve SUPER.method() eski statik/SUPER yoluna dusmelidir.
++    ' Hamle-1 bu ifadelerde de left=IDENT/KEYWORD_REF uretir; degisken yoksa burada hata vermeyip fallback isteriz.
++    If rk = "IDENT" Or rk = "KEYWORD_REF" Then
++        Dim receiverName As String
++        receiverName = UCase(Trim(ps.ast.nodes(receiverNodeIdx).value))
++        If receiverName = "" Then receiverName = UCase(Trim(ps.ast.nodes(receiverNodeIdx).symbolName))
++
++        If receiverName = "SUPER" Then Return -1
++
++        Dim receiverIdx As Integer
++        receiverIdx = ExecFindVar(es, receiverName)
++        If receiverIdx = -1 Then
++            If ExecFindClassDeclNode(ps, receiverName) <> -1 Then Return -1
++            errText = "exec: unknown method receiver " & receiverName
++            Return 0
++        End If
++
++        If es.vars(receiverIdx).runtimeClassType <> "" Then
++            receiverTypeOut = UCase(Trim(es.vars(receiverIdx).runtimeClassType))
++        Else
++            receiverTypeOut = UCase(Trim(es.vars(receiverIdx).declType))
++        End If
++
++        receiverAddrOut = ExecValueToInteger(es.vars(receiverIdx).value)
++        If receiverAddrOut = 0 Then receiverAddrOut = CInt(es.vars(receiverIdx).addr)
++        If receiverAddrOut = 0 Then
++            errText = "exec: method receiver is null " & receiverName
++            Return 0
++        End If
++
++        If receiverTypeOut = "" Or receiverTypeOut = "OBJECT" Or ExecFindClassDeclNode(ps, receiverTypeOut) = -1 Then
++            Dim inferredIdentType As String
++            inferredIdentType = ""
++            If ExecTryResolveRuntimeClassByObjectAddr(ps, es, CUInt(receiverAddrOut), inferredIdentType) <> 0 Then
++                receiverTypeOut = inferredIdentType
++            End If
++        End If
++
++        If receiverTypeOut = "" Or ExecFindClassDeclNode(ps, receiverTypeOut) = -1 Then
++            errText = "exec: method receiver is not class instance " & receiverName
++            Return 0
++        End If
++
++        Return 1
++    End If
++
++    ' Alan zinciri alicisi: obj.child.method() / a.b.c()
++    If rk = "FIELD_EXPR" Or rk = "MEMBER_EXPR" Then
++        Dim fieldValue As ExecValue
++        If ExecEvalExpression(ps, receiverNodeIdx, es, fieldValue, errText) = 0 Then Return 0
++
++        If ExecTryResolveBinaryReceiver(ps, es, receiverNodeIdx, fieldValue, receiverTypeOut, receiverAddrOut) = 0 Then
++            If errText = "" Then errText = "exec: method receiver field is not class instance"
++            Return 0
++        End If
++
++        If receiverAddrOut = 0 Then
++            errText = "exec: method receiver field is null"
++            Return 0
++        End If
++        If receiverTypeOut = "" Or ExecFindClassDeclNode(ps, receiverTypeOut) = -1 Then
++            errText = "exec: method receiver field type unresolved"
++            Return 0
++        End If
++        Return 1
++    End If
++
++    ' Fonksiyon/metot/NEW donusu alicisi: factory().method(), obj.method().next(), NEW T().method()
++    Select Case rk
++    Case "CALL_EXPR", "NEW_EXPR", "PAREN_EXPR", "GROUP_EXPR", "EXPR_GROUP", "CAST_EXPR"
++        Dim receiverValue As ExecValue
++        If ExecEvalExpression(ps, receiverNodeIdx, es, receiverValue, errText) = 0 Then Return 0
++
++        receiverAddrOut = ExecValueToInteger(receiverValue)
++        If receiverAddrOut = 0 Then
++            errText = "exec: method receiver expression returned null"
++            Return 0
++        End If
++
++        Dim inferredExprType As String
++        inferredExprType = ""
++        If ExecTryResolveRuntimeClassByObjectAddr(ps, es, CUInt(receiverAddrOut), inferredExprType) = 0 Then
++            errText = "exec: method receiver expression type unresolved"
++            Return 0
++        End If
++
++        receiverTypeOut = inferredExprType
++        Return 1
++    End Select
++
++    errText = "exec: unsupported method receiver expression kind " & rk
++    Return 0
++End Function
++
++Private Function ExecResolveReceiverMethodRoutineIndex(ByRef ps As ParseState, ByRef es As ExecState, ByRef receiverTypeRaw As String, ByRef methodNameRaw As String, ByRef routineIdxOut As Integer, ByRef errText As String) As Integer
++    Dim receiverType As String
++    Dim methodUpper As String
++    receiverType = UCase(Trim(receiverTypeRaw))
++    methodUpper = UCase(Trim(methodNameRaw))
++    routineIdxOut = -1
++
++    If receiverType = "" Or methodUpper = "" Then
++        errText = "exec: receiver method resolve missing type or method"
++        Return 0
++    End If
++
++    If ExecFindClassDeclNode(ps, receiverType) = -1 Then
++        errText = "exec: receiver type is not class " & receiverType
++        Return 0
++    End If
++
++    ' Runtime vtable dispatch once denenir; override zincirleri icin onceliklidir.
++    If ExecFindVTableRoutineIdx(ps, es, receiverType, methodUpper, routineIdxOut) <> 0 Then
++        If routineIdxOut = -1 Then
++            errText = "exec: method body missing for vtable entry " & receiverType & "_" & methodUpper
++            Return 0
++        End If
++
++        Dim declClass As String
++        declClass = ExecInferReceiverClassType(ps, es.runtime.routineDefs(routineIdxOut).nameText)
++        If declClass = "" Then
++            errText = "exec: vtable entry declares unknown class " & es.runtime.routineDefs(routineIdxOut).nameText
++            Return 0
++        End If
++
++        Dim declNode As Integer
++        declNode = ExecFindClassDeclNode(ps, declClass)
++        If declNode = -1 Then
++            errText = "exec: class metadata missing " & declClass
++            Return 0
++        End If
++
++        Dim methodDeclNode As Integer
++        methodDeclNode = ExecFindClassMethodDecl(ps, declNode, methodUpper)
++        If methodDeclNode = -1 Then
++            errText = "exec: vtable method metadata missing " & declClass & "." & methodUpper
++            Return 0
++        End If
++
++        If ExecCanAccessMethod(ps, es, declNode, declClass, methodDeclNode, errText) = 0 Then Return 0
++        Return 1
++    End If
++
++    Dim declaringClass As String
++    Dim methodDecl As Integer
++    If ExecResolveMethodRoutineInHierarchy(ps, es, receiverType, methodUpper, routineIdxOut, declaringClass, methodDecl, 1, errText) = 0 Then
++        If errText = "" Then errText = "exec: unsupported call " & receiverType & "_" & methodUpper
++        Return 0
++    End If
++
++    Dim classNode As Integer
++    classNode = ExecFindClassDeclNode(ps, declaringClass)
++    If classNode = -1 Then
++        errText = "exec: class metadata missing " & declaringClass
++        Return 0
++    End If
++
++    If ExecCanAccessMethod(ps, es, classNode, declaringClass, methodDecl, errText) = 0 Then Return 0
++    Return 1
++End Function
++
++Private Function ExecTryEvalReceiverMethodCall(ByRef ps As ParseState, ByRef es As ExecState, ByVal callNameRaw As String, ByVal callNodeIdx As Integer, ByVal expectValue As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
++    If callNodeIdx < 0 Or callNodeIdx >= ps.ast.count Then Return -1
++    If UCase(Trim(ps.ast.nodes(callNodeIdx).kind)) <> "CALL_EXPR" Then Return -1
++
++    Dim receiverNodeIdx As Integer
++    receiverNodeIdx = ps.ast.nodes(callNodeIdx).left
++    If receiverNodeIdx = -1 Then Return -1
++
++    Dim methodName As String
++    methodName = ExecMethodLeafName(callNameRaw)
++    If methodName = "" Then
++        errText = "exec: method name missing in chained call"
++        Return 0
++    End If
++
++    Dim receiverType As String
++    Dim receiverAddr As Integer
++    Dim receiverRv As Integer
++    receiverRv = ExecResolveReceiverExpr(ps, es, receiverNodeIdx, receiverType, receiverAddr, errText)
++    If receiverRv < 0 Then Return -1
++    If receiverRv = 0 Then Return 0
++
++    Dim routineIdx As Integer
++    If ExecResolveReceiverMethodRoutineIndex(ps, es, receiverType, methodName, routineIdx, errText) = 0 Then Return 0
++
++    Return ExecInvokeRoutineByIndex(ps, es, routineIdx, callNodeIdx, expectValue, 1, receiverAddr, valueOut, errText)
++End Function
++
+ Private Function ExecEvalMethodCall(ByRef ps As ParseState, ByRef es As ExecState, ByVal callNameRaw As String, ByVal callNodeIdx As Integer, ByVal expectValue As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+     Dim ownerName As String
+     Dim methodName As String
+
+--- a/src/runtime/memory_exec.fbs+++ b/src/runtime/memory_exec.fbs@@ -2795,6 +2795,13 @@     End If
+ 
+     If InStr(callName, ".") > 0 Then
++        ' HAMLE-2: Hamle-1 parser yamasindan gelen CALL_EXPR.left varsa
++        ' metot alicisini string bolerek degil, gercek AST ifadesi olarak cozer.
++        Dim receiverMethodRv As Integer
++        receiverMethodRv = ExecTryEvalReceiverMethodCall(ps, es, callName, callNodeIdx, expectValue, valueOut, errText)
++        If receiverMethodRv >= 0 Then Return receiverMethodRv
++
++        ' Geri uyumluluk: Class.method(), SUPER.method() ve eski parser ciktisi.
+         Return ExecEvalMethodCall(ps, es, callName, callNodeIdx, expectValue, valueOut, errText)
+     End If
+ 
+

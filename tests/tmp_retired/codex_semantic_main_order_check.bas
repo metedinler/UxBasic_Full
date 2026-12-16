@@ -1,0 +1,11 @@
+#include "../../src/runtime/diagnostics.fbs"
+#include "../../src/parser/token_kinds.fbs"
+#include "../../src/surface/uxb_surface_layer_bridge.fbs"
+#include "../../src/parser/lexer.fbs"
+#include "../../src/parser/ast.fbs"
+#include "../../src/parser/ast_contract.fbs"
+#include "../../src/parser/parser.fbs"
+#include "../../src/semantic/hir.fbs"
+#include "../../src/semantic/mir.fbs"
+#include "../../src/semantic/semantic_pass.fbs"
+End

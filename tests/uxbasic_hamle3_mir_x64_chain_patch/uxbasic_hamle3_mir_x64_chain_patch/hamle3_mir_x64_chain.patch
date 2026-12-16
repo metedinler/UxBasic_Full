@@ -1,0 +1,477 @@
+diff -ruN orig/src/codegen/x64/code_generator.fbs new/src/codegen/x64/code_generator.fbs
+--- orig/src/codegen/x64/code_generator.fbs	2026-06-06 15:50:54.086064083 +0000
++++ new/src/codegen/x64/code_generator.fbs	2026-06-06 15:51:48.609032563 +0000
+@@ -24,6 +24,8 @@
+ Declare Function X64ExtractPropertyType(ByRef ps As ParseState, ByVal propertyNode As Integer) As String
+ Declare Function X64OperatorTokenToRoutineSuffix(ByRef opRaw As String, ByRef suffixOut As String) As Integer
+ Declare Function X64SplitMethodCallName(ByRef callNameRaw As String, ByRef ownerNameOut As String, ByRef methodNameOut As String) As Integer
++Declare Function X64MethodLeafName(ByRef callNameRaw As String) As String
++Declare Function X64TryResolveReceiverExprType(ByRef ps As ParseState, ByVal receiverNodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef receiverTypeOut As String, ByRef errText As String) As Integer
+ Declare Function X64FindDeclaredTypeName(ByRef ps As ParseState, ByRef varName As String, ByRef typeNameOut As String) As Integer
+ Declare Function X64ResolveCurrentReceiverClass(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef classTypeOut As String) As Integer
+ Declare Function X64ResolveMethodOwnerType(ByRef ps As ParseState, ByRef startTypeName As String, ByRef methodName As String, ByRef ownerTypeOut As String) As Integer
+@@ -603,9 +605,30 @@
+     Dim lookupName As String
+     lookupName = callName
+ 
++    ' HAMLE-3: Hamle-1 parser sozlesmesiyle gelen receiver AST, return type cozmede de kullanilir.
++    If ps.ast.nodes(nodeIdx).left <> -1 And InStr(callName, ".") > 0 Then
++        Dim chainMethodName As String
++        chainMethodName = X64MethodLeafName(callName)
++
++        Dim chainReceiverType As String
++        Dim chainErr As String
++        chainReceiverType = ""
++        chainErr = ""
++        If chainMethodName <> "" And X64TryResolveReceiverExprType(ps, ps.ast.nodes(nodeIdx).left, cg, chainReceiverType, chainErr) > 0 Then
++            Dim chainOwner As String
++            chainOwner = X64Upper(Trim(chainReceiverType))
++            If chainOwner <> "" And X64FindClassDeclNode(ps, chainOwner) <> -1 Then
++                Dim resolvedChainOwner As String
++                resolvedChainOwner = chainOwner
++                If X64ResolveMethodOwnerType(ps, chainOwner, chainMethodName, resolvedChainOwner) = 0 Then resolvedChainOwner = chainOwner
++                lookupName = resolvedChainOwner & "_" & chainMethodName
++            End If
++        End If
++    End If
++
+     Dim methodOwner As String
+     Dim methodName As String
+-    If X64SplitMethodCallName(callName, methodOwner, methodName) <> 0 Then
++    If ps.ast.nodes(nodeIdx).left = -1 And X64SplitMethodCallName(callName, methodOwner, methodName) <> 0 Then
+         Dim ownerUpper As String
+         Dim methodUpper As String
+         ownerUpper = X64Upper(Trim(methodOwner))
+@@ -2177,6 +2200,22 @@
+     Return 1
+ End Function
+ 
++Private Function X64MethodLeafName(ByRef callNameRaw As String) As String
++    Dim s As String
++    s = X64Upper(Trim(callNameRaw))
++    If s = "" Then Return ""
++
++    Dim i As Integer
++    For i = Len(s) To 1 Step -1
++        If Mid(s, i, 1) = "." Then
++            If i >= Len(s) Then Return ""
++            Return X64Upper(Trim(Mid(s, i + 1)))
++        End If
++    Next i
++
++    Return s
++End Function
++
+ Private Function X64ExprReturnsString(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+     If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
+ 
+@@ -2214,6 +2253,74 @@
+ 
+ #include once "helpers/x64_codegen_runtime_emit_helpers.fbs"
+ 
++Private Function X64TryResolveReceiverExprType(ByRef ps As ParseState, ByVal receiverNodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef receiverTypeOut As String, ByRef errText As String) As Integer
++    receiverTypeOut = ""
++    If receiverNodeIdx < 0 Or receiverNodeIdx >= ps.ast.count Then
++        errText = "x64-codegen: invalid method receiver expression"
++        Return 0
++    End If
++
++    Dim rk As String
++    rk = X64Upper(Trim(ps.ast.nodes(receiverNodeIdx).kind))
++
++    Select Case rk
++    Case "IDENT", "IDENTIFIER", "VAR", "VAR_REF", "KEYWORD_REF"
++        Dim receiverName As String
++        receiverName = X64Upper(Trim(ps.ast.nodes(receiverNodeIdx).value))
++        If receiverName = "" Then receiverName = X64Upper(Trim(ps.ast.nodes(receiverNodeIdx).symbolName))
++        If receiverName = "" Then
++            errText = "x64-codegen: method receiver name missing"
++            Return 0
++        End If
++        If receiverName = "SUPER" Then Return -1
++        If X64FindClassDeclNode(ps, receiverName) <> -1 Then Return -1
++
++        If X64TryGetVarType(cg, receiverName, receiverTypeOut) = 0 Then
++            X64FindDeclaredTypeName ps, receiverName, receiverTypeOut
++        End If
++        If receiverTypeOut = "" And (receiverName = "THIS" Or receiverName = "ME") Then
++            X64ResolveCurrentReceiverClass ps, cg, receiverTypeOut
++        End If
++        receiverTypeOut = X64Upper(Trim(receiverTypeOut))
++        If receiverTypeOut = "" Then
++            errText = "x64-codegen: unknown method receiver type " & receiverName
++            Return 0
++        End If
++        Return 1
++
++    Case "FIELD_EXPR", "MEMBER_EXPR"
++        Dim rootName As String
++        Dim pathText As String
++        Dim rootNode As Integer
++        Dim rootType As String
++        Dim fieldOffset As Integer
++        Dim fieldType As String
++        Dim fieldSize As Integer
++        Dim resolveErr As String
++        If X64ResolveFieldInfo(ps, receiverNodeIdx, cg, rootName, pathText, rootNode, rootType, fieldOffset, fieldType, fieldSize, resolveErr) = 0 Then
++            errText = "x64-codegen: method receiver field type unresolved: " & resolveErr
++            Return 0
++        End If
++        receiverTypeOut = X64Upper(Trim(fieldType))
++        Return IIf(receiverTypeOut <> "", 1, 0)
++
++    Case "CALL_EXPR"
++        If X64TryResolveCallReturnType(ps, receiverNodeIdx, cg, receiverTypeOut) = 0 Then
++            errText = "x64-codegen: method receiver call return type unresolved"
++            Return 0
++        End If
++        receiverTypeOut = X64Upper(Trim(receiverTypeOut))
++        Return IIf(receiverTypeOut <> "", 1, 0)
++
++    Case "NEW_EXPR"
++        receiverTypeOut = X64Upper(Trim(ps.ast.nodes(receiverNodeIdx).value))
++        Return IIf(receiverTypeOut <> "", 1, 0)
++    End Select
++
++    errText = "x64-codegen: unsupported method receiver expression kind " & rk
++    Return 0
++End Function
++
+ Private Function GenerateExpression(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+     Return X64EmitExprToRax(ps, nodeIdx, cg, errText)
+ End Function
+@@ -4074,7 +4181,7 @@
+     End Select
+ End Function
+ 
+-Private Function X64EmitRoutineCall(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef calleeName As String, ByVal argCount As Integer, ByVal methodPrependReceiver As Integer, ByRef methodReceiverOwner As String, ByRef methodReceiverType As String, ByRef methodName As String, ByVal methodVirtualSlot As Integer, ByRef errText As String) As Integer
++Private Function X64EmitRoutineCall(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef calleeName As String, ByVal argCount As Integer, ByVal methodPrependReceiver As Integer, ByRef methodReceiverOwner As String, ByRef methodReceiverType As String, ByRef methodName As String, ByVal methodVirtualSlot As Integer, ByVal methodReceiverNodeIdx As Integer, ByRef errText As String) As Integer
+     Dim expectedArgCount As Integer
+     Dim calleeIsFunction As Integer
+     Dim actualArgCount As Integer
+@@ -4109,7 +4216,9 @@
+     If reserveBytes > 0 Then X64EmitText cg, "    sub rsp, " & X64ToStr(reserveBytes)
+ 
+     If methodPrependReceiver <> 0 Then
+-        If methodReceiverType = "" Or methodReceiverType = "OBJECT" Or X64FindClassDeclNode(ps, methodReceiverType) <> -1 Then
++        If methodReceiverNodeIdx <> -1 Then
++            If X64EmitExprToRax(ps, methodReceiverNodeIdx, cg, errText) = 0 Then Return 0
++        ElseIf methodReceiverType = "" Or methodReceiverType = "OBJECT" Or X64FindClassDeclNode(ps, methodReceiverType) <> -1 Then
+             X64EmitLoadVar cg, methodReceiverOwner
+         Else
+             If X64EmitAddrOfVar(cg, methodReceiverOwner, errText) = 0 Then Return 0
+@@ -4212,14 +4321,57 @@
+     Dim methodReceiverOwner As String
+     Dim methodReceiverType As String
+     Dim methodVirtualSlot As Integer
++    Dim methodReceiverNodeIdx As Integer
+     methodPrependReceiver = 0
+     methodReceiverOwner = ""
+     methodReceiverType = ""
+     methodVirtualSlot = -1
++    methodReceiverNodeIdx = -1
+ 
+     Dim methodOwner As String
+     Dim methodName As String
+-    If X64SplitMethodCallName(calleeName, methodOwner, methodName) <> 0 Then
++    methodName = ""
++
++    If ps.ast.nodes(nodeIdx).left <> -1 And InStr(calleeName, ".") > 0 Then
++        methodName = X64MethodLeafName(calleeName)
++        If methodName = "" Then
++            errText = "x64-codegen: chained method name missing"
++            Return 0
++        End If
++
++        Dim chainReceiverType As String
++        Dim chainResolve As Integer
++        chainReceiverType = ""
++        chainResolve = X64TryResolveReceiverExprType(ps, ps.ast.nodes(nodeIdx).left, cg, chainReceiverType, errText)
++        If chainResolve = 0 Then Return 0
++
++        If chainResolve > 0 Then
++            Dim chainResolvedOwner As String
++            chainReceiverType = X64Upper(Trim(chainReceiverType))
++            chainResolvedOwner = chainReceiverType
++            If chainReceiverType <> "" And X64ResolveMethodOwnerType(ps, chainReceiverType, methodName, chainResolvedOwner) = 0 Then chainResolvedOwner = chainReceiverType
++
++            calleeName = chainResolvedOwner & "_" & methodName
++            methodPrependReceiver = 1
++            methodReceiverOwner = ""
++            methodReceiverType = chainReceiverType
++            methodReceiverNodeIdx = ps.ast.nodes(nodeIdx).left
++
++            Dim chainSlot As Integer
++            chainSlot = -1
++            If methodReceiverType <> "" Then X64FindVTableSlot cg, methodReceiverType, methodName, chainSlot
++            If chainSlot >= 0 Then methodVirtualSlot = chainSlot
++
++            Dim chainExactSymbol As String
++            If X64FindRoutineSymbolName(ps, calleeName, chainExactSymbol) <> 0 Then
++                calleeName = chainExactSymbol
++            Else
++                calleeName = LCase(calleeName)
++            End If
++            builtinName = X64Upper(calleeName)
++        End If
++
++    ElseIf X64SplitMethodCallName(calleeName, methodOwner, methodName) <> 0 Then
+         Dim ownerUpper As String
+         Dim methodUpper As String
+         ownerUpper = X64Upper(methodOwner)
+@@ -4303,7 +4455,7 @@
+     If X64EmitBuiltinCall(ps, nodeIdx, cg, builtinName, argCount, handled, errText) = 0 Then Return 0
+     If handled <> 0 Then Return 1
+ 
+-    Return X64EmitRoutineCall(ps, nodeIdx, cg, calleeName, argCount, methodPrependReceiver, methodReceiverOwner, methodReceiverType, methodName, methodVirtualSlot, errText)
++    Return X64EmitRoutineCall(ps, nodeIdx, cg, calleeName, argCount, methodPrependReceiver, methodReceiverOwner, methodReceiverType, methodName, methodVirtualSlot, methodReceiverNodeIdx, errText)
+ End Function
+ 
+ Private Function X64InferFloatKindOfExpr(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext) As Integer
+diff -ruN orig/src/codegen/x64/mir_x64_codegen.fbs new/src/codegen/x64/mir_x64_codegen.fbs
+--- orig/src/codegen/x64/mir_x64_codegen.fbs	2026-06-06 15:50:54.110401658 +0000
++++ new/src/codegen/x64/mir_x64_codegen.fbs	2026-06-06 15:50:56.362978063 +0000
+@@ -674,12 +674,15 @@
+         If MIRX64AddressOfVarToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+         Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+ 
+-    Case "LOAD_FIELD"
++    Case "LOAD_FIELD", "FIELD_GET"
+         Return MIRX64EmitLoadFieldSynthetic(ins, cg, errText)
+ 
+-    Case "STORE_FIELD"
++    Case "STORE_FIELD", "FIELD_SET"
+         Return MIRX64EmitStoreFieldSynthetic(ins, cg, errText)
+ 
++    Case "METHOD_CALL"
++        Return MIRX64EmitMethodCallSynthetic(ins, cg, errText)
++
+     Case "MEMCOPY"
+         If ins.operandCount < 3 Then
+             errText = "TR: MEMCOPY dst/src/bytes operandlari eksik | EN: MEMCOPY dst/src/bytes operands missing"
+diff -ruN orig/src/codegen/x64/mir_x64_field_synthetic.fbs new/src/codegen/x64/mir_x64_field_synthetic.fbs
+--- orig/src/codegen/x64/mir_x64_field_synthetic.fbs	2026-06-06 15:50:54.114454966 +0000
++++ new/src/codegen/x64/mir_x64_field_synthetic.fbs	2026-06-06 15:50:56.362227593 +0000
+@@ -27,4 +27,45 @@
+     Return MIRX64StoreRegToVar(cg, "rax", key, errText)
+ End Function
+ 
++
++Function MIRX64EmitMethodCallSynthetic(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
++    ' HAMLE-3 MIR METHOD_CALL sozlesmesi:
++    '   operands(0)=resolved target veya __METHOD_CALL__:leaf
++    '   operands(1)=receiver value/temp
++    '   operands(2)=method leaf
++    '   operands(3)=receiver type
++    '   operands(4..)=normal argumanlar
++    If ins.operandCount < 4 Then
++        errText = "MIR x64 method: METHOD_CALL requires target, receiver, method, receiver_type"
++        Return 0
++    End If
++
++    Dim targetName As String
++    targetName = UCase(Trim(ins.operands(0)))
++    If targetName = "" Or Left(targetName, 16) = "__METHOD_CALL__:" Then
++        errText = "MIR x64 method: unresolved receiver method target " & targetName
++        Return 0
++    End If
++
++    If Left(targetName, 12) = "__VT_SLOT__:" Then
++        errText = "MIR x64 method: virtual METHOD_CALL slot lowering pending in canonical MIR x64 path " & targetName
++        Return 0
++    End If
++
++    Dim callIns As MIRIRInstruction
++    callIns = ins
++    callIns.opcode = "CALL"
++    callIns.result = ins.result
++    callIns.operandCount = ins.operandCount - 2
++    callIns.operands(0) = targetName
++    callIns.operands(1) = ins.operands(1) ' receiver becomes first hidden method argument
++
++    Dim i As Integer
++    For i = 4 To ins.operandCount - 1
++        callIns.operands(i - 2) = ins.operands(i)
++    Next i
++
++    Return MIRX64EmitCallInstruction(callIns, cg, errText)
++End Function
++
+ #endif
+diff -ruN orig/src/semantic/mir_lower_expr.fbs new/src/semantic/mir_lower_expr.fbs
+--- orig/src/semantic/mir_lower_expr.fbs	2026-06-06 15:50:54.311571289 +0000
++++ new/src/semantic/mir_lower_expr.fbs	2026-06-06 15:50:56.344505303 +0000
+@@ -1,5 +1,130 @@
+ ' Extracted MIRLowerExprNode
+ 
++
++' HAMLE-3 / zincirli nesne-metot MIR lowering yardimcilari
++' Hamle-1 parser sozlesmesi: CALL_EXPR.left = receiver expression, CALL_EXPR.value = legacy dotted call name.
++Private Function MIRMethodLeafName(ByRef callNameRaw As String) As String
++    Dim s As String
++    s = UCase(Trim(callNameRaw))
++    If s = "" Then Return ""
++
++    Dim i As Integer
++    For i = Len(s) To 1 Step -1
++        If Mid(s, i, 1) = "." Then
++            If i >= Len(s) Then Return ""
++            Return UCase(Trim(Mid(s, i + 1)))
++        End If
++    Next i
++
++    Return s
++End Function
++
++Private Function MIRNormalizeMethodTargetFromReceiver(ByRef ps As ParseState, ByVal receiverNodeIdx As Integer, ByRef methodNameRaw As String, ByRef targetNameOut As String, ByRef receiverTypeOut As String) As Integer
++    targetNameOut = ""
++    receiverTypeOut = ""
++
++    Dim methodName As String
++    methodName = UCase(Trim(methodNameRaw))
++    If methodName = "" Then Return 0
++
++    If MIRTryInferExprTypeName(ps, receiverNodeIdx, receiverTypeOut) = 0 Then Return 0
++    receiverTypeOut = UCase(Trim(receiverTypeOut))
++    If receiverTypeOut = "" Then Return 0
++
++    Dim slotIdx As Integer
++    slotIdx = -1
++    If MIRFindMethodSlotInClass(ps, receiverTypeOut, methodName, slotIdx) <> 0 And slotIdx >= 0 Then
++        targetNameOut = "__VT_SLOT__:" & receiverTypeOut & ":" & LTrim(Str(slotIdx))
++        Return 1
++    End If
++
++    targetNameOut = receiverTypeOut & "_" & methodName
++    Return 1
++End Function
++
++Private Function MIRAppendMethodCallInstruction(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef resultNameOut As String, ByRef errText As String) As Integer
++    resultNameOut = ""
++    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
++
++    Dim n As ASTNode
++    n = ps.ast.nodes(nodeIdx)
++    If UCase(Trim(n.kind)) <> "CALL_EXPR" Then Return 0
++    If n.left = -1 Then Return 0
++
++    Dim legacyCallName As String
++    legacyCallName = UCase(Trim(n.value))
++    If InStr(legacyCallName, ".") = 0 Then Return 0
++
++    Dim methodName As String
++    methodName = MIRMethodLeafName(legacyCallName)
++    If methodName = "" Then
++        errText = "mir: METHOD_CALL method name missing"
++        Return 0
++    End If
++
++    Dim receiverName As String
++    If MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, receiverName, errText) = 0 Then Return 0
++
++    Dim methodTarget As String
++    Dim receiverType As String
++    If MIRNormalizeMethodTargetFromReceiver(ps, n.left, methodName, methodTarget, receiverType) = 0 Then
++        ' Tip henuz cikarilamiyorsa bile zinciri kaybetme: MIR METHOD_CALL receiver + method leaf tasir.
++        methodTarget = "__METHOD_CALL__:" & methodName
++        receiverType = ""
++    End If
++
++    Dim childCount As Integer
++    childCount = MIRChildCount(ps, nodeIdx)
++
++    Dim t As String
++    t = MIRNextTemp(tempSeed)
++
++    Dim a1 As String, a2 As String, a3 As String, a4 As String, a5 As String, a6 As String, a7 As String, a8 As String
++    Dim a9 As String, a10 As String, a11 As String, a12 As String, a13 As String, a14 As String, a15 As String, a16 As String
++
++    ' Operand sozlesmesi:
++    '   METHOD_CALL result, target, receiver, method_leaf, receiver_type, arg1, arg2, ...
++    a1 = methodTarget
++    a2 = receiverName
++    a3 = methodName
++    a4 = receiverType
++
++    Dim idx As Integer
++    idx = 5
++
++    Dim ch As Integer
++    ch = n.firstChild
++    Do While ch <> -1
++        Dim argName As String
++        If MIRLowerExprNode(ps, ch, module, fnIdx, blkIdx, tempSeed, argName, errText) = 0 Then Return 0
++
++        Select Case idx
++        Case 5: a5 = argName
++        Case 6: a6 = argName
++        Case 7: a7 = argName
++        Case 8: a8 = argName
++        Case 9: a9 = argName
++        Case 10: a10 = argName
++        Case 11: a11 = argName
++        Case 12: a12 = argName
++        Case 13: a13 = argName
++        Case 14: a14 = argName
++        Case 15: a15 = argName
++        Case 16: a16 = argName
++        Case Else
++            errText = "mir: METHOD_CALL arguman sayisi limiti asildi"
++            Return 0
++        End Select
++
++        idx += 1
++        ch = ps.ast.nodes(ch).nextSibling
++    Loop
++
++    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_METHOD_CALL, t, childCount + 4, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16
++    resultNameOut = t
++    Return 1
++End Function
++
+ Private Function MIRLowerExprNode(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef valueNameOut As String, ByRef errText As String) As Integer
+     If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then
+         errText = "mir: invalid expr node"
+@@ -426,6 +551,13 @@
+             Return 1
+         End If
+ 
++        If n.left <> -1 And InStr(callName, ".") > 0 Then
++            Dim methodCallTemp As String
++            If MIRAppendMethodCallInstruction(ps, nodeIdx, module, fnIdx, blkIdx, tempSeed, methodCallTemp, errText) = 0 Then Return 0
++            valueNameOut = methodCallTemp
++            Return 1
++        End If
++
+         If InStr(callName, ".") > 0 Then
+             Dim loweredCallName As String
+             If MIRResolveMethodCallRoute(ps, nodeIdx, callName, loweredCallName, injectReceiver, receiverVar) <> 0 Then
+diff -ruN orig/src/semantic/mir_lower_stmt.fbs new/src/semantic/mir_lower_stmt.fbs
+--- orig/src/semantic/mir_lower_stmt.fbs	2026-06-06 15:50:54.312800440 +0000
++++ new/src/semantic/mir_lower_stmt.fbs	2026-06-06 15:50:56.361122704 +0000
+@@ -423,6 +423,13 @@
+     injectStmtReceiver = 0
+     stmtReceiverVar = ""
+ 
++    If st.left <> -1 And InStr(stmtCallName, ".") > 0 Then
++        Dim stmtMethodTemp As String
++        If MIRAppendMethodCallInstruction(ps, stmtIdx, module, fnIdx, blkIdx, tempSeed, stmtMethodTemp, errText) = 0 Then Return 0
++        MIREmitTryEscalationCheck module, fnIdx, blkIdx, tempSeed
++        Return 1
++    End If
++
+     If InStr(stmtCallName, ".") > 0 Then
+         Dim loweredStmtCallName As String
+         If MIRResolveMethodCallRoute(ps, stmtIdx, stmtCallName, loweredStmtCallName, injectStmtReceiver, stmtReceiverVar) <> 0 Then
+diff -ruN orig/src/semantic/mir_model.fbs new/src/semantic/mir_model.fbs
+--- orig/src/semantic/mir_model.fbs	2026-06-06 15:50:54.313916712 +0000
++++ new/src/semantic/mir_model.fbs	2026-06-06 15:50:56.343589217 +0000
+@@ -193,6 +193,8 @@
+ Const MIR_OP_NOTB As String = "NOTB"
+ 
+ Const MIR_OP_CALL As String = "CALL"
++Const MIR_OP_METHOD_CALL As String = "METHOD_CALL"  ' HAMLE-3: receiver expression + method leaf + args
++Const MIR_OP_FIELD_GET As String = "FIELD_GET"        ' HAMLE-3: canonical chained field load alias
+ Const MIR_OP_RET As String = "RET"
+ Const MIR_OP_JMP As String = "JMP"
+ Const MIR_OP_JZ As String = "JZ"

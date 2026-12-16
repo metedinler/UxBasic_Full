@@ -1,0 +1,33 @@
+#include once "../src/parser/token_kinds.fbs"
+#include once "../src/parser/lexer.fbs"
+#include once "../src/parser/parser.fbs"
+#include once "../src/runtime/memory_vm.fbs"
+#include once "../src/runtime/memory_exec.fbs"
+#include once "helpers/runtime_test_common.fbs"
+
+Private Sub Main()
+    Dim errText As String
+
+    Dim src As String
+    src = _
+        "MAIN" & Chr(10) & _
+        "t = CALL(API, ""kernel32"", ""GetTickCount"", I32)" & Chr(10) & _
+        "PRINT t" & Chr(10) & _
+        "END MAIN"
+
+    Dim ps As ParseState
+    If RTParseProgram(src, ps, errText) = 0 Then
+        Print "FAIL call api parse | "; errText
+        End 1
+    End If
+
+    If RTExecProgram(ps, errText) = 0 Then
+        Print "FAIL call api exec | "; errText
+        End 1
+    End If
+
+    Print "PASS call api exec AST"
+    End 0
+End Sub
+
+Main

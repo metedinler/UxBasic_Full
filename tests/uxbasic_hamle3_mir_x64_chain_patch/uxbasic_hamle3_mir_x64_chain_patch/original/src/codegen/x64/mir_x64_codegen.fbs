@@ -1,0 +1,867 @@
+#ifndef UXB_MIR_X64_CODEGEN_FBS
+#define UXB_MIR_X64_CODEGEN_FBS
+
+#include once "../../semantic/mir_model.fbs"
+#include once "mir_x64_capability.fbs"
+#include once "abi/win64_abi.fbs"
+#include once "nasm/nasm_writer.fbs"
+#include once "mir_x64_context.fbs"
+#include once "mir_x64_emit_helpers.fbs"
+#include once "mir_x64_register_allocator.fbs"
+#include once "mir_x64_runtime_emit_helpers.fbs"
+#include once "mir_x64_arrays.fbs"
+#include once "mir_x64_builtins.fbs"
+#include once "mir_x64_fp64.fbs"
+#include once "mir_x64_field_synthetic.fbs"
+#include once "mir_x64_runtime_call_contract.fbs"
+#include once "mir_x64_type_class_ffi_emit_helpers.fbs"
+#include once "mir_x64_extfp_emit_helpers.fbs"
+
+
+Private Sub MIRX64EmitSourceComment(ByRef cg As MIRX64Context, ByRef ins As MIRIRInstruction)
+    Dim lineText As String
+    lineText = MIRGetSourceLine(ins)
+    If lineText = "" Then Exit Sub
+    Dim c As String
+    c = "    ; " & lineText & " " & MIRX64CanonicalEmitterOpcode(ins.opcode)
+    If Trim(ins.srcLoc.lexemeSnippet) <> "" Then c &= " lexeme=" & ins.srcLoc.lexemeSnippet
+    MIRX64Emit cg, c
+End Sub
+
+Private Function MIRX64SelectEntryFunctionIndex(ByRef m As MIRModule) As Integer
+    Dim i As Integer
+    For i = 0 To m.functionCount - 1
+        If UCase(Trim(m.functions(i).name)) = "MAIN" Then Return i
+    Next i
+    Return 0
+End Function
+
+Private Function MIRX64FindUserFunctionIndex(ByRef cg As MIRX64Context, ByRef functionName As String) As Integer
+    If cg.modulePtr = 0 Then Return -1
+
+    Dim target As String
+    target = UCase(Trim(functionName))
+    If target = "" Then Return -1
+
+    Dim i As Integer
+    For i = 0 To cg.modulePtr->functionCount - 1
+        If UCase(Trim(cg.modulePtr->functions(i).name)) = target Then Return i
+    Next i
+    Return -1
+End Function
+
+Private Function MIRX64EmitUserCallInstruction(ByRef ins As MIRIRInstruction, ByVal fnIdx As Integer, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If fnIdx < 0 Or cg.modulePtr = 0 Or fnIdx >= cg.modulePtr->functionCount Then
+        errText = "MIR x64 emitter: invalid user function index"
+        Return 0
+    End If
+
+    Dim argCount As Integer
+    argCount = ins.operandCount - 1
+    If argCount < 0 Then argCount = 0
+    If argCount <> cg.modulePtr->functions(fnIdx).paramVarCount Then
+        errText = "MIR x64 emitter: user function arg count mismatch for " & ins.operands(0)
+        Return 0
+    End If
+
+    Dim extraCount As Integer
+    extraCount = argCount - 4
+    If extraCount < 0 Then extraCount = 0
+
+    Dim callBytes As Integer
+    callBytes = UXBWin64AlignStackBytes(UXB_WIN64_SHADOW_SPACE_BYTES + extraCount * 8)
+    MIRX64Emit cg, "    sub rsp, " & MIRX64ToStr(callBytes)
+
+    Dim i As Integer
+    For i = 4 To argCount - 1
+        If MIRX64LoadOperandToReg(cg, ins.operands(i + 1), "rax", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    mov qword [rsp+" & MIRX64ToStr(UXB_WIN64_SHADOW_SPACE_BYTES + (i - 4) * 8) & "], rax"
+    Next i
+
+    If argCount >= 1 Then If MIRX64LoadOperandToReg(cg, ins.operands(1), "rcx", errText) = 0 Then Return 0
+    If argCount >= 2 Then If MIRX64LoadOperandToReg(cg, ins.operands(2), "rdx", errText) = 0 Then Return 0
+    If argCount >= 3 Then If MIRX64LoadOperandToReg(cg, ins.operands(3), "r8", errText) = 0 Then Return 0
+    If argCount >= 4 Then If MIRX64LoadOperandToReg(cg, ins.operands(4), "r9", errText) = 0 Then Return 0
+
+    MIRX64Emit cg, "    call " & MIRX64FunctionLabel(cg.modulePtr->functions(fnIdx).name)
+    MIRX64Emit cg, "    add rsp, " & MIRX64ToStr(callBytes)
+
+    If Trim(ins.result) <> "" Then
+        If MIRX64StoreRegToVar(cg, "rax", ins.result, errText) = 0 Then Return 0
+    End If
+    Return 1
+End Function
+
+Private Function MIRX64TrackLocalIfNeeded(ByRef cg As MIRX64Context, ByRef tokenText As String) As Integer
+    If MIRX64IsLikelyVariableToken(tokenText) = 0 Then Return 1
+
+    Dim off As Integer
+    If MIRX64EnsureLocalSlot(cg, tokenText, off) = 0 Then Return 0
+    Return 1
+End Function
+
+Private Function MIRX64TrackDimStorage(ByRef cg As MIRX64Context, ByRef ins As MIRIRInstruction, ByRef errText As String) As Integer
+    If ins.operandCount < 1 Then Return 1
+
+    If ins.operandCount >= 3 Then
+        ' Array DIM. Bounds may be temporary MIR variables; real allocation is
+        ' validated/emitted by MIRX64EmitDimArray. Do not allocate scalar slot for
+        ' the array name here.
+        Return 1
+    End If
+
+    If MIRX64TrackLocalIfNeeded(cg, ins.operands(0)) = 0 Then
+        errText = "MIR x64 emitter: DIM slot allocation failed"
+        Return 0
+    End If
+    Return 1
+End Function
+
+Private Function MIRX64CollectLocals(ByRef fn As MIRFunction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    Dim i As Integer
+    Dim off As Integer
+
+    For i = 0 To fn.paramVarCount - 1
+        If MIRX64EnsureLocalSlot(cg, fn.paramVars(i), off) = 0 Then
+            errText = "MIR x64 emitter: parameter slot allocation failed"
+            Return 0
+        End If
+    Next i
+
+    For i = 0 To fn.localVarCount - 1
+        If MIRX64EnsureLocalSlot(cg, fn.localVars(i), off) = 0 Then
+            errText = "MIR x64 emitter: local slot allocation failed"
+            Return 0
+        End If
+    Next i
+
+    Dim b As Integer
+    For b = 0 To fn.blockCount - 1
+        Dim ii As Integer
+        For ii = 0 To fn.blocks(b).instructionCount - 1
+            Dim ins As MIRIRInstruction
+            ins = fn.blocks(b).instructions(ii)
+
+            Dim op As String
+            op = MIRX64CanonicalEmitterOpcode(ins.opcode)
+
+            If Trim(ins.result) <> "" Then
+                If MIRX64TrackLocalIfNeeded(cg, ins.result) = 0 Then
+                    errText = "MIR x64 emitter: result slot allocation failed"
+                    Return 0
+                End If
+            End If
+
+            If op = "DIM" And ins.operandCount >= 1 Then
+                If MIRX64TrackDimStorage(cg, ins, errText) = 0 Then Return 0
+            End If
+
+            Dim oi As Integer
+            For oi = 0 To ins.operandCount - 1
+                If op = "CALL" And oi = 0 Then Continue For
+                If (op = "CALL_DLL" Or op = "CALL_API" Or op = "HOST_CALL" Or op = "LIBRARY_CALL" Or op = "EXTFP_CALL") And oi = 0 Then Continue For
+                If op = "JMP" And oi = 0 Then Continue For
+                If (op = "JZ" Or op = "JNZ") And oi = 1 Then Continue For
+                If (op = "GOTO" Or op = "GOSUB") And oi = 0 Then Continue For
+                If op = "LABEL" And oi = 0 Then Continue For
+                If op = "DEF_TYPE" Then Continue For
+                If op = "TYPE_DECL" Or op = "CLASS_DECL" Or op = "METHOD_DECL" Or op = "INTERFACE_DECL" Or op = "PROPERTY_DECL" Or op = "OPERATOR_DECL" Or op = "CONSTRUCTOR_DECL" Or op = "DESTRUCTOR_DECL" Or op = "IMPLEMENTS_DECL" Then Continue For
+                If op = "DECORATOR" Or op = "MAGIC" Or op = "MIXIN" Or op = "OVERRIDE" Or op = "VIRTUAL" Or op = "PARALEL_HINT" Or op = "METADATA_ONLY" Then Continue For
+                If op = "SETSTRINGSIZE" Then Continue For
+                If op = "DIM" And ins.operandCount >= 3 And oi = 0 Then Continue For
+
+                If MIRX64TrackLocalIfNeeded(cg, ins.operands(oi)) = 0 Then
+                    errText = "MIR x64 emitter: operand slot allocation failed"
+                    Return 0
+                End If
+            Next oi
+        Next ii
+    Next b
+
+    If cg.localCount < 0 Then cg.localCount = 0
+    cg.stackBytes = MIRX64StackBytesForLocals(cg.localCount)
+    Return 1
+End Function
+
+Private Function MIRX64ConditionCode(ByRef op As String) As String
+    Select Case op
+    Case "EQ": Return "e"
+    Case "NE": Return "ne"
+    Case "LT": Return "l"
+    Case "LE": Return "le"
+    Case "GT": Return "g"
+    Case "GE": Return "ge"
+    Case Else: Return ""
+    End Select
+End Function
+
+Private Function MIRX64IsFloatArithmeticOpcode(ByRef op As String) As Integer
+    If Len(op) <> 4 Then Return 0
+    If Left(op, 1) <> "F" Then Return 0
+
+    Dim opTail As String
+    opTail = Mid(op, 2)
+    If opTail = "ADD" Then Return 1
+    If opTail = "SUB" Then Return 1
+    If opTail = "MUL" Then Return 1
+    If opTail = "DIV" Then Return 1
+    If opTail = "NEG" Then Return 1
+    Return 0
+End Function
+
+Private Function MIRX64EmitPrintValue(ByRef cg As MIRX64Context, ByRef operandText As String, ByRef errText As String) As Integer
+    If MIRX64IsQuotedStringLiteral(operandText) <> 0 Then
+        Dim litLabel As String
+        If MIRX64EnsureStringLiteralLabel(cg, operandText, litLabel) = 0 Then
+            errText = "MIR x64 emitter: print string literal label failed"
+            Return 0
+        End If
+        MIRX64Emit cg, "    lea rax, [rel " & litLabel & "]"
+        Return MIRX64EmitRuntimePrintCStr(cg, "rax")
+    End If
+
+    If MIRX64LoadOperandToReg(cg, operandText, "rax", errText) = 0 Then Return 0
+    Return MIRX64EmitRuntimePrintI64(cg, "rax")
+End Function
+
+Private Function MIRX64EmitInputCall(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    Return MIRX64EmitRuntimeInputI64(cg, ins.result, errText)
+End Function
+
+Private Function MIRX64EmitCallInstruction(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 1 Then
+        errText = "MIR x64 emitter: CALL target missing"
+        Return 0
+    End If
+
+    Dim callTarget As String
+    callTarget = UCase(Trim(ins.operands(0)))
+
+    Dim userFnIdx As Integer
+    userFnIdx = MIRX64FindUserFunctionIndex(cg, callTarget)
+    If userFnIdx >= 0 Then
+        Return MIRX64EmitUserCallInstruction(ins, userFnIdx, cg, errText)
+    End If
+
+    If MIRX64CallTargetSupported(callTarget) = 0 Then
+        errText = "MIR x64 emitter: CALL target '" & callTarget & "' is neither a known runtime call nor a function in the MIR module"
+        Return 0
+    End If
+
+    Dim builtinHandled As Integer
+    If MIRX64TryEmitBuiltinCall(ins, cg, builtinHandled, errText) = 0 Then Return 0
+    If builtinHandled <> 0 Then Return 1
+
+    If MIRX64CallTargetDiagnosticOnly(callTarget) <> 0 Then
+        errText = MIRX64KeywordDiagnosticText(callTarget)
+        If Trim(errText) = "" Then errText = "MIR x64 emitter: CALL target recognized but native call lowering is pending: " & callTarget
+        Return 0
+    End If
+
+    Dim runtimeSymbol As String
+    runtimeSymbol = MIRX64RuntimeSymbolForOpcode("CALL", callTarget)
+
+    Select Case callTarget
+    Case "PRINT", "CONSOLE_PRINT"
+        If ins.operandCount < 2 Then Return 1
+
+        Dim i As Integer
+        For i = 1 To ins.operandCount - 1
+            If MIRX64EmitPrintValue(cg, ins.operands(i), errText) = 0 Then Return 0
+        Next i
+        Return 1
+
+    Case "PRINTLN", "CONSOLE_PRINTLN"
+        Dim j As Integer
+        For j = 1 To ins.operandCount - 1
+            If MIRX64EmitPrintValue(cg, ins.operands(j), errText) = 0 Then Return 0
+        Next j
+        Return MIRX64EmitRuntimePrintNewline(cg)
+
+    Case "PRINT_SEP_COMMA", "PRINT_SEP_SPACE", "PRINT_SEP_SEMICOLON"
+        errText = "TR: MIR_X64_RUNTIME_LOWERING_PENDING: " & callTarget & " ayirici metaverisi eksik | EN: MIR_X64_RUNTIME_LOWERING_PENDING: " & callTarget & " separator metadata is missing"
+        Return MIRX64EmitRuntimeUnsupportedDiagnostic(cg, callTarget, "separator metadata missing")
+
+    Case "CLS"
+        Return MIRX64EmitRuntimeCls(cg)
+
+    Case "LOCATE"
+        If ins.operandCount < 3 Then
+            errText = "TR: MIR_X64_RUNTIME_LOWERING_PENDING: LOCATE satir/sutun operandlari eksik | EN: MIR_X64_RUNTIME_LOWERING_PENDING: LOCATE row/column operands missing"
+            Return MIRX64EmitRuntimeUnsupportedDiagnostic(cg, callTarget, "row/column operands missing")
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeLocate(cg, "rax", "r10")
+
+    Case "COLOR"
+        If ins.operandCount < 3 Then
+            errText = "TR: MIR_X64_RUNTIME_LOWERING_PENDING: COLOR fg/bg operandlari eksik | EN: MIR_X64_RUNTIME_LOWERING_PENDING: COLOR fg/bg operands missing"
+            Return MIRX64EmitRuntimeUnsupportedDiagnostic(cg, callTarget, "fg/bg operands missing")
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeColor(cg, "rax", "r10")
+
+    Case "RANDOMIZE"
+        Return MIRX64EmitRuntimeHostCallInstruction(cg, "RANDOMIZE", ins, 1, "", errText)
+
+    Case "INPUT"
+        Return MIRX64EmitInputCall(ins, cg, errText)
+
+    Case "STR", "STR$"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "TR: STR sonuc ve bir arguman ister | EN: STR requires a result and one argument"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeStringFromI64(cg, "rax", ins.result, errText)
+
+    Case "LEFT", "LEFT$"
+        If ins.operandCount < 3 Or Trim(ins.result) = "" Then
+            errText = "TR: LEFT iki arguman ve sonuc ister | EN: LEFT requires two arguments and a result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeStringLeft(cg, "rax", "r10", ins.result, errText)
+
+    Case "RIGHT", "RIGHT$"
+        If ins.operandCount < 3 Or Trim(ins.result) = "" Then
+            errText = "TR: RIGHT iki arguman ve sonuc ister | EN: RIGHT requires two arguments and a result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeStringRight(cg, "rax", "r10", ins.result, errText)
+
+    Case "MID", "MID$"
+        If ins.operandCount < 3 Or Trim(ins.result) = "" Then
+            errText = "TR: MID en az iki arguman ve sonuc ister | EN: MID requires at least two arguments and a result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        If ins.operandCount >= 4 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(3), "r11", errText) = 0 Then Return 0
+        Else
+            MIRX64Emit cg, "    mov r11, -1"
+        End If
+        Return MIRX64EmitRuntimeStringMid(cg, "rax", "r10", "r11", ins.result, errText)
+
+    Case "INSTR"
+        If ins.operandCount < 3 Or Trim(ins.result) = "" Then
+            errText = "TR: INSTR en az iki arguman ve sonuc ister | EN: INSTR requires at least two arguments and a result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        If ins.operandCount >= 4 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(3), "r11", errText) = 0 Then Return 0
+        Else
+            MIRX64Emit cg, "    mov r11, 1"
+        End If
+        Return MIRX64EmitRuntimeStringInstr(cg, "rax", "r10", "r11", ins.result, errText)
+
+    Case "OPEN"
+        If ins.operandCount < 4 Then
+            errText = "TR: OPEN file/mode/handle operandlari ister | EN: OPEN requires file/mode/handle operands"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(3), "r11", errText) = 0 Then Return 0
+        If ins.operandCount >= 5 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(4), "r8", errText) = 0 Then Return 0
+            Return MIRX64EmitRuntimeFileOpen(cg, "rax", "r10", "r11", "r8")
+        End If
+        Return MIRX64EmitRuntimeFileOpen(cg, "rax", "r10", "r11", "")
+
+    Case "CLOSE"
+        If ins.operandCount = 1 Then
+            errText = "TR: CLOSE all-kanal semantigi runtime sozlesmesine bagli degil | EN: CLOSE all-channel semantics are not wired into runtime contract"
+            Return MIRX64EmitRuntimeUnsupportedDiagnostic(cg, callTarget, "close-all semantics not wired")
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeFileClose(cg, "rax")
+
+    Case "SEEK"
+        If ins.operandCount < 2 Then
+            errText = "TR: SEEK kanal operand ister | EN: SEEK requires channel operand"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If ins.operandCount >= 3 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+            Return MIRX64EmitRuntimeFileSeek(cg, "rax", "r10", ins.result, errText)
+        End If
+        Return MIRX64EmitRuntimeFileSeek(cg, "rax", "", ins.result, errText)
+
+    Case "EOF"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "TR: EOF kanal operand ve sonuc ister | EN: EOF requires channel operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeFileEof(cg, "rax", ins.result, errText)
+
+    Case "LOF"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "TR: LOF kanal operand ve sonuc ister | EN: LOF requires channel operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeFileLof(cg, "rax", ins.result, errText)
+
+    Case "GET"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "TR: GET kanal operand ve sonuc ister | EN: GET requires channel operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If ins.operandCount >= 3 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+        Else
+            MIRX64Emit cg, "    mov r10, -1"
+        End If
+        If ins.operandCount >= 4 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(3), "r11", errText) = 0 Then Return 0
+        Else
+            MIRX64Emit cg, "    mov r11, 0"
+        End If
+        Return MIRX64EmitRuntimeFileGet(cg, "rax", "r10", "r11", ins.result, errText)
+
+    Case "PUT"
+        If ins.operandCount < 3 Then
+            errText = "TR: PUT en az kanal ve kaynak operandlari ister | EN: PUT requires at least channel and source operands"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+        If ins.operandCount = 3 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+            Return MIRX64EmitRuntimeFilePut(cg, "rax", "", "", "r10")
+        ElseIf ins.operandCount = 4 Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+            If MIRX64LoadOperandToReg(cg, ins.operands(3), "r11", errText) = 0 Then Return 0
+            Return MIRX64EmitRuntimeFilePut(cg, "rax", "r10", "", "r11")
+        Else
+            If MIRX64LoadOperandToReg(cg, ins.operands(2), "r10", errText) = 0 Then Return 0
+            If MIRX64LoadOperandToReg(cg, ins.operands(3), "r11", errText) = 0 Then Return 0
+            If MIRX64LoadOperandToReg(cg, ins.operands(4), "r8", errText) = 0 Then Return 0
+            Return MIRX64EmitRuntimeFilePut(cg, "rax", "r10", "r11", "r8")
+        End If
+
+    Case "PRINT_FILE", "INPUT_FILE", "LINE_INPUT_FILE"
+        Return MIRX64EmitRuntimeCallTargetWithArgs(cg, callTarget, ins, errText)
+    End Select
+
+    If runtimeSymbol <> "" Then
+        Return MIRX64EmitRuntimeCallTargetWithArgs(cg, callTarget, ins, errText)
+    End If
+
+    errText = "MIR x64 emitter: CALL target dispatch failed " & callTarget
+    Return 0
+End Function
+
+#include once "mir_x64_opcode_surface_emitters.fbs"
+
+Private Function MIRX64EmitInstruction(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    MIRX64EmitSourceComment cg, ins
+    Dim op As String
+    op = MIRX64CanonicalEmitterOpcode(ins.opcode)
+
+    If MIRX64OpcodeSupported(op) = 0 Then
+        errText = "MIR x64 emitter: opcode " & op & " not supported yet"
+        cg.unsupportedInstructionCount += 1
+        Return 0
+    End If
+
+    If MIRX64OpcodeDiagnosticOnly(op) <> 0 Then
+        errText = "MIR x64 emitter: opcode " & op & " is recognized but emitter is missing in native MIR x64"
+        cg.unsupportedInstructionCount += 1
+        Return 0
+    End If
+
+    If MIRX64IsFloatArithmeticOpcode(op) <> 0 Then
+        Return MIRX64EmitFloatOp(ins, cg, errText)
+    End If
+
+    cg.supportedInstructionCount += 1
+
+    Dim surfaceHandled As Integer
+    If MIRX64TryEmitSurfaceOpcode(ins, op, cg, surfaceHandled, errText) = 0 Then Return 0
+    If surfaceHandled <> 0 Then Return 1
+
+    Select Case op
+    Case "NOP"
+        Return 1
+
+    Case "MOVE", "ASSIGN"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: " & op & " requires source operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "DIM", "REDIM"
+        If ins.operandCount < 1 Then
+            errText = "MIR x64 emitter: " & op & " requires variable operand"
+            Return 0
+        End If
+        If ins.operandCount >= 3 Then
+            Return MIRX64EmitDimArray(ins, cg, errText)
+        End If
+        Return MIRX64StoreImmediateToVar(cg, ins.operands(0), "0", errText)
+
+    Case "CONST"
+        If ins.operandCount >= 1 And Trim(ins.result) <> "" Then
+            If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+            Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+        End If
+        Return 1
+
+    Case "DEF_TYPE", "SETSTRINGSIZE"
+        ' Compile-time policy instructions. They do not emit runtime code.
+        Return 1
+
+    Case "LOAD_CONST"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: LOAD_CONST requires operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "LOAD_VAR"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: LOAD_VAR requires source and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "STORE_VAR"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: STORE_VAR requires source and target"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "ADD", "SUB", "MUL", "DIV", "IDIV", "MOD"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: " & op & " requires 2 operands and result"
+            Return 0
+        End If
+        If MIRX64EmitLoadPairToRaxR10(cg, ins.operands(0), ins.operands(1), errText) = 0 Then Return 0
+        If MIRX64EmitSafeBinaryI64(cg, op, errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "NEG"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: NEG requires operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    neg rax"
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "EQ", "NE", "LT", "LE", "GT", "GE"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: " & op & " requires 2 operands and result"
+            Return 0
+        End If
+        If MIRX64EmitLoadPairToRaxR10(cg, ins.operands(0), ins.operands(1), errText) = 0 Then Return 0
+        If MIRX64EmitSafeCompareI64(cg, op, errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "AND", "OR", "XOR"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: " & op & " requires 2 operands and result"
+            Return 0
+        End If
+        If MIRX64EmitLoadPairToRaxR10(cg, ins.operands(0), ins.operands(1), errText) = 0 Then Return 0
+        If MIRX64EmitSafeBinaryI64(cg, op, errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "NOT"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: NOT requires operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    not rax"
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "SHL", "SHR", "USHR", "ROL", "ROR"
+        If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: " & op & " requires 2 operands and result"
+            Return 0
+        End If
+        If MIRX64EmitLoadPairToRaxR10(cg, ins.operands(0), ins.operands(1), errText) = 0 Then Return 0
+        If MIRX64EmitSafeShiftRotateI64(cg, op, errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "LABEL"
+        If ins.operandCount < 1 Then
+            errText = "MIR x64 emitter: LABEL requires target operand"
+            Return 0
+        End If
+        Dim lblId As Integer
+        If MIRX64TryParseBlockId(ins.operands(0), lblId) <> 0 Then
+            MIRX64Emit cg, MIRX64BlockLabel(lblId) & ":"
+            Return 1
+        End If
+
+        MIRX64Emit cg, ".Lmir_user_" & MIRX64NormalizeVarName(ins.operands(0)) & ":"
+        Return 1
+
+    Case "JMP"
+        If ins.operandCount < 1 Then
+            errText = "MIR x64 emitter: JMP target missing"
+            Return 0
+        End If
+        Dim targetJmp As Integer
+        If MIRX64TryParseBlockId(ins.operands(0), targetJmp) = 0 Then
+            errText = "MIR x64 emitter: JMP target must be block id"
+            Return 0
+        End If
+        MIRX64Emit cg, "    jmp " & MIRX64BlockLabel(targetJmp)
+        Return 1
+
+    Case "JZ", "JNZ"
+        If ins.operandCount < 2 Then
+            errText = "MIR x64 emitter: " & op & " requires cond and target"
+            Return 0
+        End If
+
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+
+        Dim targetCond As Integer
+        If MIRX64TryParseBlockId(ins.operands(1), targetCond) = 0 Then
+            errText = "MIR x64 emitter: " & op & " target must be block id"
+            Return 0
+        End If
+
+        MIRX64Emit cg, "    cmp rax, 0"
+        If op = "JZ" Then
+            MIRX64Emit cg, "    je " & MIRX64BlockLabel(targetCond)
+        Else
+            MIRX64Emit cg, "    jne " & MIRX64BlockLabel(targetCond)
+        End If
+        Return 1
+
+    Case "LOAD_INDEXED"
+        Return MIRX64EmitLoadIndexed(ins, cg, errText)
+
+    Case "STORE_INDEXED"
+        Return MIRX64EmitStoreIndexed(ins, cg, errText)
+
+    Case "CAST", "COERCE", "CONV", "CONVERT"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: " & op & " requires source operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "LOAD_ADDR"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "MIR x64 emitter: LOAD_ADDR requires source variable and result"
+            Return 0
+        End If
+        If MIRX64AddressOfVarToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+
+    Case "LOAD_FIELD"
+        Return MIRX64EmitLoadFieldSynthetic(ins, cg, errText)
+
+    Case "STORE_FIELD"
+        Return MIRX64EmitStoreFieldSynthetic(ins, cg, errText)
+
+    Case "MEMCOPY"
+        If ins.operandCount < 3 Then
+            errText = "TR: MEMCOPY dst/src/bytes operandlari eksik | EN: MEMCOPY dst/src/bytes operands missing"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "r10", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r11", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeMemoryCopy(cg, "rax", "r10", "r11")
+
+    Case "MEMFILL"
+        If ins.operandCount < 3 Then
+            errText = "TR: MEMFILL dst/value/bytes operandlari eksik | EN: MEMFILL dst/value/bytes operands missing"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "r10", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(2), "r11", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeMemoryFill(cg, "rax", "r10", "r11")
+
+    Case "PEEK"
+        If ins.operandCount < 1 Or Trim(ins.result) = "" Then
+            errText = "TR: PEEK adres operand ve sonuc ister | EN: PEEK requires address operand and result"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimePeekI64(cg, "rax", ins.result, errText)
+
+    Case "POKE"
+        If ins.operandCount < 2 Then
+            errText = "TR: POKE adres ve deger operandlari ister | EN: POKE requires address and value operands"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        If MIRX64LoadOperandToReg(cg, ins.operands(1), "r10", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimePokeI64(cg, "rax", "r10")
+
+
+    Case "DELETE_FILE"
+        If ins.operandCount < 1 Then
+            errText = "TR: DELETE_FILE path operand ister | EN: DELETE_FILE requires path operand"
+            Return 0
+        End If
+        If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+        Return MIRX64EmitRuntimeFileDelete(cg, "rax", ins.result, errText)
+
+    Case "STR_CONCAT_ASSIGN"
+        If Trim(ins.result) <> "" Then
+            Dim catIns As MIRIRInstruction
+            catIns = ins
+            catIns.opcode = "STR_CONCAT"
+            Return MIRX64EmitRuntimeHostCallInstruction(cg, "STR_CONCAT_ASSIGN", catIns, 0, catIns.result, errText)
+        End If
+        Return MIRX64EmitRuntimeHostCallInstruction(cg, "STR_CONCAT_ASSIGN", ins, 0, "", errText)
+
+    Case "NEW"
+        If Trim(ins.result) <> "" Then
+            Return MIRX64StoreImmediateToVar(cg, ins.result, "0", errText)
+        End If
+        Return 1
+
+    Case "CALL"
+        Return MIRX64EmitCallInstruction(ins, cg, errText)
+
+    Case "RET"
+        If ins.operandCount > 0 And Trim(ins.operands(0)) <> "" Then
+            Dim retOperand As String
+            retOperand = UCase(Trim(ins.operands(0)))
+            If retOperand = "__RESULT__" Then
+                MIRX64Emit cg, "    xor rax, rax"
+            ElseIf retOperand = UCase(Trim(cg.currentFunctionName)) Then
+                If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then MIRX64Emit cg, "    xor rax, rax"
+            Else
+                If MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+            End If
+        Else
+            MIRX64Emit cg, "    xor rax, rax"
+        End If
+        MIRX64Emit cg, "    jmp " & MIRX64CurrentEpilogueLabel(cg)
+        Return 1
+
+    Case Else
+        errText = "MIR x64 emitter: opcode skeleton exists but implementation missing: " & op
+        Return 0
+    End Select
+End Function
+
+Private Function MIRX64EmitFunction(ByRef fn As MIRFunction, ByVal fnIdx As Integer, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    MIRX64BeginFunctionState cg, fn.name, fnIdx
+    If MIRX64CollectLocals(fn, cg, errText) = 0 Then Return 0
+
+    MIRX64Emit cg, MIRX64FunctionLabel(fn.name) & ":"
+    MIRX64Emit cg, "    push rbp"
+    MIRX64Emit cg, "    mov rbp, rsp"
+    MIRX64Emit cg, "    push rbx"
+    MIRX64EmitRegisterDisciplineComment cg
+    If cg.stackBytes > 0 Then MIRX64Emit cg, "    sub rsp, " & MIRX64ToStr(cg.stackBytes)
+
+    If fn.paramVarCount > 0 Then
+        Dim paramOff As Integer
+        Dim pi As Integer
+        For pi = 0 To fn.paramVarCount - 1
+            If MIRX64EnsureLocalSlot(cg, fn.paramVars(pi), paramOff) = 0 Then
+                errText = "MIR x64 emitter: parameter slot failed"
+                Return 0
+            End If
+            Select Case pi
+            Case 0
+                MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(paramOff) & ", rcx"
+            Case 1
+                MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(paramOff) & ", rdx"
+            Case 2
+                MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(paramOff) & ", r8"
+            Case 3
+                MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(paramOff) & ", r9"
+            Case Else
+                MIRX64Emit cg, "    mov rax, qword [rbp+" & MIRX64ToStr(48 + (pi - 4) * 8) & "]"
+                MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(paramOff) & ", rax"
+            End Select
+        Next pi
+    End If
+
+    Dim b As Integer
+    For b = 0 To fn.blockCount - 1
+        MIRX64Emit cg, MIRX64BlockLabel(fn.blocks(b).id) & ":"
+
+        Dim ii As Integer
+        For ii = 0 To fn.blocks(b).instructionCount - 1
+            If MIRX64EmitInstruction(fn.blocks(b).instructions(ii), cg, errText) = 0 Then
+                Return 0
+            End If
+        Next ii
+    Next b
+
+    MIRX64Emit cg, MIRX64CurrentEpilogueLabel(cg) & ":"
+    If cg.stackBytes > 0 Then MIRX64Emit cg, "    add rsp, " & MIRX64ToStr(cg.stackBytes)
+    MIRX64Emit cg, "    pop rbx"
+    MIRX64Emit cg, "    pop rbp"
+    MIRX64Emit cg, "    ret"
+
+    MIRX64Emit cg, MIRX64CurrentDivZeroLabel(cg) & ":"
+    MIRX64Emit cg, "    xor rax, rax"
+    MIRX64Emit cg, "    jmp " & MIRX64CurrentEpilogueLabel(cg)
+
+    Return 1
+End Function
+
+Function MIRX64EmitModule(ByRef m As MIRModule, ByRef outPath As String, ByRef errText As String) As Integer
+    errText = ""
+
+    If m.functionCount < 1 Then
+        errText = "MIR x64 emitter: module has no function"
+        Return 0
+    End If
+
+    Dim entryIdx As Integer
+    entryIdx = MIRX64SelectEntryFunctionIndex(m)
+    If entryIdx < 0 Or entryIdx >= m.functionCount Then
+        errText = "MIR x64 emitter: entry function index invalid"
+        Return 0
+    End If
+
+    Dim cg As MIRX64Context
+    MIRX64Init(cg)
+    cg.modulePtr = @m
+    MIRX64PrepareModuleGlobals cg
+
+    If MIRX64EmitFunction(m.functions(entryIdx), entryIdx, cg, errText) = 0 Then Return 0
+
+    Dim fnIdx As Integer
+    For fnIdx = 0 To m.functionCount - 1
+        If fnIdx <> entryIdx Then
+            If MIRX64EmitFunction(m.functions(fnIdx), fnIdx, cg, errText) = 0 Then Return 0
+        End If
+    Next fnIdx
+
+    Dim content As String
+    content = UXBNasmBuildModuleText(cg.externText, cg.dataText, cg.asmText)
+
+    If UXBNasmWriteFile(outPath, content, errText) = 0 Then Return 0
+    Return 1
+End Function
+
+#endif
+

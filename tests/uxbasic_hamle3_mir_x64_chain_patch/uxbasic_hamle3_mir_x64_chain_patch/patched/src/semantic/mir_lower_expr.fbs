@@ -1,0 +1,788 @@
+' Extracted MIRLowerExprNode
+
+
+' HAMLE-3 / zincirli nesne-metot MIR lowering yardimcilari
+' Hamle-1 parser sozlesmesi: CALL_EXPR.left = receiver expression, CALL_EXPR.value = legacy dotted call name.
+Private Function MIRMethodLeafName(ByRef callNameRaw As String) As String
+    Dim s As String
+    s = UCase(Trim(callNameRaw))
+    If s = "" Then Return ""
+
+    Dim i As Integer
+    For i = Len(s) To 1 Step -1
+        If Mid(s, i, 1) = "." Then
+            If i >= Len(s) Then Return ""
+            Return UCase(Trim(Mid(s, i + 1)))
+        End If
+    Next i
+
+    Return s
+End Function
+
+Private Function MIRNormalizeMethodTargetFromReceiver(ByRef ps As ParseState, ByVal receiverNodeIdx As Integer, ByRef methodNameRaw As String, ByRef targetNameOut As String, ByRef receiverTypeOut As String) As Integer
+    targetNameOut = ""
+    receiverTypeOut = ""
+
+    Dim methodName As String
+    methodName = UCase(Trim(methodNameRaw))
+    If methodName = "" Then Return 0
+
+    If MIRTryInferExprTypeName(ps, receiverNodeIdx, receiverTypeOut) = 0 Then Return 0
+    receiverTypeOut = UCase(Trim(receiverTypeOut))
+    If receiverTypeOut = "" Then Return 0
+
+    Dim slotIdx As Integer
+    slotIdx = -1
+    If MIRFindMethodSlotInClass(ps, receiverTypeOut, methodName, slotIdx) <> 0 And slotIdx >= 0 Then
+        targetNameOut = "__VT_SLOT__:" & receiverTypeOut & ":" & LTrim(Str(slotIdx))
+        Return 1
+    End If
+
+    targetNameOut = receiverTypeOut & "_" & methodName
+    Return 1
+End Function
+
+Private Function MIRAppendMethodCallInstruction(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef resultNameOut As String, ByRef errText As String) As Integer
+    resultNameOut = ""
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
+
+    Dim n As ASTNode
+    n = ps.ast.nodes(nodeIdx)
+    If UCase(Trim(n.kind)) <> "CALL_EXPR" Then Return 0
+    If n.left = -1 Then Return 0
+
+    Dim legacyCallName As String
+    legacyCallName = UCase(Trim(n.value))
+    If InStr(legacyCallName, ".") = 0 Then Return 0
+
+    Dim methodName As String
+    methodName = MIRMethodLeafName(legacyCallName)
+    If methodName = "" Then
+        errText = "mir: METHOD_CALL method name missing"
+        Return 0
+    End If
+
+    Dim receiverName As String
+    If MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, receiverName, errText) = 0 Then Return 0
+
+    Dim methodTarget As String
+    Dim receiverType As String
+    If MIRNormalizeMethodTargetFromReceiver(ps, n.left, methodName, methodTarget, receiverType) = 0 Then
+        ' Tip henuz cikarilamiyorsa bile zinciri kaybetme: MIR METHOD_CALL receiver + method leaf tasir.
+        methodTarget = "__METHOD_CALL__:" & methodName
+        receiverType = ""
+    End If
+
+    Dim childCount As Integer
+    childCount = MIRChildCount(ps, nodeIdx)
+
+    Dim t As String
+    t = MIRNextTemp(tempSeed)
+
+    Dim a1 As String, a2 As String, a3 As String, a4 As String, a5 As String, a6 As String, a7 As String, a8 As String
+    Dim a9 As String, a10 As String, a11 As String, a12 As String, a13 As String, a14 As String, a15 As String, a16 As String
+
+    ' Operand sozlesmesi:
+    '   METHOD_CALL result, target, receiver, method_leaf, receiver_type, arg1, arg2, ...
+    a1 = methodTarget
+    a2 = receiverName
+    a3 = methodName
+    a4 = receiverType
+
+    Dim idx As Integer
+    idx = 5
+
+    Dim ch As Integer
+    ch = n.firstChild
+    Do While ch <> -1
+        Dim argName As String
+        If MIRLowerExprNode(ps, ch, module, fnIdx, blkIdx, tempSeed, argName, errText) = 0 Then Return 0
+
+        Select Case idx
+        Case 5: a5 = argName
+        Case 6: a6 = argName
+        Case 7: a7 = argName
+        Case 8: a8 = argName
+        Case 9: a9 = argName
+        Case 10: a10 = argName
+        Case 11: a11 = argName
+        Case 12: a12 = argName
+        Case 13: a13 = argName
+        Case 14: a14 = argName
+        Case 15: a15 = argName
+        Case 16: a16 = argName
+        Case Else
+            errText = "mir: METHOD_CALL arguman sayisi limiti asildi"
+            Return 0
+        End Select
+
+        idx += 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_METHOD_CALL, t, childCount + 4, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16
+    resultNameOut = t
+    Return 1
+End Function
+
+Private Function MIRLowerExprNode(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef valueNameOut As String, ByRef errText As String) As Integer
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then
+        errText = "mir: invalid expr node"
+        Return 0
+    End If
+    MIRSetCurrentSourceFromAstNode ps, nodeIdx
+
+    Dim n As ASTNode
+    n = ps.ast.nodes(nodeIdx)
+    Dim k As String
+    k = UCase(n.kind)
+
+    If k = "NUMBER" Or k = "STRING" Then
+        Dim t As String
+        t = MIRNextTemp(tempSeed)
+        Dim cText As String
+        If k = "STRING" Then
+            cText = Chr(34) & n.value & Chr(34)
+        Else
+            cText = Trim(n.value)
+        End If
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, t, 1, cText
+        valueNameOut = t
+        Return 1
+    End If
+
+    If k = "BOOLEAN" Then
+        Dim boolTemp As String
+        boolTemp = MIRNextTemp(tempSeed)
+        Dim boolText As String
+        boolText = UCase(Trim(n.value))
+        If boolText = "TRUE" Or boolText = "1" Or boolText = "-1" Then
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, boolTemp, 1, "-1"
+        Else
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, boolTemp, 1, "0"
+        End If
+        valueNameOut = boolTemp
+        Return 1
+    End If
+
+    If k = "KEYWORD_REF" Then
+        Dim kwName As String
+        kwName = UCase(Trim(n.value))
+        If kwName = "THIS" Or kwName = "ME" Or kwName = "INPUT" Or kwName = "OUTPUT" Then
+            valueNameOut = kwName
+            Return 1
+        End If
+
+        If kwName = "TRUE" Then
+            Dim trueTemp As String
+            trueTemp = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, trueTemp, 1, "-1"
+            valueNameOut = trueTemp
+            Return 1
+        End If
+
+        If kwName = "FALSE" Or kwName = "NULL" Or kwName = "NOTHING" Then
+            Dim falseTemp As String
+            falseTemp = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, falseTemp, 1, "0"
+            valueNameOut = falseTemp
+            Return 1
+        End If
+
+        Dim kwTemp As String
+        kwTemp = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, kwTemp, 1, Chr(34) & n.value & Chr(34)
+        valueNameOut = kwTemp
+        Return 1
+    End If
+
+    If k = "IDENT" Then
+        valueNameOut = n.value
+        Return 1
+    End If
+
+    If k = "UNARY" Then
+        Dim rhsName As String
+        If MIRLowerExprNode(ps, n.right, module, fnIdx, blkIdx, tempSeed, rhsName, errText) = 0 Then Return 0
+
+        Dim opu As String
+        opu = UCase(Trim(n.op))
+        Dim t As String
+        t = MIRNextTemp(tempSeed)
+
+        If opu = "NOT" Then
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_NOT, t, 1, rhsName
+            valueNameOut = t
+            Return 1
+        End If
+
+        If opu = "LNOT" Or opu = "!" Then
+            Dim zeroTemp As String
+            zeroTemp = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, zeroTemp, 1, "0"
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_EQ, t, 2, rhsName, zeroTemp
+            valueNameOut = t
+            Return 1
+        End If
+
+        If opu = "-" Then
+            Dim negOp As String
+            negOp = MIR_OP_NEG
+            Dim rkind As Integer
+            rkind = MIRInferExprFloatKind(ps, n.right)
+            If rkind = MIR_UXF_F80 Then
+                errText = "mir: F80 arithmetic not supported"
+                Return 0
+            End If
+            If rkind <> MIR_UXF_UNKNOWN Then negOp = MIR_OP_FNEG
+            MIRAppendInstruction module, fnIdx, blkIdx, negOp, t, 1, rhsName
+            valueNameOut = t
+            Return 1
+        End If
+
+        valueNameOut = rhsName
+        Return 1
+    End If
+
+    If k = "INCDEC_EXPR" Then
+        If n.left = -1 Then
+            errText = "mir: INCDEC expression target missing"
+            Return 0
+        End If
+
+        Dim incTarget As String
+        Dim incSource As String
+        Dim incOldName As String
+        Dim incNewName As String
+        Dim incOne As String
+        Dim incIndexName As String
+        Dim incIndexed As Integer
+        incIndexed = 0
+
+        If UCase(ps.ast.nodes(n.left).kind) = "IDENT" Then
+            incTarget = ps.ast.nodes(n.left).value
+            incSource = incTarget
+        ElseIf UCase(ps.ast.nodes(n.left).kind) = "FIELD_EXPR" Then
+            If MIRBuildFieldPath(ps, n.left, incTarget, errText) = 0 Then Return 0
+            incSource = incTarget
+        ElseIf UCase(ps.ast.nodes(n.left).kind) = "CALL_EXPR" And InStr(ps.ast.nodes(n.left).value, ".") = 0 And MIRIsKnownArray(module, ps.ast.nodes(n.left).value) <> 0 And MIRChildCount(ps, n.left) = 1 Then
+            incTarget = ps.ast.nodes(n.left).value
+            If MIRLowerExprNode(ps, MIRChildAt(ps, n.left, 0), module, fnIdx, blkIdx, tempSeed, incIndexName, errText) = 0 Then Return 0
+            incSource = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_INDEXED, incSource, 2, incTarget, incIndexName
+            incIndexed = 1
+        Else
+            errText = "mir: INCDEC expression target must be ident, field, or indexed array"
+            Return 0
+        End If
+
+        incOldName = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, incOldName, 1, incSource
+        incOne = MIRNextTemp(tempSeed)
+        Dim incKind As Integer
+        incKind = MIRInferExprFloatKind(ps, n.left)
+        If incKind = MIR_UXF_F80 Then
+            errText = "mir: F80 arithmetic not supported"
+            Return 0
+        End If
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, incOne, 1, IIf(incKind <> MIR_UXF_UNKNOWN, "1.0", "1")
+        incNewName = MIRNextTemp(tempSeed)
+        If Trim(n.op) = "--" Then
+            MIRAppendInstruction module, fnIdx, blkIdx, IIf(incKind <> MIR_UXF_UNKNOWN, MIR_OP_FSUB, MIR_OP_SUB), incNewName, 2, incSource, incOne
+        Else
+            MIRAppendInstruction module, fnIdx, blkIdx, IIf(incKind <> MIR_UXF_UNKNOWN, MIR_OP_FADD, MIR_OP_ADD), incNewName, 2, incSource, incOne
+        End If
+
+        If incIndexed <> 0 Then
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_INDEXED, "", 3, incTarget, incIndexName, incNewName
+        Else
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, incTarget, 1, incNewName
+        End If
+
+        If UCase(Trim(n.value)) = "POST" Then
+            valueNameOut = incOldName
+        Else
+            valueNameOut = incNewName
+        End If
+        Return 1
+    End If
+
+    If k = "BINARY" Then
+        If n.op = "|>" Then
+            If n.right = -1 Then
+                errText = "mir: pipe target missing"
+                Return 0
+            End If
+
+            Dim pipeInputName As String
+            If MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, pipeInputName, errText) = 0 Then Return 0
+
+            Dim pipeTargetKind As String
+            pipeTargetKind = UCase(ps.ast.nodes(n.right).kind)
+            If pipeTargetKind <> "IDENT" And pipeTargetKind <> "KEYWORD_REF" Then
+                errText = "mir: |> target must be identifier"
+                Return 0
+            End If
+
+            Dim pipeResult As String
+            pipeResult = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, pipeResult, 2, UCase(Trim(ps.ast.nodes(n.right).value)), pipeInputName
+            valueNameOut = pipeResult
+            Return 1
+        End If
+
+        Dim logicOpText As String
+        logicOpText = UCase(Trim(n.op))
+
+        If logicOpText = "&&" Or logicOpText = "AND" Or logicOpText = "||" Or logicOpText = "OR" Then
+            Dim leftName As String
+            If MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, leftName, errText) = 0 Then Return 0
+
+            Dim leftBool As String
+            MIREnsureBoolVar module, fnIdx, blkIdx, tempSeed, leftName, leftBool
+
+            Dim rhsBlock As Integer
+            Dim shortBlock As Integer
+            Dim endBlock As Integer
+            rhsBlock = MIRAllocBlock(module, fnIdx)
+            shortBlock = MIRAllocBlock(module, fnIdx)
+            endBlock = MIRAllocBlock(module, fnIdx)
+
+            Dim resultTemp As String
+            resultTemp = MIRNextTemp(tempSeed)
+
+            If logicOpText = "&&" Or logicOpText = "AND" Then
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JNZ, "", 2, leftBool, LTrim(Str(rhsBlock))
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(shortBlock))
+
+                blkIdx = shortBlock
+                Dim falseName As String
+                falseName = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, falseName, 1, "0"
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, resultTemp, 1, falseName
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(endBlock))
+
+                blkIdx = rhsBlock
+                Dim rightAndName As String
+                If MIRLowerExprNode(ps, n.right, module, fnIdx, blkIdx, tempSeed, rightAndName, errText) = 0 Then Return 0
+                Dim rightAndBool As String
+                MIREnsureBoolVar module, fnIdx, blkIdx, tempSeed, rightAndName, rightAndBool
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, resultTemp, 1, rightAndBool
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(endBlock))
+            Else
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JNZ, "", 2, leftBool, LTrim(Str(shortBlock))
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(rhsBlock))
+
+                blkIdx = shortBlock
+                Dim trueName As String
+                trueName = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, trueName, 1, "-1"
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, resultTemp, 1, trueName
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(endBlock))
+
+                blkIdx = rhsBlock
+                Dim rightOrName As String
+                If MIRLowerExprNode(ps, n.right, module, fnIdx, blkIdx, tempSeed, rightOrName, errText) = 0 Then Return 0
+                Dim rightOrBool As String
+                MIREnsureBoolVar module, fnIdx, blkIdx, tempSeed, rightOrName, rightOrBool
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, resultTemp, 1, rightOrBool
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(endBlock))
+            End If
+
+            blkIdx = endBlock
+            valueNameOut = resultTemp
+            Return 1
+        End If
+
+        Dim lName As String
+        Dim rName As String
+        If MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, lName, errText) = 0 Then Return 0
+        If MIRLowerExprNode(ps, n.right, module, fnIdx, blkIdx, tempSeed, rName, errText) = 0 Then Return 0
+
+        Dim opSuffix As String
+        If MIROperatorTokenToRoutineSuffix(n.op, opSuffix) <> 0 Then
+            Dim lhsType As String
+            If MIRTryInferExprTypeName(ps, n.left, lhsType) <> 0 Then
+                lhsType = UCase(Trim(lhsType))
+                If lhsType <> "" And MIRFindClassDeclNode(ps, lhsType) <> -1 Then
+                    Dim ownerType As String
+                    Dim candidateSuffix As String
+                    If MIRResolveOperatorOwnerType(ps, lhsType, opSuffix, ownerType, candidateSuffix) <> 0 Then
+                        Dim opCallName As String
+                        opCallName = UCase(Trim(ownerType & "_" & candidateSuffix))
+                        Dim opTemp As String
+                        opTemp = MIRNextTemp(tempSeed)
+                        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, opTemp, 3, opCallName, lName, rName
+                        valueNameOut = opTemp
+                        Return 1
+                    End If
+                End If
+            End If
+        End If
+
+        Dim bop As String
+        Dim preferFloatKind As Integer
+        preferFloatKind = MIRInferExprFloatKind(ps, nodeIdx)
+        If preferFloatKind = MIR_UXF_F80 Then
+            errText = "mir: F80 arithmetic not supported"
+            Return 0
+        End If
+        If MIRMapBinaryOpcode(n.op, IIf(preferFloatKind <> MIR_UXF_UNKNOWN, 1, 0), bop) = 0 Then
+            errText = "mir: unsupported binary op " & n.op
+            Return 0
+        End If
+
+        Dim t As String
+        t = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, bop, t, 2, lName, rName
+        valueNameOut = t
+        Return 1
+    End If
+
+    If k = "TERNARY_EXPR" Then
+        Dim condName As String
+        If MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, condName, errText) = 0 Then Return 0
+
+        Dim condBool As String
+        MIREnsureBoolVar module, fnIdx, blkIdx, tempSeed, condName, condBool
+
+        Dim thenNode As Integer
+        thenNode = MIRChildAt(ps, nodeIdx, 0)
+        If thenNode = -1 Then
+            errText = "mir: ternary true branch missing"
+            Return 0
+        End If
+
+        Dim thenBlock As Integer
+        Dim elseBlock As Integer
+        Dim endBlock As Integer
+        thenBlock = MIRAllocBlock(module, fnIdx)
+        elseBlock = MIRAllocBlock(module, fnIdx)
+        endBlock = MIRAllocBlock(module, fnIdx)
+
+        Dim resultTemp As String
+        resultTemp = MIRNextTemp(tempSeed)
+
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JNZ, "", 2, condBool, LTrim(Str(thenBlock))
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(elseBlock))
+
+        blkIdx = thenBlock
+        Dim thenValue As String
+        If MIRLowerExprNode(ps, thenNode, module, fnIdx, blkIdx, tempSeed, thenValue, errText) = 0 Then Return 0
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, resultTemp, 1, thenValue
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(endBlock))
+
+        blkIdx = elseBlock
+        Dim elseValue As String
+        If MIRLowerExprNode(ps, n.right, module, fnIdx, blkIdx, tempSeed, elseValue, errText) = 0 Then Return 0
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, resultTemp, 1, elseValue
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(endBlock))
+
+        blkIdx = endBlock
+        valueNameOut = resultTemp
+        Return 1
+    End If
+
+    If k = "CALL_EXPR" Then
+        Dim callName As String
+        Dim skipFirstCallChild As Integer
+        Dim injectReceiver As Integer
+        Dim receiverVar As String
+        callName = UCase(Trim(n.value))
+        skipFirstCallChild = 0
+        injectReceiver = 0
+        receiverVar = ""
+
+        If callName = "OFFSETOF" Then
+            If MIRChildCount(ps, nodeIdx) <> 2 Then
+                errText = "mir: OFFSETOF expects two arguments"
+                Return 0
+            End If
+
+            Dim typeNode As Integer
+            Dim pathNode As Integer
+            typeNode = MIRChildAt(ps, nodeIdx, 0)
+            pathNode = MIRChildAt(ps, nodeIdx, 1)
+            If typeNode = -1 Or pathNode = -1 Then
+                errText = "mir: OFFSETOF arguments missing"
+                Return 0
+            End If
+
+            Dim typeKind As String
+            Dim pathKind As String
+            typeKind = UCase(ps.ast.nodes(typeNode).kind)
+            pathKind = UCase(ps.ast.nodes(pathNode).kind)
+            If typeKind <> "IDENT" And typeKind <> "KEYWORD_REF" Then
+                errText = "mir: OFFSETOF first argument must be type name"
+                Return 0
+            End If
+            If pathKind <> "STRING" Then
+                errText = "mir: OFFSETOF second argument must be string path"
+                Return 0
+            End If
+
+            Dim offValue As Integer
+            Dim offErr As String
+            If TypeLayoutOffsetOf(ps, ps.ast.nodes(typeNode).value, ps.ast.nodes(pathNode).value, offValue, offErr) = 0 Then
+                errText = "mir: OFFSETOF resolve failed " & offErr
+                Return 0
+            End If
+
+            Dim offTemp As String
+            offTemp = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, offTemp, 1, LTrim(Str(offValue))
+            valueNameOut = offTemp
+            Return 1
+        End If
+
+        If InStr(callName, ".") = 0 And MIRIsKnownArray(module, callName) <> 0 And MIRChildCount(ps, nodeIdx) = 1 Then
+            Dim indexName As String
+            Dim indexNode As Integer
+            Dim loadTemp As String
+            indexNode = MIRChildAt(ps, nodeIdx, 0)
+            If indexNode = -1 Then
+                errText = "mir: indexed load index missing"
+                Return 0
+            End If
+            If MIRLowerExprNode(ps, indexNode, module, fnIdx, blkIdx, tempSeed, indexName, errText) = 0 Then Return 0
+            loadTemp = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_INDEXED, loadTemp, 2, callName, indexName
+            valueNameOut = loadTemp
+            Return 1
+        End If
+
+        If n.left <> -1 And InStr(callName, ".") > 0 Then
+            Dim methodCallTemp As String
+            If MIRAppendMethodCallInstruction(ps, nodeIdx, module, fnIdx, blkIdx, tempSeed, methodCallTemp, errText) = 0 Then Return 0
+            valueNameOut = methodCallTemp
+            Return 1
+        End If
+
+        If InStr(callName, ".") > 0 Then
+            Dim loweredCallName As String
+            If MIRResolveMethodCallRoute(ps, nodeIdx, callName, loweredCallName, injectReceiver, receiverVar) <> 0 Then
+                callName = loweredCallName
+            End If
+        End If
+
+        If callName = "CALL" And n.firstChild <> -1 Then
+            Dim markerKind As String
+            Dim markerValue As String
+            markerKind = UCase(Trim(ps.ast.nodes(n.firstChild).kind))
+            markerValue = UCase(Trim(ps.ast.nodes(n.firstChild).value))
+            If (markerKind = "IDENT" Or markerKind = "KEYWORD_REF") And markerValue = "DLL" Then
+                callName = "DLL"
+                skipFirstCallChild = 1
+            ElseIf (markerKind = "IDENT" Or markerKind = "KEYWORD_REF") And markerValue = "API" Then
+                callName = "API"
+                skipFirstCallChild = 1
+            End If
+        End If
+
+        Dim childCount As Integer
+        childCount = 0
+        Dim ch As Integer
+        ch = n.firstChild
+        Do While ch <> -1
+            If skipFirstCallChild = 0 Or ch <> n.firstChild Then childCount += 1
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+
+        If injectReceiver <> 0 Then childCount += 1
+
+        Dim t As String
+        t = MIRNextTemp(tempSeed)
+
+        If childCount = 0 Then
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, t, 1, callName
+        Else
+            Dim a1 As String, a2 As String, a3 As String, a4 As String, a5 As String, a6 As String, a7 As String, a8 As String
+            Dim a9 As String, a10 As String, a11 As String, a12 As String, a13 As String, a14 As String, a15 As String, a16 As String
+            a1 = callName
+            Dim idx As Integer
+            idx = 2
+
+            If injectReceiver <> 0 Then
+                a2 = receiverVar
+                idx = 3
+            End If
+
+            ch = n.firstChild
+            Do While ch <> -1
+                If skipFirstCallChild <> 0 And ch = n.firstChild Then
+                    ch = ps.ast.nodes(ch).nextSibling
+                    Continue Do
+                End If
+                Dim argName As String
+                Dim argKind As String
+                argKind = UCase(Trim(ps.ast.nodes(ch).kind))
+                If (callName = "LEN" Or callName = "ASC" Or callName = "VAL") And argKind = "STRING" Then
+                    argName = Chr(34) & ps.ast.nodes(ch).value & Chr(34)
+                Else
+                    If MIRLowerExprNode(ps, ch, module, fnIdx, blkIdx, tempSeed, argName, errText) = 0 Then Return 0
+                End If
+                Select Case idx
+                Case 2: a2 = argName
+                Case 3: a3 = argName
+                Case 4: a4 = argName
+                Case 5: a5 = argName
+                Case 6: a6 = argName
+                Case 7: a7 = argName
+                Case 8: a8 = argName
+                Case 9: a9 = argName
+                Case 10: a10 = argName
+                Case 11: a11 = argName
+                Case 12: a12 = argName
+                Case 13: a13 = argName
+                Case 14: a14 = argName
+                Case 15: a15 = argName
+                Case 16: a16 = argName
+                Case Else
+                    errText = "mir: CALL arguman sayisi limiti asildi"
+                    Return 0
+                End Select
+                idx += 1
+                ch = ps.ast.nodes(ch).nextSibling
+            Loop
+
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, t, childCount + 1, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16
+        End If
+
+        valueNameOut = t
+        Return 1
+    End If
+
+    If k = "FIELD_EXPR" Then
+        Dim fieldPath As String
+        If MIRBuildFieldPath(ps, nodeIdx, fieldPath, errText) = 0 Then Return 0
+
+        Dim dotPos As Integer
+        dotPos = InStr(fieldPath, ".")
+        If dotPos > 1 Then
+            Dim rootName As String
+            Dim memberPath As String
+            rootName = UCase(Trim(Left(fieldPath, dotPos - 1)))
+            memberPath = Trim(Mid(fieldPath, dotPos + 1))
+
+            If rootName <> "" And memberPath <> "" Then
+                Dim rootType As String
+                If MIRResolveFieldRootType(ps, nodeIdx, rootName, rootType) = 0 Then
+                    If (rootName = "THIS" Or rootName = "ME") And fnIdx >= 0 And fnIdx < module.functionCount Then
+                        Dim fnName As String
+                        fnName = UCase(Trim(module.functions(fnIdx).name))
+                        Dim sepPos As Integer
+                        sepPos = InStr(fnName, "_")
+                        If sepPos > 1 Then
+                            Dim classCandidate As String
+                            classCandidate = Left(fnName, sepPos - 1)
+                            If MIRFindClassDeclNode(ps, classCandidate) <> -1 Then
+                                rootType = classCandidate
+                            End If
+                        End If
+                    End If
+                End If
+
+                If rootType <> "" Then
+                    Dim getterName As String
+                    Dim propertyType As String
+                    If MIRResolvePropertyAccessorRoutine(ps, nodeIdx, rootType, memberPath, "GET", getterName, propertyType) <> 0 Then
+                        Dim recvName As String
+                        Dim recvNode As Integer
+                        recvNode = n.left
+
+                        If recvNode = -1 Then
+                            recvName = rootName
+                        Else
+                            If MIRLowerExprNode(ps, recvNode, module, fnIdx, blkIdx, tempSeed, recvName, errText) = 0 Then Return 0
+                        End If
+
+                        Dim callTemp As String
+                        callTemp = MIRNextTemp(tempSeed)
+                        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, callTemp, 2, UCase(Trim(getterName)), recvName
+                        valueNameOut = callTemp
+                        Return 1
+                    End If
+                End If
+            End If
+        End If
+
+        If MIRNormalizeFieldPathForAccess(ps, nodeIdx, fieldPath, 0, errText) = 0 Then Return 0
+
+        Dim t As String
+        t = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, t, 1, fieldPath
+        valueNameOut = t
+        Return 1
+    End If
+
+    If k = "NEW_EXPR" Then
+        Dim className As String
+        className = UCase(Trim(n.value))
+        If className = "" Then
+            errText = "mir: NEW class type missing"
+            Return 0
+        End If
+
+        Dim t As String
+        t = MIRNextTemp(tempSeed)
+
+        Dim a1 As String, a2 As String, a3 As String, a4 As String, a5 As String, a6 As String, a7 As String, a8 As String
+        a1 = className
+
+        Dim argCount As Integer
+        argCount = 1
+
+        Dim ch As Integer
+        ch = n.firstChild
+        Do While ch <> -1
+            Dim argName As String
+            If MIRLowerExprNode(ps, ch, module, fnIdx, blkIdx, tempSeed, argName, errText) = 0 Then Return 0
+
+            argCount += 1
+            Select Case argCount
+            Case 2: a2 = argName
+            Case 3: a3 = argName
+            Case 4: a4 = argName
+            Case 5: a5 = argName
+            Case 6: a6 = argName
+            Case 7: a7 = argName
+            Case 8: a8 = argName
+            Case Else
+                errText = "mir: NEW arguman sayisi limiti asildi"
+                Return 0
+            End Select
+
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_NEW, t, argCount, a1, a2, a3, a4, a5, a6, a7, a8
+        valueNameOut = t
+        Return 1
+    End If
+
+    If n.left <> -1 Then
+        Dim leftKind As String
+        leftKind = UCase(Trim(ps.ast.nodes(n.left).kind))
+        If Right(leftKind, 5) <> "_STMT" And leftKind <> "EXIT" And leftKind <> "CONTINUE" Then
+            Return MIRLowerExprNode(ps, n.left, module, fnIdx, blkIdx, tempSeed, valueNameOut, errText)
+        End If
+    End If
+
+    If n.firstChild <> -1 Then
+        Dim firstExpr As Integer
+        firstExpr = n.firstChild
+        Do While firstExpr <> -1
+            Dim fk As String
+            fk = UCase(Trim(ps.ast.nodes(firstExpr).kind))
+            If Right(fk, 5) <> "_STMT" And fk <> "EXIT" And fk <> "CONTINUE" Then Exit Do
+            firstExpr = ps.ast.nodes(firstExpr).nextSibling
+        Loop
+        If firstExpr <> -1 Then
+            Return MIRLowerExprNode(ps, firstExpr, module, fnIdx, blkIdx, tempSeed, valueNameOut, errText)
+        End If
+    End If
+
+    errText = "mir: unsupported expr kind " & n.kind
+    Return 0
+End Function
+

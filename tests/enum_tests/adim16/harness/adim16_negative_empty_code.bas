@@ -1,0 +1,24 @@
+#include once "../../src/common/source_location.fbs"
+#include once "../../src/common/source_location_adim16_ext.fbs"
+#include once "../../src/common/json_builder.fbs"
+#include once "../../src/common/report_writer.fbs"
+#include once "../../src/common/diagnostic.fbs"
+#include once "../../src/common/source_mapping.fbs"
+#include once "../../src/common/diagnostic_schema_writer.fbs"
+#include once "../../src/common/adim16_diagnostics_gate.fbs"
+
+Dim diags As UXBDiagnosticList
+UXBDiagnosticListInit diags
+Dim smap As UXBSourceMapList
+UXBSourceMapInit smap
+Dim loc As SourceLocation
+loc = UXBSourceLocationMake("negative.bas", 1, 1, 1, "X")
+UXBDiagnosticPush diags, "", UXB_DIAG_ERROR, "test", "negative", "bos diagnostic code yakalanmali", loc, "X", ""
+UXBSourceMapAdd smap, "X", "token", "ast", "expr", "IDENT", loc, "ast#1", "OK"
+Dim gate As UXBAdim16GateResult
+UXBAdim16RunDiagnosticsGate diags, smap, gate
+If gate.ok <> 0 Then
+    Print "FAIL: empty code accepted"
+    End 1
+End If
+Print "ADIM16_NEGATIVE_EMPTY_CODE_PASS"

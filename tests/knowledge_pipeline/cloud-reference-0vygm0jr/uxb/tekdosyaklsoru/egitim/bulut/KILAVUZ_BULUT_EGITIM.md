@@ -1,0 +1,3 @@
+# Eski eğitim
+
+Korunan metin.

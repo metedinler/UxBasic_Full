@@ -1,0 +1,12 @@
+#include once "../../src/runtime/diagnostics.fbs"
+UxbInit
+Dim firstLog As String = Command(1) & "/first/nested/compiler.log"
+Dim firstDebug As String = Command(1) & "/first/debug/trace.log"
+UxbConfigure firstLog, firstDebug, 1, 1, 0, 0, "probe"
+AppendLineToFile firstLog, "FIRST"
+Dim secondLog As String = Command(1) & "/second/nested/compiler.log"
+Dim secondDebug As String = Command(1) & "/second/debug/trace.log"
+UxbConfigure secondLog, secondDebug, 1, 1, 0, 0, "probe"
+AppendLineToFile secondLog, "SECOND"
+UxbConfigure secondLog, secondDebug, 1, 1, 0, 0, "probe"
+Print "LOG_LIFECYCLE_PASS"
