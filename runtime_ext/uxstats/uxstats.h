@@ -35,8 +35,21 @@ UXSTATS_IMPORT double uxstats_vec_correlation(void *hx, void *hy);
 UXSTATS_IMPORT double uxstats_vec_regression_slope(void *hx, void *hy);
 UXSTATS_IMPORT double uxstats_vec_regression_intercept(void *hx, void *hy);
 UXSTATS_IMPORT double uxstats_vec_regression_r2(void *hx, void *hy);
+UXSTATS_IMPORT double uxstats_sum_f64(const double *x, int n);
 UXSTATS_IMPORT double uxstats_mean_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_min_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_max_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_variance_pop_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_variance_samp_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_stddev_pop_f64(const double *x, int n);
 UXSTATS_IMPORT double uxstats_stddev_samp_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_median_f64(const double *x, int n);
+UXSTATS_IMPORT double uxstats_percentile_f64(const double *x, int n, double p);
+UXSTATS_IMPORT double uxstats_covariance_samp_f64(const double *x, const double *y, int n);
+UXSTATS_IMPORT double uxstats_correlation_f64(const double *x, const double *y, int n);
+UXSTATS_IMPORT double uxstats_regression_slope_f64(const double *x, const double *y, int n);
+UXSTATS_IMPORT double uxstats_regression_intercept_f64(const double *x, const double *y, int n);
+UXSTATS_IMPORT double uxstats_regression_r2_f64(const double *x, const double *y, int n);
 #ifdef __cplusplus
 }
 #endif

@@ -11806,3 +11806,24 @@ kullanma ve uzun süreli bellek tüketimi ayrı inceleme gerektiriyor.
 
 tests/record_resize altındaki beş olumlu örnek altı yolda 30/30 geçti.
 Windows x64 çıktıları Wine ile çalıştırıldı.
+
+### KAPSAM-037 — uxstats eksik C bildirimleri (çözüldü)
+
+uxstats.c tarafından dışa açılan 13 ham dizi fonksiyonu uxstats.h içinde
+eksikti. Bildirimler eklendi. GCC ile başlık ve uygulama birlikte
+denetlendi. tests/support/check_numeric_libraries.py, uxstats 40/40 ve
+uxaimath 40/40 sembolünü çağırıp sayısal örnekleri doğruluyor.
+uxaimath için fallback_c kullanıldı. OpenBLAS bu ölçüme dahil değil.
+
+KAPSAM-007 açık. Linux deposunda taze derlemeden sonra çalıştırın.
+
+```sh
+python3 linux/check_libraries.py linux/out/lib /tmp/calls.json
+python3 tools/check_linux_exports.py linux/out/lib /tmp/calls.json /tmp/exports.csv
+```
+
+19 kitaplığın nm ile görünen 846 fonksiyon sembolünden 153 tanesi
+ctypes üzerinden çağrıldı. Payda C++ ve iç yardımcı sembolleri de içerir.
+UNMAPPED bu çalıştırmada ctypes çağrısı görülmediğini gösterir.
+Ayrı uxclz C++ testi geçti. Bu sayım uXBasic sarmalayıcılarının ve
+motorların test kapsamını ölçmez.
