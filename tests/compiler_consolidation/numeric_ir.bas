@@ -79,11 +79,16 @@ raw.opcode = "ADD"
 raw.result = "r1"
 raw.srcLoc.lineNo = 42
 raw.declaredOperandTypes(15) = "PTR TO I32"
+raw.operands(16) = "p16"
+raw.operandTypes(16) = "PTR TO I32"
+raw.declaredOperandTypes(16) = "I32"
 raw.tryTargetPlus1 = 5
 canonical = raw
 If canonical.opcode <> "ADD" OrElse canonical.resultName <> "r1" Then End 19
 If canonical.sourceLine <> 42 OrElse canonical.tryTargetPlus1 <> 5 Then End 20
 If canonical.declaredOperandTypes(15) <> "PTR TO I32" Then End 21
+If canonical.operands(16) <> "p16" OrElse canonical.declaredOperandTypes(16) <> "I32" Then End 81
+If canonical.operandTypeIds(16) <> UXB_TID_PTR OrElse canonical.operandTypes(16) <> "PTR TO I32" Then End 82
 canonical.resultName = "r2"
 canonical.sourceColumn = 9
 If canonical.result <> "r2" OrElse canonical.srcLoc.colNo <> 9 Then End 22

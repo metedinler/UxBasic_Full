@@ -12302,6 +12302,18 @@ Linux üzerinde 100 bin BIGI adımında tepe RSS, derleme dahil AST için 64900 
 
 System V AMD64 çağrılarında ilk altı işaretli tamsayı veya BYREF adresi yazmaçlarla, 7–15 arasındakiler yığınla aktarılıyor. Çağıran yordam hizalama alanını da geri alıyor. tests/elf_stack ile 7, 8, 9 ve 15 argüman, aynı adrese birden fazla başvuru, iç içe aktarım ve özyineleme sınandı. AST ve MIR için 10/10, Linux ELF64 paketi için iki yönlü GCC testi dahil 37/37 geçti.
 
-### KAPSAM-090 — 16 argümanda AST ve MIR ayrışması (açık)
+### KAPSAM-090 — 16 argümanda AST ve MIR ayrışması (çözüldü)
 
 16 parametreli ağırlıklı toplam AST ile 1496 verirken MIR oluşturma 11 koduyla duruyor. src/mir/mir_instruction_record.fbs içinde 16 operandın ilki hedefe ayrılıyor. src/semantic/mir_lower_expr.fbs sınırı denetliyor. Ortak kayıt ve tüketicileri birlikte ele alınmalı.
+
+Düzeltme ile normal FUNCTION ve SUB çağrıları 16 bağımsız argümanı taşıyor. UXB_MIR_MAX_CALL_ARGS argüman sayısını, UXB_MIR_OPERAND_CAPACITY hedef dahil alan sayısını tanımlıyor. Yordam etiketi, tür bilgileri, doğrulama, JSON aktarımı ve System V çağrıları aynı sınırları kullanıyor. ABI10 kütüphane sınırı değişmedi. Yöntem ve TASK kayıtlarının ek alanları bu değişikliğin dışında.
+
+tests/elf_stack/sixteen.uxb 1496, sixteen_ref.uxb son BYREF parametresine yazdıktan sonra 36 verdi. AST, MIR, JS, WASM, Windows x64 (AST ve MIR üzerinden Wine altında) ve Linux ELF64 sonuçları aynı.
+
+### KAPSAM-091 — 16 üzeri çağrılarda ortak temsil (açık)
+
+17 argümanlı ağırlıklı toplam AST üzerinde 1785, MIR üzerinde 11 çıkış kodlu sınır hatası veriyor. Sabit kaydı her argüman için büyütmek tüm komutların bellek maliyetini artırıyor. Tasarımda genel bir üst sınır saptanmadı. Çağrıya özel değişken uzunluklu argüman listesi ve parametre türleri birlikte değerlendirilmeli.
+
+### KAPSAM-092 — Eşzamanlı Linux derlemelerinde boş main.c (düzeltildi)
+
+İki farklı hedef dosyaya yapılan derlemeler linux/out/main.c ve main.o dosyalarını paylaşıyordu. Bağlayıcı main simgesini bulamadı. linux/build_linux.sh artık ortak dosyalara yazmadan önce flock kilidini alıyor. Derleme sırasında aynı kilidi ikinci kez alma testi kilidin tutulduğunu doğruladı.
