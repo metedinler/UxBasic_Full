@@ -1,4 +1,5 @@
 DIM P AS PTR
-P = 0
+DIM storage AS I32
+P = VARPTR(storage)
 POKEB P, 65
 PRINT PEEKB(P)

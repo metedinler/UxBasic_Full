@@ -2084,14 +2084,31 @@ Private Function MIRResolvePropertyAccessorRoutine(ByRef ps As ParseState, ByVal
     Return 0
 End Function
 
+Declare Function MIRTryInferExprTypeName(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef typeOut As String) As Integer
+
+' A zero-argument call has no array subscript. Resolve its returned object
+' before constructing a textual field path, without evaluating the call.
+Private Function MIRCallFieldInfo(ByRef ps As ParseState, ByVal fieldIdx As Integer, ByRef owner As String, ByRef member As String, ByRef memberType As String) As Integer
+    Dim receiver As Integer = ps.ast.nodes(fieldIdx).left
+    If receiver < 0 OrElse receiver >= ps.ast.count Then Return 0
+    If ps.ast.nodes(receiver).kindNormalizedId <> UXB_AST_KIND_CALL_EXPR Then Return 0
+    If MIRChildCount(ps, receiver) <> 0 Then Return 0
+    If MIRTryInferExprTypeName(ps, receiver, owner) = 0 Then Return 0
+    member = UCase(Trim(ps.ast.nodes(fieldIdx).value))
+    Dim decl As Integer = -1
+    If MIRResolveFieldPathType(ps, owner, member, memberType, decl) = 0 Then Return 0
+    If decl < 0 OrElse decl >= ps.ast.count Then Return 0
+    If ps.ast.nodes(decl).kindId <> UXB_AST_KIND_CLASS_FIELD Then Return 0
+    Return IIf(MIRClassFieldHasFlag(ps, decl, "STATIC") = 0, 1, 0)
+End Function
+
 Private Function MIRTryInferExprTypeName(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef typeOut As String) As Integer
     typeOut = ""
     If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
 
     Dim n As ASTNode
     n = ps.ast.nodes(nodeIdx)
-    Dim k As String
-    k = UCase(Trim(n.kind))
+    Dim kindKey1 As Integer = n.kindNormalizedId
 
     ' S-037: THIS / ME / SUPER as a METHOD-CALL receiver have no declaration, and the type
     ' pass stamps them TYPE_OBJECT (deliberately -- see type_infer_expr.fbs), so both the
@@ -2099,7 +2116,6 @@ Private Function MIRTryInferExprTypeName(ByRef ps As ParseState, ByVal nodeIdx A
     ' which exists nowhere (`THIS.Hidden()`/`ME.A()` failed in the interpreter and native
     ' x64 alike). They are the enclosing class (SUPER: its base) -- the rule field paths
     ' already use -- so resolve them BEFORE the stamped-type shortcut.
-    Dim kindKey1 As Integer = UXBAstExactKindId(k)
     If kindKey1 = UXB_AST_KIND_IDENTIFIER Or kindKey1 = UXB_AST_KIND_KEYWORD_REF Then
         Dim receiverWord As String
         receiverWord = UCase(Trim(n.value))
@@ -2116,8 +2132,7 @@ Private Function MIRTryInferExprTypeName(ByRef ps As ParseState, ByVal nodeIdx A
         Return 1
     End If
 
-    Dim kindKey2 As Integer = UXBAstExactKindId(k)
-    If kindKey2 = UXB_AST_KIND_IDENTIFIER Or kindKey2 = UXB_AST_KIND_KEYWORD_REF Then
+    If kindKey1 = UXB_AST_KIND_IDENTIFIER Or kindKey1 = UXB_AST_KIND_KEYWORD_REF Then
         If MIRFindNearestDeclaredType(ps, nodeIdx, n.value, typeOut) <> 0 Then
             typeOut = UCase(Trim(typeOut))
             Return IIf(typeOut <> "", 1, 0)
@@ -2125,7 +2140,12 @@ Private Function MIRTryInferExprTypeName(ByRef ps As ParseState, ByVal nodeIdx A
         Return 0
     End If
 
-    If UXBAstExactKindId(k) = UXB_AST_KIND_FIELD_EXPR Then
+    If kindKey1 = UXB_AST_KIND_FIELD_EXPR Then
+        Dim callOwner As String, callMember As String, callFieldType As String
+        If MIRCallFieldInfo(ps, nodeIdx, callOwner, callMember, callFieldType) <> 0 Then
+            typeOut = callFieldType
+            Return 1
+        End If
         Dim rootName As String
         Dim pathText As String
         Dim typeErr As String
@@ -2163,12 +2183,12 @@ Private Function MIRTryInferExprTypeName(ByRef ps As ParseState, ByVal nodeIdx A
         Return 0
     End If
 
-    If UXBAstExactKindId(k) = UXB_AST_KIND_NEW_EXPR Then
+    If kindKey1 = UXB_AST_KIND_NEW_EXPR Then
         typeOut = UCase(Trim(n.value))
         Return IIf(typeOut <> "", 1, 0)
     End If
 
-    If UXBAstExactKindId(k) = UXB_AST_KIND_CALL_EXPR Then
+    If kindKey1 = UXB_AST_KIND_CALL_EXPR Then
         Dim callTypeError As String
         If UXBStep3InferExprType(ps, nodeIdx, typeOut, callTypeError) <> 0 Then
             typeOut = MIRCanonicalTypeName(typeOut)
@@ -2462,10 +2482,8 @@ Private Function MIRBuildFieldPath(ByRef ps As ParseState, ByVal nodeIdx As Inte
     Dim n As ASTNode
     n = ps.ast.nodes(nodeIdx)
 
-    Dim k As String
-    k = UCase(Trim(n.kind))
+    Dim kindKey1 As Integer = n.kindNormalizedId
 
-    Dim kindKey1 As Integer = UXBAstExactKindId(k)
     If kindKey1 = UXB_AST_KIND_IDENTIFIER Or kindKey1 = UXB_AST_KIND_KEYWORD_REF Then
         pathOut = UCase(Trim(n.value))
         If pathOut = "" Then
@@ -2475,7 +2493,7 @@ Private Function MIRBuildFieldPath(ByRef ps As ParseState, ByVal nodeIdx As Inte
         Return 1
     End If
 
-    If UXBAstExactKindId(k) = UXB_AST_KIND_CALL_EXPR Then
+    If kindKey1 = UXB_AST_KIND_CALL_EXPR Then
         Dim baseName As String
         baseName = UCase(Trim(n.value))
         If baseName = "" Then
@@ -2506,7 +2524,7 @@ Private Function MIRBuildFieldPath(ByRef ps As ParseState, ByVal nodeIdx As Inte
         Return 1
     End If
 
-    If UXBAstExactKindId(k) <> UXB_AST_KIND_FIELD_EXPR Then
+    If kindKey1 <> UXB_AST_KIND_FIELD_EXPR Then
         errText = "mir: field base must be identifier, indexed access or field"
         Return 0
     End If

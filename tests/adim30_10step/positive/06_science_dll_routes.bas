@@ -1,5 +1,5 @@
 DECLARE FUNCTION ux_mean_f64 LIB "uxstats.dll" ALIAS "ux_mean_f64" ( _
-    BYVAL data AS PTR, _
+    BYVAL dataPtr AS PTR, _
     BYVAL n AS I32 _
 ) AS F64
 
@@ -12,8 +12,8 @@ DECLARE FUNCTION ux_matmul_f64 LIB "uxmatrix.dll" ALIAS "ux_matmul_f64" ( _
 
 DECLARE FUNCTION ux_nn_forward LIB "uxnn.dll" ALIAS "ux_nn_forward" ( _
     BYVAL model AS PTR, _
-    BYVAL input AS PTR, _
-    BYVAL output AS PTR _
+    BYVAL inputPtr AS PTR, _
+    BYVAL outputPtr AS PTR _
 ) AS I32
 
 PRINT "SCIENCE DLL ROUTES"

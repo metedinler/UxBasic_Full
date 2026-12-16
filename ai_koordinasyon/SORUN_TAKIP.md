@@ -1,5 +1,27 @@
 # uXBasic Sorun Takip Defteri
 
+## 16 Aralık — Çağrı sonucunun alanını okuma ve R2 örnekleri
+
+`obj.Self().child.Value()` zincirinde MIR, parametresiz metodu indis
+verilmemiş dizi olarak değerlendiriyordu. AST aynı metodu alan adresini
+yeniden çözerken iki kez çalıştırıyordu. Her iki motor artık
+`tests/oop_contract/receiver_field_once.uxb` için yalnız bir SELF_ONCE
+ve ardından 11 yazıyor. Bu düzeltme parametresiz çağrıların döndürdüğü
+nesne alanlarını kapsıyor. Argümanlı çağrılar ayrıca sınanmalı.
+
+S-003 TASKIN örnekleri olayın ilk parametresini I32 olarak bildiriyor.
+Parametresiz EVENT ile TRIGGER üzerinden değer verilirse AST 42, MIR
+taskin yazabiliyor. Bu eski kullanımın tanısı açık. S-281 ASSET_COPY
+ayracı, SQR, açık ENUM dönüşümü ve geçerli VARPTR depolaması örnekleri
+güncellendi. Negatif testlerin sonucu değiştirilmedi.
+
+Her motor için 16 beklenen çıktı denetimi aşağıdaki komutla tekrarlanabilir.
+Linux deposu kökünde AST yerine MIR de verilmelidir.
+
+```sh
+python3 xtestx/_runners/run_xtestx_expected_tests.py --uxb "$PWD/linux/run_uxb.sh" --tests . --manifest xtestx/_meta/r2_expected.json --backend AST
+```
+
 ## 2026-12-16 — N14 BYREF sabit ve ifade argümanı (KAPANDI, tek imza)
 
 `SUB Bump(BYREF x AS I64)` çağrısında `Bump(4)` daha önce başarıyla dönüyor,

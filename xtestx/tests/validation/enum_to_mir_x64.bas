@@ -3,5 +3,5 @@ ENUM Mode AS I32
     ON = 1
 END ENUM
 DIM m AS I32
-m = Mode.ON
+m = CINT(Mode.ON)
 PRINT m

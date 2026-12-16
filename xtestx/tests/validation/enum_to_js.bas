@@ -3,5 +3,5 @@ ENUM Level AS I32
     HIGH = 20
 END ENUM
 DIM l AS I32
-l = Level.HIGH
+l = CINT(Level.HIGH)
 PRINT l

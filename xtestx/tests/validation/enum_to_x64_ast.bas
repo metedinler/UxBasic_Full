@@ -3,5 +3,5 @@ ENUM Color AS I32
     GREEN = 2
 END ENUM
 DIM c AS I32
-c = Color.RED
+c = CINT(Color.RED)
 PRINT c
