@@ -5,6 +5,8 @@
 #include <string.h>
 #include <stdio.h>
 
+static UXB_THREAD_LOCAL char compile_error[1024];
+
 typedef struct {
     pcre2_code *code;
     pcre2_match_data *match;
@@ -28,9 +30,16 @@ UXB_EXPORT uxb_handle UXB_CALL uxregex_compile(
     PCRE2_SIZE erroffset;
     PCRE2_UCHAR msg[512];
 
-    if (!pattern) return 0;
+    compile_error[0] = 0;
+    if (!pattern) {
+        snprintf(compile_error, sizeof(compile_error), "null pattern");
+        return 0;
+    }
     h = (uxregex_handle *)calloc(1, sizeof(*h));
-    if (!h) return 0;
+    if (!h) {
+        snprintf(compile_error, sizeof(compile_error), "cannot allocate regex");
+        return 0;
+    }
 
     h->code = pcre2_compile(
         (PCRE2_SPTR)pattern,
@@ -43,7 +52,7 @@ UXB_EXPORT uxb_handle UXB_CALL uxregex_compile(
     if (!h->code) {
         pcre2_get_error_message(errcode, msg, sizeof(msg));
         snprintf(
-            h->error, sizeof(h->error), "%s at offset %llu",
+            compile_error, sizeof(compile_error), "%s at offset %llu",
             (char *)msg, (unsigned long long)erroffset
         );
         free(h);
@@ -51,6 +60,7 @@ UXB_EXPORT uxb_handle UXB_CALL uxregex_compile(
     }
     h->match = pcre2_match_data_create_from_pattern(h->code, NULL);
     if (!h->match) {
+        snprintf(compile_error, sizeof(compile_error), "cannot allocate match data");
         pcre2_code_free(h->code);
         free(h);
         return 0;
@@ -72,7 +82,12 @@ UXB_EXPORT int32_t UXB_CALL uxregex_match(
     uint64_t start_offset, uint32_t options
 ) {
     uxregex_handle *h = (uxregex_handle *)(uintptr_t)handle;
-    if (!h || !h->code || !h->match || !subject) return PCRE2_ERROR_NULL;
+    if (!h || !h->code || !h->match) return PCRE2_ERROR_NULL;
+    if (!subject) {
+        snprintf(h->error, sizeof(h->error), "null subject");
+        h->last_rc = PCRE2_ERROR_NULL;
+        return h->last_rc;
+    }
     h->last_rc = pcre2_match(
         h->code,
         (PCRE2_SPTR)subject,
@@ -131,21 +146,27 @@ UXB_EXPORT const char *UXB_CALL uxregex_group_text(
     uxregex_handle *h = (uxregex_handle *)(uintptr_t)handle;
     PCRE2_SIZE *ov;
     size_t n;
+    char *text;
     if (!h || !subject || h->last_rc <= group || group < 0) return "";
     ov = pcre2_get_ovector_pointer(h->match);
     if (ov[group * 2] == PCRE2_UNSET || ov[group * 2 + 1] == PCRE2_UNSET) {
         return "";
     }
+    if (ov[group * 2 + 1] < ov[group * 2] ||
+        ov[group * 2 + 1] > strlen(subject)) return "";
     n = (size_t)(ov[group * 2 + 1] - ov[group * 2]);
+    /* The caller can pass the previous group text as the next subject. */
+    text = (char *)malloc(n + 1);
+    if (!text) return "";
+    memcpy(text, subject + ov[group * 2], n);
+    text[n] = 0;
     free(h->last_text);
-    h->last_text = (char *)malloc(n + 1);
-    if (!h->last_text) return "";
-    memcpy(h->last_text, subject + ov[group * 2], n);
-    h->last_text[n] = '\0';
+    h->last_text = text;
     return h->last_text;
 }
 
 UXB_EXPORT const char *UXB_CALL uxregex_error(uxb_handle handle) {
     uxregex_handle *h = (uxregex_handle *)(uintptr_t)handle;
-    return h ? h->error : "invalid regex handle";
+    if (h) return h->error;
+    return compile_error[0] ? compile_error : "invalid regex handle";
 }

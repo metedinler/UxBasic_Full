@@ -36,14 +36,14 @@ static void *read_file(const char *path, size_t *size_out) {
 }
 
 static int write_file(const char *path, const void *data, size_t size) {
+    if (!path) return 0;
     FILE *fp = fopen(path, "wb");
     if (!fp) return 0;
     if (size && fwrite(data, 1, size, fp) != size) {
         fclose(fp);
         return 0;
     }
-    fclose(fp);
-    return 1;
+    return fclose(fp) == 0;
 }
 
 UXB_EXPORT const char *UXB_CALL uxcompress_version(void) {
@@ -56,12 +56,15 @@ UXB_EXPORT uxb_handle UXB_CALL uxcompress_buffer(
     uxcompress_blob *b;
     size_t bound;
     size_t result;
-    if (!source && source_size != 0) return 0;
+    if ((!source && source_size != 0) || source_size > SIZE_MAX) {
+        snprintf(g_error, sizeof(g_error), "invalid compression input");
+        return 0;
+    }
     b = (uxcompress_blob *)calloc(1, sizeof(*b));
-    if (!b) return 0;
+    if (!b) { snprintf(g_error, sizeof(g_error), "cannot allocate blob"); return 0; }
     bound = ZSTD_compressBound((size_t)source_size);
     b->data = malloc(bound ? bound : 1);
-    if (!b->data) { free(b); return 0; }
+    if (!b->data) { snprintf(g_error, sizeof(g_error), "cannot allocate data"); free(b); return 0; }
     result = ZSTD_compress(
         b->data, bound, source, (size_t)source_size, level
     );
@@ -90,15 +93,19 @@ UXB_EXPORT uxb_handle UXB_CALL uxdecompress_buffer(
     unsigned long long frame_size;
     size_t target_size;
     size_t result;
-    if (!source || source_size == 0) return 0;
+    if (!source || !source_size || source_size > SIZE_MAX || expected_size > SIZE_MAX) {
+        snprintf(g_error, sizeof(g_error), "invalid decompression input");
+        return 0;
+    }
 
     frame_size = ZSTD_getFrameContentSize(source, (size_t)source_size);
+    if (frame_size == ZSTD_CONTENTSIZE_ERROR) {
+        snprintf(g_error, sizeof(g_error), "invalid zstd frame");
+        return 0;
+    }
     if (expected_size) {
         target_size = (size_t)expected_size;
-    } else if (
-        frame_size != ZSTD_CONTENTSIZE_ERROR &&
-        frame_size != ZSTD_CONTENTSIZE_UNKNOWN
-    ) {
+    } else if (frame_size != ZSTD_CONTENTSIZE_UNKNOWN && frame_size <= SIZE_MAX) {
         target_size = (size_t)frame_size;
     } else {
         snprintf(
@@ -109,9 +116,9 @@ UXB_EXPORT uxb_handle UXB_CALL uxdecompress_buffer(
     }
 
     b = (uxcompress_blob *)calloc(1, sizeof(*b));
-    if (!b) return 0;
+    if (!b) { snprintf(g_error, sizeof(g_error), "cannot allocate blob"); return 0; }
     b->data = malloc(target_size ? target_size : 1);
-    if (!b->data) { free(b); return 0; }
+    if (!b->data) { snprintf(g_error, sizeof(g_error), "cannot allocate data"); free(b); return 0; }
 
     result = ZSTD_decompress(
         b->data, target_size, source, (size_t)source_size

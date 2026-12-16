@@ -25,7 +25,24 @@ typedef pthread_mutex_t SRWLOCK;
 #define FreeLibrary dlclose
 
 static HMODULE LoadLibraryA(const char *name) {
-    if (!strcasecmp(name, "uxmath.dll")) name = "libuxmath.so";
+    /* Only translate bare project DLL names. Keep explicit paths intact. */
+#define UXFFI_LIBRARY(id) { #id ".dll", "lib" #id ".so" }
+    static const struct { const char *dll, *so; } aliases[] = {
+        UXFFI_LIBRARY(uxmath), UXFFI_LIBRARY(uxmathcore), UXFFI_LIBRARY(uxaimath),
+        UXFFI_LIBRARY(uxstats), UXFFI_LIBRARY(uxstats2), UXFFI_LIBRARY(uxmatrix),
+        UXFFI_LIBRARY(uxdataset), UXFFI_LIBRARY(uxgraph), UXFFI_LIBRARY(uxnn),
+        UXFFI_LIBRARY(uxnn2), UXFFI_LIBRARY(uxnn3), UXFFI_LIBRARY(uxregex),
+        UXFFI_LIBRARY(uxcompress), UXFFI_LIBRARY(uxclz), UXFFI_LIBRARY(uxb_bigfp),
+        UXFFI_LIBRARY(uxb_fp80), UXFFI_LIBRARY(uxb_fp128)
+    };
+#undef UXFFI_LIBRARY
+    if (!name) return NULL;
+    for (size_t i = 0; i < sizeof(aliases)/sizeof(aliases[0]); ++i) {
+        if (!strcasecmp(name, aliases[i].dll)) {
+            name = aliases[i].so;
+            break;
+        }
+    }
     return dlopen(name, RTLD_NOW | RTLD_LOCAL);
 }
 

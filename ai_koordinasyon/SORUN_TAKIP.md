@@ -11868,3 +11868,28 @@ Negatif gözlem sayıları ki-kare testlerinde NaN döndürür.
 16 eksik bildirim eklendi. tests/support/check_uxstats2.py ile 56/56
 işlev çağrıldı. ADF p değeri mevcut t yaklaşımıyla sınandı.
 KAPSAM-007 açık. Linux ctypes çağrı kapsamı 305/846 oldu.
+
+### KAPSAM-044 — Linux kitaplık adı çözümü (17 eşleme, iki kitaplık doğrulandı)
+
+POSIX FFI yalnız uxmath.dll için yerel .so adını biliyordu. Derlenen
+17 proje kitaplığının yalın DLL adları lib*.so adına eşleniyor.
+Açık yollar değişmiyor. uxregex ve uxcompress sarmalayıcılarının
+20 işlevi AST ve MIR'de çağrıldı. 32768 baytlık dosya iki motorda
+aynı içerikle açıldı. AST varsayılan REPORT_ONLY kipinde izin listesi
+uyarıları üretiyor. Zorunlu izin listesiyle geçiş sınanmadı.
+
+    python3 tests/codec_wrappers/check.py linux/run_uxb.sh
+
+### KAPSAM-045 — uxregex tanıları ve grup metni (çözüldü)
+
+Derleme hatası uxregex_error(0) ile aynı iş parçacığından okunabiliyor.
+Boş işaretçiyle eşleştirmede eski grup sonucu geçersiz kılınıyor.
+Kısa metinde sınır denetimi yapılıyor. Önceki grup metni yeni girdi
+olduğunda kopyalama tamamlanana kadar saklanıyor.
+
+### KAPSAM-046 — uxcompress dosya yazma ve çerçeve hatası (çözüldü)
+
+Dosya kapanışındaki yazma hatası artık çağırana yansıyor. /dev/full
+denemesi başarısız yazımı doğruladı. Geçersiz Zstandard çerçevesi ve
+bilinmeyen açılmış boyut için ayrı hata bildiriliyor.
+KAPSAM-007 açık. Linux ctypes çağrı kapsamı 317/846 oldu.
