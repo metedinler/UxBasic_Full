@@ -11729,3 +11729,24 @@ tests/byref_elements/grid ve grid_count farklı alt sınırlı iki boyutlu
 sabit dizi örnekleridir. Bu dizinin elemanı metotta değişti ve her indis
 bir kez değerlendirildi. Sekiz BYREF eleman testi altı yolda 48/48 geçti.
 Çok boyutlu dinamik REDIM ve TYPE alanlarının ömürleri bu testlere dahil değil.
+
+### KAPSAM-031 — AST-x64 BYREF STRING (S-167-L, metin kısmı çözüldü)
+
+Çağıranın metin değişkeni adresle paylaşılır. Aynı değişken iki kez
+verilirse ilk değişiklik ikinci parametreden görülür. Dizi elemanları
+B1M uyarınca ayrı metin kopyalarıyla çalışır. Başarılı çağrıda sonuçlar
+parametre sırasıyla geri yazılır. Çerçeve temizliği ödünç alınan metni
+serbest bırakmaz. TYPE parametreleri bu değişikliğin dışında kaldı.
+
+tests/byref_text altında shared, indexed ve binary_text örnekleri AST,
+MIR, JS, WASM ve Wine'da iki Windows x64 yolunda 18/18 geçti.
+tests/routine_scope/byref_cases için eski ret beklentisi kaldırıldı.
+Bellek sızıntısı ölçümü ve gerçek Windows testi yapılmadı.
+
+### KAPSAM-032 — AST LEN(dizi(i)) yanlış uzunluk (çözüldü)
+
+Üç elemanlı dizide dört baytlık metnin tamamı yazıldığı halde AST,
+LEN(values(1)) için 3 döndürüyordu. Artık yalnızca indissiz dizide
+eleman sayısı alınır. binary_text gömülü sıfırdan sonraki baytı da
+denetler. tests/r2_len_array altındaki dört olumlu örnek AST ve MIR'de
+3, 6, 5, 5 döndürdü. İki motor geçersiz BOGUS seçicisini reddetti.

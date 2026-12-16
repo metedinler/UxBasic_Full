@@ -1,5 +1,6 @@
 Type X64ByRefElement
     off As Integer
+    textOffset As Integer
     dynamicName As String
     scratch As String
 End Type
@@ -54,6 +55,15 @@ Private Function X64StageByRefElement(ByRef cg As X64CodegenContext, ByRef item 
     item.scratch = scratch
     Dim savedValue As String = "[rsp + " & X64ToStr(item.off + 8) & "]"
     If item.dynamicName = "" Then X64EmitText cg, "    mov [rsp + " & X64ToStr(item.off) & "], rax"
+    ' Own a separate string for copy-in and release it with the call frame.
+    If X64TypeNameIsStringLike(paramType) <> 0 Then
+        item.textOffset = X64CreateCallTextSlot(cg, errText)
+        If item.textOffset = 0 Then Return 0
+        X64EmitText cg, "    mov rax, [rax]"
+        X64StoreCallText cg, item.textOffset
+        X64EmitText cg, "    lea rax, " & X64FormatRbpRef(item.textOffset)
+        Return 1
+    End If
     X64EmitText cg, "    mov " & scratch & ", [rax]"
     X64EmitText cg, "    mov " & savedValue & ", " & scratch
     X64EmitText cg, "    lea rax, " & savedValue
@@ -79,6 +89,19 @@ Private Function X64CommitByRefElements(ByRef ps As ParseState, ByRef cg As X64C
             X64EmitText cg, "    mov r10, rcx"
         Else
             X64EmitText cg, "    mov r10, " & saved
+        End If
+        If items(i).textOffset <> 0 Then
+            ' The runtime store can clobber both result registers.
+            X64EmitText cg, "    sub rsp, 16"
+            X64EmitText cg, "    mov [rsp], r8"
+            X64EmitText cg, "    movq [rsp + 8], xmm0"
+            X64EmitText cg, "    mov rcx, r10"
+            X64EmitText cg, "    mov rdx, " & X64FormatRbpRef(items(i).textOffset)
+            X64EmitCall0 cg, "__uxb_rt_str_store"
+            X64EmitText cg, "    mov r8, [rsp]"
+            X64EmitText cg, "    movq xmm0, [rsp + 8]"
+            X64EmitText cg, "    add rsp, 16"
+            Continue For
         End If
         X64EmitText cg, "    mov " & items(i).scratch & ", [rsp + " & X64ToStr(items(i).off + 8) & "]"
         X64EmitText cg, "    mov [r10], " & items(i).scratch
