@@ -185,3 +185,5 @@ if __name__ == "__main__":
     check_math(direct)
     from check_uxstats2 import check_uxstats2
     check_uxstats2(direct)
+    from check_uxmatrix import check_matrix
+    check_matrix(direct)

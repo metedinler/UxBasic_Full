@@ -11893,3 +11893,23 @@ Dosya kapanışındaki yazma hatası artık çağırana yansıyor. /dev/full
 denemesi başarısız yazımı doğruladı. Geçersiz Zstandard çerçevesi ve
 bilinmeyen açılmış boyut için ayrı hata bildiriliyor.
 KAPSAM-007 açık. Linux ctypes çağrı kapsamı 317/846 oldu.
+
+### KAPSAM-047 — uxmatrix ters vektör adımı (çözüldü)
+
+C uygulamasında DDOT ve DAXPY negatif adımda ilk erişimi dizinin
+sonundan yapıyor. Sıfır adım ve geçersiz uzunluk reddediliyor.
+
+### KAPSAM-048 — uxmatrix DGEMM katsayıları (çözüldü)
+
+beta sıfırken C okunmuyor. Önceki NaN değerleri çarpıma taşınmıyor.
+alpha veya iç boyut sıfırken yalnızca C ölçekleniyor. Negatif boyutlar
+reddediliyor. tests/support/check_uxmatrix.py, QR, SVD ve simetrik
+özdeğer ayrışımlarından matrisi yeniden kuruyor. C uygulamasında 43/43
+sembol çağrıldı. OpenBLAS ve LAPACKE bu çalıştırmaya dahil değil.
+
+KAPSAM-007 açık. Linux ctypes çağrı kapsamı 357/846 oldu. Matris
+sarmalayıcılarından 30 tanesi iki örnekle AST ve MIR'de çalıştırıldı.
+PrintMatrix ve çoklu çıktı adresi alan QR, SVD, EigenSymmetric için
+sarmalayıcı testi henüz yok. FFI REPORT_ONLY ayarı değiştirilmedi.
+
+    python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh --suite tests/matrix_wrappers --out /tmp/matrix-results --engines AST MIR

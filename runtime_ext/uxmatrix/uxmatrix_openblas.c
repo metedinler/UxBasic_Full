@@ -2,6 +2,7 @@
 #include "uxmatrix.h"
 
 #include <stdio.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -140,8 +141,11 @@ static void fallback_dgemm(int m, int n, int k, double alpha, const double* A, c
     for (int i=0;i<m;i++) {
         for (int j=0;j<n;j++) {
             double sum = 0.0;
-            for (int p=0;p<k;p++) sum += A[i*k+p] * B[p*n+j];
-            C[i*n+j] = alpha * sum + beta * C[i*n+j];
+            if (alpha != 0.0) {
+                for (int p=0;p<k;p++) sum += A[(size_t)i*k+p] * B[(size_t)p*n+j];
+            }
+            size_t pos = (size_t)i*n+j;
+            C[pos] = alpha * sum + (beta == 0.0 ? 0.0 : beta * C[pos]);
         }
     }
 }
@@ -634,26 +638,48 @@ UXMatrixHandle uxmatrix_cholesky_new(UXMatrixHandle a) {
     return result;
 }
 
+#if !defined(UXMATRIX_USE_OPENBLAS)
+/* BLAS callers pass the base of the array even for reverse traversal. */
+static ptrdiff_t vector_start(int n, int inc) {
+    return inc < 0 ? (1 - (ptrdiff_t)n) * inc : 0;
+}
+#endif
+
 double uxmatrix_blas_ddot(int n, const double* x, int incx, const double* y, int incy) {
+    if (n < 0 || !incx || !incy || (n && (!x || !y))) return NAN;
+    if (!n) return 0.0;
 #if defined(UXMATRIX_USE_OPENBLAS)
     return cblas_ddot(n,x,incx,y,incy);
 #else
-    double s=0.0; for(int i=0;i<n;i++) s += x[i*incx]*y[i*incy]; return s;
+    ptrdiff_t ix = vector_start(n, incx), iy = vector_start(n, incy);
+    double s = 0.0;
+    for (int i=0; i<n; ++i, ix+=incx, iy+=incy) s += x[ix]*y[iy];
+    return s;
 #endif
 }
 
 int uxmatrix_blas_daxpy(int n, double alpha, const double* x, int incx, double* y, int incy) {
-    if(!x||!y||n<0) return 0;
+    if (n < 0 || !incx || !incy || (n && (!x || !y))) return 0;
+    if (!n || alpha == 0.0) return 1;
 #if defined(UXMATRIX_USE_OPENBLAS)
     cblas_daxpy(n,alpha,x,incx,y,incy);
 #else
-    for(int i=0;i<n;i++) y[i*incy]+=alpha*x[i*incx];
+    ptrdiff_t ix = vector_start(n, incx), iy = vector_start(n, incy);
+    for (int i=0; i<n; ++i, ix+=incx, iy+=incy) y[iy] += alpha*x[ix];
 #endif
     return 1;
 }
 
 int uxmatrix_blas_dgemm_rowmajor(int m, int n, int k, double alpha, const double* A, const double* B, double beta, double* C) {
-    if(!A||!B||!C) return 0;
+    if (m < 0 || n < 0 || k < 0) return 0;
+    if (!m || !n) return 1;
+    if (!C) return 0;
+    if (!k || alpha == 0.0) {
+        for (size_t i=0; i<(size_t)m*n; ++i)
+            C[i] = beta == 0.0 ? 0.0 : beta*C[i];
+        return 1;
+    }
+    if (!A || !B) return 0;
 #if defined(UXMATRIX_USE_OPENBLAS)
     cblas_dgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,m,n,k,alpha,A,k,B,n,beta,C,n);
 #else
