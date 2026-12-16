@@ -145,7 +145,6 @@ int run_shell_process(const std::string& command, const std::string& run_path, i
 }
 
 }
-#endif
 namespace uxb {
 int start_shell_process(const std::string& command, const std::string& run_path,
                         const std::string& out_path, const std::string& err_path,
@@ -166,6 +165,7 @@ int start_shell_process(const std::string& command, const std::string& run_path,
     return exit_code == -1 ? UXB_RT_FAILURE : UXB_RT_SUCCESS;
 }
 }
+#endif
 #endif
 
 namespace uxb {

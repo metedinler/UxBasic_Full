@@ -11570,3 +11570,19 @@ kullanılır. AST seçeneğinin kimliğini ayrıştırıcı yazar. Tekrar deneti
 bit maskesiyle yapılır. MIR metin biçimi korunur. tests/shell_linux/check.py
 AST ve MIR için çalıştırıldı. İki Windows x64 üretim yolu Wine altında
 SHELL komutunun 23 dönüşünü doğruladı. Windows zaman aşımı sınanmadı.
+
+## KAPSAM-020 — SHELL NOWAIT başlatma ve dosya yolları (düzeltildi)
+
+AST ve MIR mevcut uxb_shell_start dışa aktarımını kullanır. Eski çalışma
+zamanında bu simge yoksa önceki yol korunur. Başlatma hatasında komut ikinci
+kez çalıştırılmaz. CODEVAR başarılı başlatma için 0 döner. Arka plandaki
+komutun daha sonra verdiği çıkış kodu bu değere yazılmaz. Linux üzerinde
+RUNPATH çocuk süreçte uygulanır, göreli OUTPATH ve ERRPATH o dizinde açılır.
+Yollar kabuk tarafından genişletilmez. Üst süreç yalnızca başlatıcıyı bekler.
+NOWAIT ile TIMEOUT, OUTVAR veya ERRVAR kullanımı reddedilir.
+
+tests/shell_linux/check.py alt süreci derleyici döndükten sonra serbest
+bırakır. Linux AST ve MIR hem derlemede hem dağıtım paketinde geçti.
+linux/test_shell_win64.sh Wine üzerinde AST ve MIR kaynaklı x64 programlarında
+23, 124 ve 0 kodlarını ve arka plan çıktı dosyasını doğruladı. Windows'ta
+alt süreç ağacının tamamının süre sonunda sonlanması bu testte ölçülmedi.

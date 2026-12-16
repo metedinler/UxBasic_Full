@@ -104,3 +104,83 @@ int run_shell_process(const std::string& command, const std::string& run_path, i
     return UXB_RT_SUCCESS;
 }
 }
+
+namespace uxb {
+namespace {
+// After fork only use async-signal-safe operations. The error pipe closes on
+// successful exec, so launch errors can be reported without waiting for sh.
+[[noreturn]] void launch_failed(int channel) {
+    const int error = errno;
+    while (write(channel, &error, sizeof error) < 0 && errno == EINTR) {}
+    _exit(127);
+}
+
+void redirect_shell(int channel, int destination, const char* path, int flags) {
+    const int fd = open(path, flags, 0666);
+    if (fd < 0) launch_failed(channel);
+    if (fd != destination) {
+        if (dup2(fd, destination) < 0) launch_failed(channel);
+        close(fd);
+    }
+}
+}
+
+int start_shell_process(const std::string& command, const std::string& run_path,
+                        const std::string& out_path, const std::string& err_path,
+                        int& exit_code) {
+    exit_code = -1;
+    auto fail = [](const char* reason) {
+        RuntimeState::instance().set_error(reason);
+        return UXB_RT_FAILURE;
+    };
+    if (command.empty()) return fail("empty shell command");
+    const char* cwd = run_path.empty() ? nullptr : run_path.c_str();
+    const char* output = out_path.empty() ? "/dev/null" : out_path.c_str();
+    const char* errors = err_path.empty() ? "/dev/null" : err_path.c_str();
+    char shell[] = "sh", option[] = "-c";
+    char* argv[] = {shell, option, const_cast<char*>(command.c_str()), nullptr};
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC)) return fail("nowait pipe failed");
+    const int report = fcntl(channel[1], F_DUPFD_CLOEXEC, 3);
+    close(channel[1]);
+    if (report < 0) {
+        close(channel[0]);
+        return fail("nowait descriptor unavailable");
+    }
+    const pid_t launcher = fork();
+    if (launcher == 0) {
+        close(channel[0]);
+        if (setsid() < 0) launch_failed(report);
+        // The caller reaps only this short-lived launcher. No runtime thread
+        // or callback must survive unloading the shared library.
+        const pid_t worker = fork();
+        if (worker < 0) launch_failed(report);
+        if (worker > 0) _exit(0);
+        if (cwd && chdir(cwd)) launch_failed(report);
+        redirect_shell(report, STDIN_FILENO, "/dev/null", O_RDONLY);
+        redirect_shell(report, STDOUT_FILENO, output, O_WRONLY | O_CREAT | O_TRUNC);
+        redirect_shell(report, STDERR_FILENO, errors, O_WRONLY | O_CREAT | O_TRUNC);
+        execve("/bin/sh", argv, environ);
+        launch_failed(report);
+    }
+    close(report);
+    int status = 0;
+    pid_t waited = -1;
+    if (launcher > 0) {
+        do { waited = waitpid(launcher, &status, 0); } while (waited < 0 && errno == EINTR);
+    }
+    int error = 0;
+    ssize_t bytes;
+    do { bytes = read(channel[0], &error, sizeof error); } while (bytes < 0 && errno == EINTR);
+    close(channel[0]);
+    if (bytes == sizeof error) {
+        RuntimeState::instance().set_error("nowait launch failed, errno " + std::to_string(error));
+        return UXB_RT_FAILURE;
+    }
+    if (bytes != 0 || waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
+        return fail("nowait launcher failed");
+    RuntimeState::instance().set_error("");
+    exit_code = 0;
+    return UXB_RT_SUCCESS;
+}
+}
