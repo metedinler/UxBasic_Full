@@ -12092,3 +12092,39 @@ Sayısal IR taramasında doğrudan 0, dolaylı 0, arşiv 597, diğer 17.
 KAPSAM-063 açık. Karışık hassasiyetli tam sayı örneği geçti. Kesirli
 değerleri genişletirken ondalık metin üzerinden dönüşüm, üstel işlemler,
 NaN, eksik çalışma zamanı ve diğer kod üreticileri ayrıca sınanmalı.
+
+### KAPSAM-065 — Karışık hassasiyette kesirlerin sırası (çözüldü)
+
+F64 ve F80 değişkenlerinde saklanan 0.1 değerleri F128'e genişletilirken
+kısa yazdırma metninden okunuyordu. F64 değeri daha büyük olmasına rağmen
+karşılaştırma yanlış çıkıyordu. İki yorumlayıcı da artık saklanmış F32,
+F64 ve x87 F80 değerlerinin ikili anlamlı kısmını ve üssünü aktarıyor.
+Doğrudan sabit atamasında hedef hassasiyet korunuyor. GCC __float128 ile
+0.1, 0.3 ve farkları karşılaştırıldı. En küçük pozitif F64 genişletildi.
+15 örnek × AST/MIR Linux paketinde geçti.
+
+### KAPSAM-066 — SQR ve LOG için NaN aktarımı (çözüldü)
+
+SQR(NAN) geçersiz negatif sayı gibi değerlendiriliyordu. AST ve MIR
+sıralı karşılaştırmadan önce IEEE bitlerini denetliyor. SQR(-1) ve
+LOG(-1) iki motorda da hata vermeyi sürdürüyor. F80 ve F128 için
+NaN karşılaştırmalarına ayrıca regresyon örnekleri eklendi.
+
+### KAPSAM-067 — ANY tanısı için iki farklı beklenti (açık)
+
+tests/p1b_ieee_provider_guard/README.md ANY parametresinde ISFINITE
+işlevinin operand tanısını bekliyor. Ayrıştırıcı önce unknown type: ANY
+veriyor. tests/tip_p1_integration_20261118/cases.json bu erken reddi
+bekliyor. P1 başarısı ANY işlemlerinin desteklendiğini göstermiyor.
+Beklentiler değiştirilmedi. F80/F128 ISNAN, ISINF ve ISFINITE desteği
+ortak motor sözleşmesinde hâlâ sınırlı. KAPSAM-063 açık.
+
+    python3 tests/fp_ext/check.py linux/run_uxb.sh
+    python3 tests/turkce_ad/run_tests.py --uxb linux/run_uxb.sh --test-root tests/tip_p1_integration_20261118 --engines AST MIR JS WASM --jobs 3 --output /tmp/uxb-p1-results
+
+WASM koşucusu WAT2WASM veya PATH üzerinden yerel araç bulabiliyor.
+P1 listesinde beklenen retler dahil 25 örnek × 6 yol geçti.
+AST/MIR/JS/WASM 100/100, iki x64 yolu 50/50. x64 denetiminde asm
+çıktıları NASM ve MinGW ile derlenip Wine altında çalıştırıldı.
+Linux genel 725/725, ELF 31/31, xtestx R2, sürüm ve proje sırasıyla
+38/38, 45/45, 30/30 (AST ve MIR). Bu sonuçlar tüm test arşivini kapsamaz.

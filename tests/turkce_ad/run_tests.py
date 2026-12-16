@@ -208,7 +208,8 @@ def main():
         elif engine == 'JS':
             command = [compiler, 'jsw', source, '--js-out', work / 'program.js']
         else:
-            command = [compiler, 'wat', source, '--emit-wasm', '--wat-out', work / 'program.wat', '--wasm-out', work / 'program.wasm', '--wat2wasm=' + str(ROOT / 'tools/wabt/bin/wat2wasm.exe')]
+            wat2wasm = os.environ.get('WAT2WASM') or shutil.which('wat2wasm') or ROOT / 'tools/wabt/bin/wat2wasm.exe'
+            command = [compiler, 'wat', source, '--emit-wasm', '--wat-out', work / 'program.wat', '--wasm-out', work / 'program.wasm', '--wat2wasm=' + str(wat2wasm)]
         build_root = work / 'build'
         artifact_hashes = {}
         steps = [run(command + ['--out-root', build_root], work, case.get('environment'), case.get('stdin'))]
