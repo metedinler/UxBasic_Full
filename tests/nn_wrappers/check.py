@@ -11,6 +11,8 @@ expected = "1 uxnn-c-fallback 2 1 3 1 1 1 1 2 1 1 2 1 1 2 0 2 0 1 0.25 1.5".spli
 cases = {
     "nn": expected,
     "nn2": ["2", "uxnn2 pure-c training core", *"0 1 1 1 2 1 1 0.25 1 0.625 0.625 0".split()],
+    "nn3": ["3", "0", "invalid dataset dimensions",
+            *"1 1 1 1 2 1 1 1 1 1 -1 1 1 1 1 1 1 1 0.25 1 1 0 0.5 0.5 0.5".split()],
 }
 
 

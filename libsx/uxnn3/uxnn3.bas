@@ -122,6 +122,15 @@ FUNCTION ModelOutputDim(model AS U64) AS I32
     RETURN CALL(DLL, "uxnn3.dll", "uxnn3_model_output_dim", I32, CDECL, "PTR", model)
 END FUNCTION
 
+' Output buffer must hold ModelOutputDim(model) F64 values.
+FUNCTION Forward1(model AS U64, inputPtr AS U64, outputPtr AS U64) AS F64
+    RETURN CALL(DLL, "uxnn3.dll", "uxnn3_model_forward1", F64, CDECL, "PTR,PTR,PTR", model, inputPtr, outputPtr)
+END FUNCTION
+
+FUNCTION PredictDataset(model AS U64, ds AS U64, row AS I32, outputPtr AS U64) AS F64
+    RETURN CALL(DLL, "uxnn3.dll", "uxnn3_model_predict_dataset", F64, CDECL, "PTR,PTR,I32,PTR", model, ds, row, outputPtr)
+END FUNCTION
+
 FUNCTION PredictArgMax(model AS U64, ds AS U64, row AS I32) AS I32
     RETURN CALL(DLL, "uxnn3.dll", "uxnn3_model_predict_argmax", I32, CDECL, "PTR,PTR,I32", model, ds, row)
 END FUNCTION

@@ -11999,3 +11999,27 @@ saklıyor, optimizasyon durumunu içermiyor.
 
 uxnn2 C 23/23, uXBasic 23/23, AST (REPORT_ONLY) ve MIR sonuçları aynı.
 KAPSAM-007 açık. Linux ctypes kapsamı 463/890. Paket ELF denetimleri 31/31.
+
+### KAPSAM-057 — uxnn3 grup eğitimi ve değerlendirme (çözüldü)
+
+TrainDataset artık batchSize değerini kullanıyor, pozitif olmayan değerleri
+reddediyor. MSE türevi çıktı sayısına göre ölçekleniyor. Son eksik grup
+kendi örnek sayısına bölünüyor. Üç sıfır girdi, hedef 1, öğrenme oranı
+0.25 ve grup boyutu 2 ile sapma 0, 0.5, 0.75 sırasını izliyor.
+Boyut uyuşmazlığı ve boş veri kümesiyle eğitim reddediliyor.
+İkili doğruluk ilk çıktıyı kullanıyor. Sekiz elemanlık geçici tampon
+kaldırıldı ve 12 çıktılı modelle sınandı. Forward1 ve PredictDataset
+sarmalayıcıları eklendi.
+
+### KAPSAM-058 — UXN3 kayıtları ve sayısal CSV (çözüldü)
+
+Eksik model, tutarsız boyut ve yazma hataları kontrol ediliyor.
+CSV okuyucu uzun satırları bölmüyor. Eksik, fazla veya geçersiz sayısal
+alan içeren dosya artık reddediliyor. Bu daha katı bir okuma davranışıdır.
+
+    python3 tests/support/check_numeric_libraries.py linux/out/lib
+    python3 tests/nn_wrappers/check.py linux/run_uxb.sh
+
+uxnn3 C 35/35 (ASan ve UBSan ile de geçti, sızıntı denetimi kapalı).
+35 uXBasic sarmalayıcısı AST (REPORT_ONLY) ve MIR üzerinde sınandı.
+Linux ctypes 495/890, KAPSAM-007 açık. Paket ELF denetimleri 31/31.

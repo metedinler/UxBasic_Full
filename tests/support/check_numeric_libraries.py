@@ -195,3 +195,5 @@ if __name__ == "__main__":
     check_nn(direct)
     from check_uxnn2 import check_nn2
     check_nn2(direct)
+    from check_uxnn3 import check_nn3
+    check_nn3(direct)
