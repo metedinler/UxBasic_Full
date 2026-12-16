@@ -79,7 +79,7 @@ static void layer_free(UXNN2Layer *l) {
 }
 static int layer_alloc(UXNN2Layer *l, int in, int out, int act) {
     memset(l,0,sizeof(*l));
-    if(in<=0 || out<=0) return 0;
+    if(in<=0 || out<=0 || (size_t)out>SIZE_MAX/sizeof(double)/(size_t)in) return 0;
     l->input_dim=in; l->output_dim=out; l->activation=act;
     size_t wc=(size_t)in*(size_t)out;
     l->w=(double*)calloc(wc,sizeof(double)); l->b=(double*)calloc(out,sizeof(double));
@@ -154,7 +154,7 @@ int uxnn2_network_add_dense(void* net, int output_dim, int activation) {
     UXNN2Network *n=(UXNN2Network*)net; if(!n||output_dim<=0) return -1;
     if(n->layer_count>=n->layer_cap){ int nc=n->layer_cap*2; UXNN2Layer *nl=(UXNN2Layer*)realloc(n->layers,nc*sizeof(UXNN2Layer)); if(!nl) return -2; memset(nl+n->layer_cap,0,(nc-n->layer_cap)*sizeof(UXNN2Layer)); n->layers=nl; n->layer_cap=nc; }
     int in = n->layer_count==0 ? n->input_dim : n->layers[n->layer_count-1].output_dim;
-    if(!layer_alloc(&n->layers[n->layer_count],in,output_dim,activation)) return -3;
+    if(!layer_alloc(&n->layers[n->layer_count],in,output_dim,activation)) { layer_free(&n->layers[n->layer_count]); return -3; }
     n->layer_count++;
     return n->layer_count-1;
 }
@@ -167,14 +167,35 @@ void uxnn2_set_optimizer_params(void* net, double beta1, double beta2, double ep
 void uxnn2_forward_ptr(void* net, const double* input, double* output){ UXNN2Network*n=(UXNN2Network*)net; if(!n||!input||!output||n->layer_count<1) return; network_forward_internal(n,input); UXNN2Layer *last=&n->layers[n->layer_count-1]; for(int i=0;i<last->output_dim;i++) output[i]=last->a[i]; }
 double uxnn2_loss_mse_ptr(void* net, const double* input, const double* target){ UXNN2Network*n=(UXNN2Network*)net; if(!n||!input||!target||n->layer_count<1) return 0.0; network_forward_internal(n,input); UXNN2Layer *last=&n->layers[n->layer_count-1]; double loss=0.0; for(int i=0;i<last->output_dim;i++){ double e=last->a[i]-target[i]; loss+=e*e; } return loss/(double)last->output_dim; }
 
+static void activation_backward(UXNN2Layer *l) {
+    if (l->activation == UXNN2_ACT_SOFTMAX) {
+        double dot = 0;
+        for (int i=0; i<l->output_dim; ++i) dot += l->a[i]*l->delta[i];
+        for (int i=0; i<l->output_dim; ++i) l->delta[i] = l->a[i]*(l->delta[i]-dot);
+    } else {
+        for (int i=0; i<l->output_dim; ++i)
+            l->delta[i] *= act_derivative_from_za(l->activation,l->z[i],l->a[i]);
+    }
+}
+
 double uxnn2_train_sample_mse_ptr(void* net, const double* input, const double* target) {
     UXNN2Network*n=(UXNN2Network*)net; if(!n||!input||!target||n->layer_count<1) return 0.0;
     n->step++; network_forward_internal(n,input);
     UXNN2Layer *last=&n->layers[n->layer_count-1];
     double loss=0.0;
-    for(int j=0;j<last->output_dim;j++){ double e=last->a[j]-target[j]; loss+=e*e; last->delta[j]=(2.0/(double)last->output_dim)*e*act_derivative_from_za(last->activation,last->z[j],last->a[j]); }
+    for(int j=0;j<last->output_dim;j++){ double e=last->a[j]-target[j]; loss+=e*e; last->delta[j]=(2.0/(double)last->output_dim)*e; }
+    activation_backward(last);
     loss/=(double)last->output_dim;
-    for(int li=n->layer_count-2; li>=0; li--){ UXNN2Layer *l=&n->layers[li], *nx=&n->layers[li+1]; for(int j=0;j<l->output_dim;j++){ double s=0.0; for(int k=0;k<nx->output_dim;k++) s += nx->w[(size_t)k*nx->input_dim+j]*nx->delta[k]; l->delta[j]=s*act_derivative_from_za(l->activation,l->z[j],l->a[j]); } }
+    for(int li=n->layer_count-2; li>=0; li--){
+        UXNN2Layer *l=&n->layers[li], *nx=&n->layers[li+1];
+        for(int j=0;j<l->output_dim;j++){
+            double sum=0;
+            for(int k=0;k<nx->output_dim;k++)
+                sum += nx->w[(size_t)k*nx->input_dim+j]*nx->delta[k];
+            l->delta[j]=sum;
+        }
+        activation_backward(l);
+    }
     for(int li=0; li<n->layer_count; li++){
         UXNN2Layer *l=&n->layers[li]; const double *prev = li==0 ? input : n->layers[li-1].a;
         for(int o=0;o<l->output_dim;o++){
@@ -213,5 +234,58 @@ double uxnn2_get_weight(void* net, int li, int o, int i){ UXNN2Network*n=(UXNN2N
 void uxnn2_set_weight(void* net, int li, int o, int i, double v){ UXNN2Network*n=(UXNN2Network*)net; if(!n||li<0||li>=n->layer_count) return; UXNN2Layer*l=&n->layers[li]; if(o<0||o>=l->output_dim||i<0||i>=l->input_dim) return; l->w[(size_t)o*l->input_dim+i]=v; }
 double uxnn2_get_bias(void* net, int li, int o){ UXNN2Network*n=(UXNN2Network*)net; if(!n||li<0||li>=n->layer_count) return 0.0; UXNN2Layer*l=&n->layers[li]; if(o<0||o>=l->output_dim) return 0.0; return l->b[o]; }
 void uxnn2_set_bias(void* net, int li, int o, double v){ UXNN2Network*n=(UXNN2Network*)net; if(!n||li<0||li>=n->layer_count) return; UXNN2Layer*l=&n->layers[li]; if(o<0||o>=l->output_dim) return; l->b[o]=v; }
-int uxnn2_save(void* net, const char* path){ UXNN2Network*n=(UXNN2Network*)net; if(!n||!path) return 0; FILE*f=fopen(path,"wb"); if(!f) return 0; fwrite("UXN2",1,4,f); fwrite(&n->input_dim,sizeof(int),1,f); fwrite(&n->layer_count,sizeof(int),1,f); for(int li=0;li<n->layer_count;li++){ UXNN2Layer*l=&n->layers[li]; fwrite(&l->input_dim,sizeof(int),1,f); fwrite(&l->output_dim,sizeof(int),1,f); fwrite(&l->activation,sizeof(int),1,f); fwrite(l->w,sizeof(double),(size_t)l->input_dim*l->output_dim,f); fwrite(l->b,sizeof(double),l->output_dim,f);} fclose(f); return 1; }
-void* uxnn2_load(const char* path){ if(!path) return NULL; FILE*f=fopen(path,"rb"); if(!f) return NULL; char magic[4]; if(fread(magic,1,4,f)!=4||memcmp(magic,"UXN2",4)!=0){fclose(f); return NULL;} int in=0, lc=0; fread(&in,sizeof(int),1,f); fread(&lc,sizeof(int),1,f); UXNN2Network*n=(UXNN2Network*)uxnn2_network_create(in); if(!n){fclose(f); return NULL;} for(int li=0;li<lc;li++){ int lin,lout,act; fread(&lin,sizeof(int),1,f); fread(&lout,sizeof(int),1,f); fread(&act,sizeof(int),1,f); uxnn2_network_add_dense(n,lout,act); UXNN2Layer*l=&n->layers[li]; fread(l->w,sizeof(double),(size_t)l->input_dim*l->output_dim,f); fread(l->b,sizeof(double),l->output_dim,f);} fclose(f); return n; }
+
+int uxnn2_save(void* net, const char* path) {
+    UXNN2Network *n=net;
+    if (!n || !path) return 0;
+    FILE *f=fopen(path,"wb");
+    if (!f) return 0;
+    int header[]={n->input_dim,n->layer_count};
+    int ok=fwrite("UXN2",1,4,f)==4 && fwrite(header,sizeof(int),2,f)==2;
+    for (int i=0; ok && i<n->layer_count; ++i) {
+        UXNN2Layer *l=&n->layers[i];
+        int dims[]={l->input_dim,l->output_dim,l->activation};
+        size_t biases=l->output_dim, weights=biases*l->input_dim;
+        ok=fwrite(dims,sizeof(int),3,f)==3 &&
+           fwrite(l->w,sizeof(double),weights,f)==weights &&
+           fwrite(l->b,sizeof(double),biases,f)==biases;
+    }
+    return fclose(f)==0 && ok;
+}
+
+void* uxnn2_load(const char* path) {
+    FILE *f=path ? fopen(path,"rb") : NULL;
+    if (!f) return NULL;
+    UXNN2Network *n=NULL;
+    char magic[4];
+    int header[2];
+    if (fseek(f,0,SEEK_END)) goto fail;
+    long end=ftell(f);
+    if (end<0 || fseek(f,0,SEEK_SET) || fread(magic,1,4,f)!=4 ||
+        memcmp(magic,"UXN2",4) || fread(header,sizeof(int),2,f)!=2 ||
+        header[1]<0) goto fail;
+    int in=header[0];
+    n=uxnn2_network_create(in);
+    if (!n) goto fail;
+    for (int i=0; i<header[1]; ++i) {
+        int dims[3];
+        if (fread(dims,sizeof(int),3,f)!=3 || dims[0]!=in || dims[1]<=0 ||
+            dims[2]<UXNN2_ACT_LINEAR || dims[2]>UXNN2_ACT_SOFTMAX) goto fail;
+        long pos=ftell(f);
+        size_t out=dims[1];
+        /* Check payload before allocating weights or optimizer state. */
+        if (pos<0 || pos>end || (uint64_t)(end-pos)/sizeof(double)/out <= (uint64_t)in ||
+            uxnn2_network_add_dense(n,dims[1],dims[2])!=i) goto fail;
+        UXNN2Layer *l=&n->layers[i];
+        size_t weights=out*in;
+        if (fread(l->w,sizeof(double),weights,f)!=weights ||
+            fread(l->b,sizeof(double),out,f)!=out) goto fail;
+        in=dims[1];
+    }
+    fclose(f);
+    return n;
+fail:
+    fclose(f);
+    uxnn2_network_free(n);
+    return NULL;
+}

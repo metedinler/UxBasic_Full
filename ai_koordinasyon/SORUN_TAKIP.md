@@ -11979,3 +11979,23 @@ Paket açılarak 31 ELF denetimi tekrarlandı.
 
     python3 tests/support/check_numeric_libraries.py linux/out/lib
     python3 tests/nn_wrappers/check.py linux/run_uxb.sh
+
+### KAPSAM-055 — uxnn2 Softmax gradyanı (çözüldü)
+
+Çıkış ve gizli katmanlarda Softmax türevi tüm çıktıların katkısıyla
+hesaplanıyor. Eşit logitler ve (0,1) hedefi için her iki durumda da
+ilk katman ağırlıkları tek SGD adımında (-0.125, 0.125) oldu.
+
+### KAPSAM-056 — UXN2 model dosyalarının denetimi (çözüldü)
+
+Kaydetme işlemi yazma ve kapatma hatalarını bildiriyor. Yükleme sırasında
+katman boyutları, aktivasyon, kalan veri uzunluğu ve ayırma sonucu
+denetleniyor. İki katmanlı modelin tüm eksik önekleri, dört bozuk
+başlık ve /dev/full yazma hatası sınandı. Biçim ağırlıkları ve sapmaları
+saklıyor, optimizasyon durumunu içermiyor.
+
+    python3 tests/support/check_numeric_libraries.py linux/out/lib
+    python3 tests/nn_wrappers/check.py linux/run_uxb.sh
+
+uxnn2 C 23/23, uXBasic 23/23, AST (REPORT_ONLY) ve MIR sonuçları aynı.
+KAPSAM-007 açık. Linux ctypes kapsamı 463/890. Paket ELF denetimleri 31/31.

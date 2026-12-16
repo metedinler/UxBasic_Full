@@ -193,3 +193,5 @@ if __name__ == "__main__":
     check_dataset(direct)
     from check_uxnn import check_nn
     check_nn(direct)
+    from check_uxnn2 import check_nn2
+    check_nn2(direct)

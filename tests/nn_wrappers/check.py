@@ -8,11 +8,17 @@ import tempfile
 here = Path(__file__).resolve().parent
 compiler = Path(sys.argv[1]).resolve()
 expected = "1 uxnn-c-fallback 2 1 3 1 1 1 1 2 1 1 2 1 1 2 0 2 0 1 0.25 1.5".split()
-for engine in ("AST", "MIR"):
+cases = {
+    "nn": expected,
+    "nn2": ["2", "uxnn2 pure-c training core", *"0 1 1 1 2 1 1 0.25 1 0.625 0.625 0".split()],
+}
+
+
+def run(name, expected, engine):
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         (work / "libsx").symlink_to(here.parents[1] / "libsx", target_is_directory=True)
-        src = work / "nn.uxb"
+        src = work / f"{name}.uxb"
         shutil.copyfile(here / src.name, src)
         result = subprocess.run(
             [compiler, "run", src, "--interpreter-backend", engine, "--out-root", work / "out"],
@@ -24,4 +30,9 @@ for engine in ("AST", "MIR"):
                   if not line.startswith(("INFO:", "WARN:"))]
         if result.returncode or output != expected:
             raise RuntimeError(result.stdout)
-        print("PASS", engine, "uxnn")
+        print("PASS", engine, name)
+
+
+for name, expected in cases.items():
+    for engine in ("AST", "MIR"):
+        run(name, expected, engine)
