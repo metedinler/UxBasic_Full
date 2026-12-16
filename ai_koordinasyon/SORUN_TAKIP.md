@@ -12155,10 +12155,22 @@ Boş ve silinmiş referans, üç düzeyli kalıtım ve farklı dal sınandı.
 P6 paketinin AST/MIR/JS/WASM seçimi 74/74, Linux genel 725/725,
 ELF 31/31. P6 seçiminde sınıf örnekleri web motorlarına atanmadı.
 
-### KAPSAM-070 — AST-x64 koleksiyonlar (açık)
+### KAPSAM-070 — AST-x64 koleksiyon kurucuları ve okuma (çözüldü)
 
-tip_p6_ad_20261122/p6_kurucu ek denemesinde DICT_NEW, dictget,
-SET_NEW ve setlen çözülemiyor. Bu iki ek deneme 317 kontrole dahil değil.
+p6_kurucu örneğinde açık kalan DICT_NEW, DICTGET, SET_NEW ve SETLEN
+çağrıları yerel çalışma zamanına bağlandı. LISTGET, DICTLEN, DICTHAS ve
+SETHAS da bağlandı. AST-x64 ve MIR-x64 ile WASM çağrı tablosu aynı 22
+sayısal koleksiyon kimliğini kullanır. WASM ABI numaraları korunur.
+
+p6_kurucu ve p6_kurucu_okuma altı motorda 12/12. İki Windows x64
+yolunda beş ek tipli koleksiyon örneği 10/10. ret_p6_badkey ve
+ret_p6_badindex 4/4 beklenen tanı ile çıkış kodu 1 verdi (NASM,
+MinGW ve Wine). Linux genel 725/725, ELF 31/31. Paket içinden P6
+AST/MIR/JS/WASM seçimi 87/87.
+
+Bu kayıt tüm koleksiyon işlemlerinin desteğini kapsamaz. Özellikle
+AST-x64 için silme, temizleme, metin ve kayan noktalı değerlerin
+yazılıp geri okunması ayrıca doğrulanmalı.
 
 ### KAPSAM-071 — Web hedeflerinde INSTANCEOF (çözüldü)
 
