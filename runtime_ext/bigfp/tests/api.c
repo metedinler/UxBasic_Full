@@ -80,6 +80,15 @@ int main(void) {
     assert(!strcmp(buf,"16 +/- 9"));
     uxb_ball_to_str(x,buf,5);
     assert(!buf[0]);
+    assert(__uxb_rt_big_status("BALL",x) == UXB_BALL_SHORT_BUFFER);
+    uxb_ball_to_str(x,buf,sizeof buf);
+    assert(__uxb_rt_big_status("BALL",x) == UXB_BIG_OK);
+    assert(uxb_ball_from_str("-1 +/- 1",y));
+    uxb_ball_div(x,y,x);
+    uxb_ball_to_str(x,buf,sizeof buf);
+    assert(!buf[0] && __uxb_rt_big_status("BALL",x) == UXB_BALL_ZERO_DIVISOR);
+    assert(__uxb_rt_big_status("BALL",y) == UXB_BIG_OK);
+    assert(uxb_ball_from_str("1",x) && __uxb_rt_big_status("BALL",x) == UXB_BIG_OK);
     uxb_ball_free(x); uxb_ball_free(y);
     puts("PASS BIGI BIGF BIGD BALL");
 }

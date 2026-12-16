@@ -40,6 +40,8 @@ UXB_EXPORT void  uxb_bigd_mul(void *a, void *b, void *outp);
 UXB_EXPORT void  uxb_bigd_div(void *a, void *b, void *outp);
 UXB_EXPORT int   uxb_bigd_cmp(void *a, void *b);
 
+enum { UXB_BIG_OK = 0, UXB_BALL_ZERO_DIVISOR = 1, UXB_BALL_SHORT_BUFFER = 2 };
+UXB_EXPORT int __uxb_rt_big_status(const char *kind, void *handle);
 UXB_EXPORT void* uxb_ball_init(int precision_bits);
 UXB_EXPORT void  uxb_ball_free(void *handle);
 UXB_EXPORT int   uxb_ball_precision(void *handle);

@@ -12269,5 +12269,7 @@ pack_16 uyarınca tek başına "7.1" seçilen duyarlıkta yuvarlanmış nokta de
 
 runtime_ext/bigfp/tests/intervals.py içinde 64, 128 ve 256 bitte 972 işlem Python Fraction ile denetlendi. Altı bozuk girdi reddedildi. tests/ball_interval içinde AST ve MIR için 4/4 sonuç geçti. Linux dışındaki çalışma zamanları ayrıca doğrulanmalı.
 
-### KAPSAM-084 — BALL bölme tanısı (açık)
-Sıfır içeren payda için iki yorumlayıcı da işlemi durduruyor. Ortak çalışma zamanı hatası "could not serialize BALL" nedeni ayırmıyor. Payda hatası ile çıktı tamponu yetersizliğini ayrı tanılarla bildirmek gerekiyor.
+### KAPSAM-084 — BALL bölme tanısı (Linux AST ve MIR düzeltildi)
+BIGFP çalışma zamanı tanıyı her BALL değeri için ayrı tutar. Sıfırı kapsayan veya sıfıra değen payda için "BALL division by zero: divisor interval contains zero", yetersiz tampon için "BALL output buffer too small" üretilir. Eski kitaplıkta __uxb_rt_big_status bulunmazsa genel hata korunur. AST işlem sonucunu hata çıkışlarından önce temizleme listesine alır.
+
+tests/ball_interval içinde AST ve MIR ile 8/8 geçti. C testinde tampon büyütülerek başarılı tekrar, aynı tutamacın yeniden kullanılması ve ikinci değerin hata durumundan etkilenmemesi sınandı.

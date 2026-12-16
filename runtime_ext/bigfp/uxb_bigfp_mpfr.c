@@ -42,6 +42,7 @@ typedef struct UXB_Ball {
     uint32_t precision_bits;
     mpfr_t mid;
     mpfr_t rad;
+    int status;
 } UXB_Ball;
 
 static uint32_t uxb_digits_to_bits(uint32_t decimal_digits) {
@@ -196,6 +197,11 @@ UXB_EXPORT int uxb_bigd_cmp(void *a, void *b) {
 }
 
 // ---------- BALL ----------
+UXB_EXPORT int __uxb_rt_big_status(const char *kind, void *handle) {
+    if (!kind || !handle || strcmp(kind, "BALL")) return UXB_BIG_OK;
+    return ((UXB_Ball *)handle)->status;
+}
+
 UXB_EXPORT void* uxb_ball_init(int precision_bits) {
     if (precision_bits < 64) precision_bits = 256;
     UXB_Ball *x = (UXB_Ball*)calloc(1, sizeof(UXB_Ball));
@@ -255,6 +261,7 @@ UXB_EXPORT int uxb_ball_from_str(const char *src, void *handle) {
         ok = ok && mpfr_number_p(rad);
     }
     if (ok) {
+        x->status = UXB_BIG_OK;
         mpfr_swap(mid, x->mid);
         mpfr_swap(rad, x->rad);
     }
@@ -267,6 +274,7 @@ UXB_EXPORT void uxb_ball_to_str(void *handle, char *outBuf, int outBytes) {
     outBuf[0] = 0;
     UXB_Ball *x = handle;
     if (!x || !mpfr_number_p(x->mid) || !mpfr_number_p(x->rad)) return;
+    x->status = UXB_BIG_OK;
     int digits = (int)(x->precision_bits * 0.30103) + 2;
     char *m = NULL;
     if (mpfr_asprintf(&m, "%.*RNg", digits, x->mid) < 0) return;
@@ -277,6 +285,7 @@ UXB_EXPORT void uxb_ball_to_str(void *handle, char *outBuf, int outBytes) {
         mpfr_add(radius, radius, x->rad, MPFR_RNDU);
         if (mpfr_number_p(radius)) {
             int n = mpfr_snprintf(outBuf, outBytes, "%s +/- %.*RUg", m, digits, radius);
+            if (n >= outBytes) x->status = UXB_BALL_SHORT_BUFFER;
             if (n < 0 || n >= outBytes) outBuf[0] = 0;
         }
     }
@@ -305,6 +314,7 @@ static void ball_enclose(UXB_Ball *o, mpfr_ptr lo, mpfr_ptr hi) {
 UXB_EXPORT void uxb_ball_copy(void *src, void *outp) {
     UXB_Ball *a = src, *o = outp;
     if (!a || !o || a == o) return;
+    o->status = a->status == UXB_BALL_ZERO_DIVISOR ? UXB_BALL_ZERO_DIVISOR : UXB_BIG_OK;
     if (o->precision_bits >= a->precision_bits) {
         mpfr_set(o->mid, a->mid, MPFR_RNDN);
         mpfr_set(o->rad, a->rad, MPFR_RNDU);
@@ -322,6 +332,7 @@ typedef int (*BallOp)(mpfr_ptr, mpfr_srcptr, mpfr_srcptr, mpfr_rnd_t);
 
 static void ball_binary(UXB_Ball *a, UXB_Ball *b, UXB_Ball *o, BallOp op) {
     if (!a || !b || !o) return;
+    o->status = UXB_BIG_OK;
     mpfr_prec_t p = o->precision_bits;
     if (p < a->precision_bits) p = a->precision_bits;
     if (p < b->precision_bits) p = b->precision_bits;
@@ -331,7 +342,10 @@ static void ball_binary(UXB_Ball *a, UXB_Ball *b, UXB_Ball *o, BallOp op) {
     ball_bounds(y[0], y[1], b);
     for (int i=0; i<2; ++i)
         if (!mpfr_number_p(x[i]) || !mpfr_number_p(y[i])) goto invalid;
-    if (op == mpfr_div && mpfr_sgn(y[0]) <= 0 && mpfr_sgn(y[1]) >= 0) goto invalid;
+    if (op == mpfr_div && mpfr_sgn(y[0]) <= 0 && mpfr_sgn(y[1]) >= 0) {
+        o->status = UXB_BALL_ZERO_DIVISOR;
+        goto invalid;
+    }
     mpfr_set_inf(lo, 1);
     mpfr_set_inf(hi, -1);
     for (int i=0; i<2; ++i) {
