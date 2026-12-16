@@ -91,7 +91,7 @@ def prepare_source(root: Path, tests_dir: Path, spec: dict[str, Any], case_dir: 
     return src
 
 
-def compare_stdout(spec: dict[str, Any], rc: int, out_text: str) -> tuple[str,str,list[str]]:
+def compare_stdout(spec: dict[str, Any], rc: int, out_text: str, diagnostics: str = '') -> tuple[str,str,list[str]]:
     kind=spec.get('kind','positive')
     expected_rc=spec.get('expected_rc',0)
     lines=norm_lines(out_text)
@@ -99,6 +99,11 @@ def compare_stdout(spec: dict[str, Any], rc: int, out_text: str) -> tuple[str,st
     if failure:
         return failure, f'rc={rc}', lines
     if kind == 'negative' or expected_rc == 'nonzero':
+        if rc != 0:
+            missing = [part for part in spec.get('expected_diagnostic_contains', [])
+                       if part.casefold() not in diagnostics.casefold()]
+            if missing:
+                return 'FAIL_DIAGNOSTIC', ', '.join(missing), lines
         return ('PASS_NEGATIVE' if rc != 0 else 'FAIL_NEGATIVE_PASSED', '' if rc != 0 else 'Negatif test rc=0 döndü', lines)
     if expected_rc != 'any' and rc != int(expected_rc):
         return 'FAIL_RC', f'Beklenen rc={expected_rc}, gelen rc={rc}', lines
@@ -120,7 +125,7 @@ def compare_stdout(spec: dict[str, Any], rc: int, out_text: str) -> tuple[str,st
     return 'PASS','',lines
 
 
-def lane_json_log(root: Path, uxb: Path, src: Path, spec: dict[str, Any], case_dir: Path, timeout: int) -> dict[str, Any]:
+def lane_json_log(root: Path, uxb: Path, src: Path, spec: dict[str, Any], case_dir: Path, timeout: int, backend: str = 'AST') -> dict[str, Any]:
     out=case_dir/'01_json_log'; out.mkdir(parents=True, exist_ok=True)
     cmd=[str(uxb), str(src),
         '--tokens-json-out', str(out/'tokens.json'),
@@ -133,17 +138,22 @@ def lane_json_log(root: Path, uxb: Path, src: Path, spec: dict[str, Any], case_d
         '--symbol-table-json-out', str(out/'symbols.json'),
         '--type-table-json-out', str(out/'types.json'),
         '--mir-json-out', str(out/'mir.json'),
-        '--execmem', '--interpreter-backend', 'AST', '--console-mode', 'CAPTURE',
+        '--execmem', '--interpreter-backend', backend, '--console-mode', 'CAPTURE',
         '--program-output-out', str(out/'program_stdout.txt'),
         '--program-output-json-out', str(out/'program_output.json'),
         '--artifact-report-json-out', str(out/'run_report.json')]
+    phase = spec.get('phase')
+    if phase in ('ast', 'semantic', 'sem', 'preprocess'):
+        stop = {'ast': '--semantic', 'semantic': '--mir-json-out',
+                'sem': '--mir-json-out', 'preprocess': '--ast-json-out'}[phase]
+        cmd = cmd[:cmd.index(stop)]
     (out/'command.txt').write_text(quote_cmd(cmd), encoding='utf-8')
     r=run_cmd(cmd, root, timeout)
     (out/'stdout_raw.txt').write_text(r['stdout'], encoding='utf-8', errors='replace')
     (out/'stderr_raw.txt').write_text(r['stderr'], encoding='utf-8', errors='replace')
     program=(out/'program_stdout.txt')
     out_text=program.read_text(encoding='utf-8', errors='replace') if program.exists() else r['stdout']
-    status,detail,lines=compare_stdout(spec, r['rc'], out_text)
+    status,detail,lines=compare_stdout(spec, r['rc'], out_text, r['stdout'] + '\n' + r['stderr'])
     (out/'stdout_normalized.txt').write_text('\n'.join(lines)+'\n', encoding='utf-8')
     return {'status':status,'detail':detail,'rc':r['rc'],'dir':str(out),'duration_sec':r['duration_sec']}
 
@@ -220,6 +230,7 @@ def main() -> int:
     ap.add_argument('--only', default='', help='id/source filtresi')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--timeout', type=int, default=60)
+    ap.add_argument('--backend', choices=['AST', 'MIR'], default='AST', help='JSON günlüklerindeki yürütme motoru')
     ap.add_argument('--lanes', default='all', help='all,json_log,x64,web gibi virgüllü liste')
     ap.add_argument('--run-exe', action='store_true', help='x64 exe çıkarsa çalıştır')
     ap.add_argument('--open-first-browser', action='store_true')
@@ -228,7 +239,7 @@ def main() -> int:
     root=Path(args.root).resolve(); tests_dir=(root/args.tests).resolve(); uxb=find_uxb(root,args.uxb)
     specs=load_manifest(root, tests_dir, args.manifest)
     lane_filter={'json_log','x64','web'} if args.lanes=='all' else {x.strip() for x in args.lanes.split(',') if x.strip()}
-    stamp=time.strftime('%Y%m%d_%H%M%S')
+    stamp=time.strftime('%Y%m%d_%H%M%S') + '_' + args.backend
     report_dir=root/'reports'/'xtestx_release_pipeline_45'/stamp; report_dir.mkdir(parents=True, exist_ok=True)
     rows=[]; first_html=None; total=passed=failed=0
     for spec in specs:
@@ -246,7 +257,10 @@ def main() -> int:
         lanes=set(spec.get('lanes',['json_log','x64','web'])) & lane_filter
         res={'json_log':{'status':'SKIP','detail':'','rc':''}, 'x64':{'status':'SKIP','detail':'','rc':''}, 'web':{'status':'SKIP','detail':'','rc':''}}
         if 'json_log' in lanes:
-            res['json_log']=lane_json_log(root,uxb,src,spec,case_dir,args.timeout)
+            host_src = src
+            if sys.platform.startswith('linux') and spec.get('linux_source'):
+                host_src = tests_dir / spec['linux_source']
+            res['json_log']=lane_json_log(root,uxb,host_src,spec,case_dir,args.timeout,args.backend)
         if 'x64' in lanes:
             res['x64']=lane_x64(root,uxb,src,spec,case_dir,args.timeout,args.run_exe)
         if 'web' in lanes:

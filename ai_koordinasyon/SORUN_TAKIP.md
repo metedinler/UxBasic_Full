@@ -11481,3 +11481,25 @@ AST ve MIR ayrı ayrı 26/30'dan 29/30'a çıktı. Açık kalan pack_16_big_extf
 BIGD için 12.50 beklerken 12.5, BALL için 7.1 beklerken uzun bir ikili
 yaklaşımın ondalık gösterimini ve +/- 0 alıyor. İki motor aynı metni üretiyor.
 Biçim sözleşmesi doğrulanmadan beklenen değerler değiştirilmedi.
+
+### KAPSAM-014 — kapandı (Linux AST ve MIR proje paketleri 30/30)
+
+Kütüphane Başvurusu §21.6 ve runtime_ext/bigfp/uxb_bigfp_mpfr.c uyarınca
+BIGD sabit ölçek taşımaz, BALL tek sayı girdisinde sıfır yarıçapı da yazar.
+Pack 16 ve sürüm kopyasında eski beklenti düzeltildi. test_bigfp_contract.py
+71/10 değerini 256 bitlik en yakın ikili sayıya yuvarlayıp 79 anlamlı
+basamakla bağımsız denetler. Karşılaştırma exact_lines olarak kaldı.
+
+## KAPSAM-015 — sürüm JSON testleri (Linux AST ve MIR doğrulandı)
+
+run_uxb_release_triple_pipeline.py --lanes json_log --backend AST ve MIR
+ayrı ayrı 45/45. 30 program, 11 ayrıştırma ve 4 tanı testi. Ayrıştırma
+aşaması artık harici çağrıları yürütmez. Linux üzerinde 14 ve 43 libc
+kullanır. 43'te BEL terminal uyarısı, Windows Beep frekans ve süre denetimini
+kapsamaz. 12, 30, 33 ve 45 işlev gövdeleri başlık dışına alındı.
+Sürüm grubunun x64 ve web aşamaları bu sonuçlara dahil değildir.
+
+## KAPSAM-016 — satır sonları (açık)
+
+30 programın program_stdout.txt dosyalarında Linux AST CRLF, MIR LF
+üretiyor. Yalnızca CRLF → LF dönüşümüyle 30/30 bayt eşitliği sağlandı.
