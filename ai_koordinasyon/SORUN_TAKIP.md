@@ -12279,3 +12279,11 @@ AST, MIR, AST-x64 ve MIR-x64 için BIGI, BIGD, BIGF ve BALL aritmetiğinde src/m
 
 ### KAPSAM-086 — MIR x64 BIGINIT tür sabiti (düzeltildi)
 BIGD, BIGF ve BALL örneklerinde MIR x64 tür adı olarak __T3 görüp üretimi durduruyordu. BIGINIT artık işlevdeki LOAD_CONST kaydını mevcut sabit çözümleyiciyle okuyor. tests/big_dispatch dört türde aritmetik, tekli eksi, karşılaştırma ve BALL için geçersiz tamsayı bölmesini kapsıyor. AST ve MIR toplam 10/10 geçti. linux/test_big_win64.sh ile Windows BIGFP C testi ve sekiz üretilmiş EXE Wine üzerinde geçti. Kullanılan MinGW kitaplıkları GMP 6.3.0-3 ve MPFR 4.2.2-4. Bu sonuçlar varsayılan duyarlık örnekleriyle sınırlı.
+
+### KAPSAM-087 — x64 büyük sayı hassasiyeti (düzeltildi)
+BIGINIT hassasiyeti aritmetik ve karşılaştırma sırasında kayboluyordu. BIGF(128), BIGF(384), BIGD(28) ve BALL(128) ile 1/3, geri çarpma ve tekli eksi içeren dört program iki x64 yolunda da farklı çıktı verdi. Yeni BIGFP girişleri özgün tutamacı koruyor ve iki hassasiyetten yüksek olanı seçiyor. Önceki C metin girişleri korunuyor. Yeni programlar güncel DLL ve bağlantı kitaplığı gerektirir. runtime_ext/bigfp/NATIVE_ABI.md belgesine bakın.
+
+tests/big_precision içinde dört program ve karma hassasiyette 1e-90 farkı AST ve MIR ile 10/10, iki x64 yolu ile Wine altında 10/10 geçti. Sekiz iş parçacığında toplam 4000 işlem ve 4000 karşılaştırma ASan/UBSan ile sınandı.
+
+### KAPSAM-088 — Büyük sayıların yaşam süresi (açık)
+Atamalarda adresler paylaşıldığı için yerel büyük sayı sonuçları kapanışa kadar tutuluyor. Temizleme kapanışta yapılıyor. Uzun döngülerde canlı olmayan sonuçları daha erken serbest bırakmak için sahiplik takibi gerekiyor.

@@ -33,6 +33,12 @@ UXB_BIG_EXPORT const char* __uxb_rt_biginit_text(const char* kind, const char* v
 UXB_BIG_EXPORT const char* __uxb_rt_big_binop_text(const char* kind, int op, const char* a, const char* b, int precision);
 UXB_BIG_EXPORT int __uxb_rt_big_cmp_text(const char* kind, const char* a, const char* b, int precision);
 
+/* Generated x64 keeps immutable text pointers until runtime shutdown.
+   These results are borrowed, unlike the caller-owned *_text results. */
+UXB_BIG_EXPORT const char* __uxb_rt_big_native_init(const char* kind, const char* value, int precision);
+UXB_BIG_EXPORT const char* __uxb_rt_big_native_binop(const char* kind, int op, const char* a, const char* b, int precision);
+UXB_BIG_EXPORT int __uxb_rt_big_native_cmp(const char* kind, const char* a, const char* b, int precision);
+
 #ifdef __cplusplus
 }
 #endif

@@ -20,7 +20,25 @@ typedef struct {
 #define API(p,prec,cmp) {p##_handle_size,p##_init,p##_free,prec,p##_from_str,p##_to_str, \
     p##_copy,{p##_add,p##_sub,p##_mul,p##_div},cmp}
 
+static void check_native(void) {
+    const char *a = __uxb_rt_big_native_init("BIGF", "1", 128);
+    const char *b = __uxb_rt_big_native_init("BIGF", "3", 128);
+    const char *q = __uxb_rt_big_native_binop("BIGF", 4, a, b, 0);
+    assert(q && !strcmp(q, "0.3333333333333333333333333333333333333338"));
+    const char *tiny = __uxb_rt_big_native_init("BIGF", "1e-90", 384);
+    const char *larger = __uxb_rt_big_native_binop("BIGF", 1, a, tiny, 0);
+    assert(__uxb_rt_big_native_cmp("BIGF", larger, a, 0) == 1);
+    assert(__uxb_rt_big_native_cmp("BIGD", larger, a, 0) == 2);
+    assert(!__uxb_rt_big_native_binop("BIGF", 4, a, "0", 0));
+    assert(!__uxb_rt_big_native_binop("BIGF", 6, a, b, 0));
+    for (int i=0; i<1024; ++i)
+        assert(__uxb_rt_big_native_init("BIGI", "42", 0));
+    assert(__uxb_rt_big_native_cmp("BIGF", larger, "1", 0) == 1);
+    assert(!strcmp(__uxb_rt_big_native_binop("BIGF", 3, q, b, 0), "1"));
+}
+
 int main(void) {
+    check_native();
     Api api[] = {API(uxb_bigf,uxb_bigf_precision,uxb_bigf_cmp),
                  API(uxb_bigd,uxb_bigd_precision_digits,uxb_bigd_cmp),
                  API(uxb_ball,uxb_ball_precision,uxb_ball_cmp_mid)};

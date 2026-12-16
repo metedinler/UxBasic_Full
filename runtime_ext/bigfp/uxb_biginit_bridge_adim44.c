@@ -108,6 +108,34 @@ const char* __uxb_rt_biginit_text(const char* kind, const char* value, int preci
     return text;
 }
 
+static int big_apply(const char *kind, int op, void *ha, void *hb, void *hr) {
+    int is_int = kind_is(kind, "BIGI") || kind_is(kind, "BIGINT");
+    int ok = 1;
+    if (is_int) {
+        switch (op) {
+        case 1: ok = uxb_bigi_add(hr, ha, hb); break;
+        case 2: ok = uxb_bigi_sub(hr, ha, hb); break;
+        case 3: ok = uxb_bigi_mul(hr, ha, hb); break;
+        case 4: case 5: ok = uxb_bigi_tdiv_q(hr, ha, hb); break;
+        case 6: ok = uxb_bigi_mod(hr, ha, hb); break;
+        default: ok = 0; break;
+        }
+    } else {
+        void (*fn)(void*, void*, void*) = NULL;
+        if (kind_is(kind, "BIGF")) fn = op == 1 ? uxb_bigf_add : op == 2 ? uxb_bigf_sub : op == 3 ? uxb_bigf_mul : op == 4 ? uxb_bigf_div : NULL;
+        else if (kind_is(kind, "BIGD")) fn = op == 1 ? uxb_bigd_add : op == 2 ? uxb_bigd_sub : op == 3 ? uxb_bigd_mul : op == 4 ? uxb_bigd_div : NULL;
+        else if (kind_is(kind, "BALL")) fn = op == 1 ? uxb_ball_add : op == 2 ? uxb_ball_sub : op == 3 ? uxb_ball_mul : op == 4 ? uxb_ball_div : NULL;
+        if (op == 4) {
+            // hr is still zero. Check the parsed divisor, including signed zero.
+            int (*cmp)(void*, void*) = kind_is(kind, "BIGF") ? uxb_bigf_cmp :
+                kind_is(kind, "BIGD") ? uxb_bigd_cmp : uxb_ball_cmp_mid;
+            if (cmp(hb, hr) == 0) ok = 0;
+        }
+        if (fn && ok) fn(ha, hb, hr); else ok = 0;
+    }
+    return ok;
+}
+
 /* op: 1 ADD, 2 SUB, 3 MUL, 4 DIV, 5 IDIV, 6 MOD -- the same operation set the interpreters accept
    (BIGI: DIV and IDIV are truncating division, MOD is GMP's non-negative mod; BIGF/BIGD/BALL: no IDIV/MOD).
    Returns the canonical text of the result or NULL (bad operand text, division by zero, unsupported op). */
@@ -120,36 +148,20 @@ const char* __uxb_rt_big_binop_text(const char* kind, int op, const char* a, con
     void* hb = ha ? __uxb_rt_biginit(kind, b, precision) : NULL;
     void* hr = hb ? __uxb_rt_biginit(kind, "0", precision) : NULL;
     const char* text = NULL;
-    if (hr) {
-        int ok = 1;
-        if (is_int) {
-            switch (op) {
-            case 1: ok = uxb_bigi_add(hr, ha, hb); break;
-            case 2: ok = uxb_bigi_sub(hr, ha, hb); break;
-            case 3: ok = uxb_bigi_mul(hr, ha, hb); break;
-            case 4: case 5: ok = uxb_bigi_tdiv_q(hr, ha, hb); break;
-            case 6: ok = uxb_bigi_mod(hr, ha, hb); break;
-            default: ok = 0; break;
-            }
-        } else {
-            void (*fn)(void*, void*, void*) = NULL;
-            if (kind_is(kind, "BIGF")) fn = op == 1 ? uxb_bigf_add : op == 2 ? uxb_bigf_sub : op == 3 ? uxb_bigf_mul : op == 4 ? uxb_bigf_div : NULL;
-            else if (kind_is(kind, "BIGD")) fn = op == 1 ? uxb_bigd_add : op == 2 ? uxb_bigd_sub : op == 3 ? uxb_bigd_mul : op == 4 ? uxb_bigd_div : NULL;
-            else if (kind_is(kind, "BALL")) fn = op == 1 ? uxb_ball_add : op == 2 ? uxb_ball_sub : op == 3 ? uxb_ball_mul : op == 4 ? uxb_ball_div : NULL;
-            if (op == 4) {
-                // hr is still zero. Check the parsed divisor, including signed zero.
-                int (*cmp)(void*, void*) = kind_is(kind, "BIGF") ? uxb_bigf_cmp :
-                    kind_is(kind, "BIGD") ? uxb_bigd_cmp : uxb_ball_cmp_mid;
-                if (cmp(hb, hr) == 0) ok = 0;
-            }
-            if (fn && ok) fn(ha, hb, hr); else ok = 0;
-        }
-        if (ok) text = big_handle_to_heap_text(kind, hr);
-    }
+    if (hr && big_apply(kind, op, ha, hb, hr)) text = big_handle_to_heap_text(kind, hr);
     if (hr) __uxb_rt_big_free(kind, hr);
     if (hb) __uxb_rt_big_free(kind, hb);
     if (ha) __uxb_rt_big_free(kind, ha);
     return text;
+}
+
+static int big_compare(const char *kind, void *ha, void *hb) {
+    int c;
+    if (kind_is(kind, "BIGI") || kind_is(kind, "BIGINT")) c = uxb_bigi_cmp(ha, hb);
+    else if (kind_is(kind, "BIGF")) c = uxb_bigf_cmp(ha, hb);
+    else if (kind_is(kind, "BIGD")) c = uxb_bigd_cmp(ha, hb);
+    else c = uxb_ball_cmp_mid(ha, hb);
+    return c < 0 ? -1 : (c > 0 ? 1 : 0);
 }
 
 /* Returns -1, 0 or 1; 2 when an operand text is not a valid value of the kind. */
@@ -159,15 +171,10 @@ int __uxb_rt_big_cmp_text(const char* kind, const char* a, const char* b, int pr
     void* ha = __uxb_rt_biginit(kind, a, precision);
     void* hb = ha ? __uxb_rt_biginit(kind, b, precision) : NULL;
     int result = 2;
-    if (hb) {
-        int c;
-        if (kind_is(kind, "BIGI") || kind_is(kind, "BIGINT")) c = uxb_bigi_cmp(ha, hb);
-        else if (kind_is(kind, "BIGF")) c = uxb_bigf_cmp(ha, hb);
-        else if (kind_is(kind, "BIGD")) c = uxb_bigd_cmp(ha, hb);
-        else c = uxb_ball_cmp_mid(ha, hb);
-        result = c < 0 ? -1 : (c > 0 ? 1 : 0);
-    }
+    if (hb) result = big_compare(kind, ha, hb);
     if (hb) __uxb_rt_big_free(kind, hb);
     if (ha) __uxb_rt_big_free(kind, ha);
     return result;
 }
+
+#include "uxb_big_native.inc"
