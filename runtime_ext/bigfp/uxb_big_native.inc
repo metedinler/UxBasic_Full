@@ -5,13 +5,16 @@
 #include <stdatomic.h>
 
 typedef struct BigNative {
-    const char *text;
     void *handle;
     const char *kind;
     int precision;
     struct BigNative *next;
+    char text[];
 } BigNative;
 
+/* A collision only evicts a candidate for reuse. Existing pointers remain valid. */
+enum { NATIVE_RECENT = 4096 };
+static BigNative *recent[NATIVE_RECENT];
 static atomic_flag native_lock = ATOMIC_FLAG_INIT;
 static BigNative **native_table;
 static size_t native_capacity, native_count;
@@ -33,11 +36,12 @@ static void native_shutdown(void) {
         while (p) {
             BigNative *next = p->next;
             __uxb_rt_big_free(p->kind, p->handle);
-            free((void *)p->text);
+
             free(p);
             p = next;
         }
     }
+    memset(recent, 0, sizeof recent);
     free(native_table);
     native_table = NULL;
     native_capacity = native_count = 0;
@@ -85,27 +89,54 @@ static const char *native_kind(const char *kind) {
     return NULL;
 }
 
-/* Takes ownership even if formatting or insertion fails. */
+/* A printed BIGD may hide guard digits. BALL comparison alone only tests
+   midpoints. Verify both the printable representation and the exact value. */
+static int native_equal(BigNative *p, const char *kind, const char *text, int precision, void *handle) {
+    if (!p || p->precision != precision || strcmp(p->kind, kind) || strcmp(p->text, text)) return 0;
+    if (kind_is(kind, "BIGI")) return 1; /* exact canonical decimal */
+    if (kind_is(kind, "BALL")) return uxb_ball_equal_exact(p->handle, handle);
+    if (strpbrk(text, "nN")) return 0; /* NaN and infinity */
+    return big_compare(kind, p->handle, handle) == 0;
+}
+
+/* Takes ownership even on failure or a duplicate value. */
 static const char *native_publish(const char *kind, void *handle, int precision) {
     if (!handle) return NULL;
     const char *text = big_handle_to_heap_text(kind, handle);
-    BigNative *p = text ? malloc(sizeof(*p)) : NULL;
-    if (p) {
-        native_enter();
-        if (native_count < native_capacity || native_grow()) {
-            size_t slot = native_index(text, native_capacity);
-            *p = (BigNative){text, handle, kind, precision, native_table[slot]};
-            native_table[slot] = p;
-            ++native_count;
-            native_leave();
-            return text;
-        }
-        native_leave();
-        free(p);
+    if (!text) {
+        __uxb_rt_big_free(kind, handle);
+        return NULL;
     }
+    size_t n = strlen(text);
+    uint32_t hash = (uint32_t)precision;
+    for (size_t i = 0; i < n; ++i) hash = hash * 16777619u ^ (unsigned char)text[i];
+    size_t key = hash % NATIVE_RECENT;
+    /* Short BIGI values are cheap to reconstruct exactly. A published
+       record needs no separate mpz allocation for these values. */
+    int compact = kind_is(kind, "BIGI") && n <= 18;
+    const char *result = NULL;
+    native_enter();
+    if (native_equal(recent[key], kind, text, precision, handle)) {
+        result = recent[key]->text;
+    } else if (native_count < native_capacity || native_grow()) {
+        BigNative *p = malloc(sizeof(*p) + n + 1);
+        if (p) {
+            size_t slot = native_index(p->text, native_capacity);
+            p->kind = kind;
+            p->precision = precision;
+            p->handle = compact ? NULL : handle;
+            if (!compact) handle = NULL;
+            memcpy(p->text, text, n + 1);
+            p->next = native_table[slot];
+            native_table[slot] = recent[key] = p;
+            ++native_count;
+            result = p->text;
+        }
+    }
+    native_leave();
     free((void *)text);
-    __uxb_rt_big_free(kind, handle);
-    return NULL;
+    if (handle) __uxb_rt_big_free(kind, handle);
+    return result;
 }
 
 const char *__uxb_rt_big_native_init(const char *kind, const char *value, int precision) {
@@ -129,6 +160,8 @@ static int native_pair(NativePair *pair, const char *kind, const char *a, const 
         if (y && y->precision > precision) precision = y->precision;
     }
     pair->precision = big_default_precision(kind, precision);
+    if (x && !x->handle) x = NULL;
+    if (y && !y->handle) y = NULL;
     pair->own_a = !x;
     pair->own_b = !y;
     pair->a = x ? x->handle : __uxb_rt_biginit(kind, a, pair->precision);

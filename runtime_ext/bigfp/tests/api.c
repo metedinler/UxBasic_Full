@@ -31,8 +31,19 @@ static void check_native(void) {
     assert(__uxb_rt_big_native_cmp("BIGD", larger, a, 0) == 2);
     assert(!__uxb_rt_big_native_binop("BIGF", 4, a, "0", 0));
     assert(!__uxb_rt_big_native_binop("BIGF", 6, a, b, 0));
-    for (int i=0; i<1024; ++i)
-        assert(__uxb_rt_big_native_init("BIGI", "42", 0));
+    const char *d1 = __uxb_rt_big_native_init("BIGD", "1.001", 2);
+    const char *d2 = __uxb_rt_big_native_init("BIGD", "1.002", 2);
+    assert(d1 && d2 && !strcmp(d1, d2));
+    assert(__uxb_rt_big_native_cmp("BIGD", d1, d2, 0) == -1);
+    const char *saved = __uxb_rt_big_native_init("BIGI", "42", 0);
+    assert(saved && saved == __uxb_rt_big_native_init("BIGINT", "042", 0));
+    assert(__uxb_rt_big_native_cmp("BIGD", saved, "42", 0) == 2);
+    const char *sum = saved;
+    for (int i=0; i<8192; ++i) {
+        sum = __uxb_rt_big_native_binop("BIGI", 1, sum, "1", 0);
+        assert(sum);
+    }
+    assert(!strcmp(saved, "42") && !strcmp(sum, "8234"));
     assert(__uxb_rt_big_native_cmp("BIGF", larger, "1", 0) == 1);
     assert(!strcmp(__uxb_rt_big_native_binop("BIGF", 3, q, b, 0), "1"));
 }
@@ -93,6 +104,11 @@ int main(void) {
     assert(strstr(buf," +/- 0") != NULL);
     assert(uxb_ball_from_str("4 +/- 1",x));
     uxb_ball_copy(x,y);
+    assert(!uxb_ball_equal_exact(x,y));
+    assert(uxb_ball_equal_exact(x,x));
+    void *z = uxb_ball_init(256);
+    assert(uxb_ball_from_str("4 +/- 2",z) && !uxb_ball_equal_exact(x,z));
+    uxb_ball_free(z);
     uxb_ball_mul(x,y,x);
     uxb_ball_to_str(x,buf,sizeof buf);
     assert(!strcmp(buf,"16 +/- 9"));

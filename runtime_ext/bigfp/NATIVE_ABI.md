@@ -21,3 +21,20 @@ MSYS2 MINGW64 ortamındaki GMP 6.3.0-3 ve MPFR 4.2.2-4 ile sınandı.
 Bağımlılıklar libmpfr-6.dll, libgmp-10.dll, libgcc_s_seh-1.dll ve
 libwinpthread-1.dll ayrıca sağlanmalıdır. Paket yalnız BIGFP kitaplığı
 ve bağlantı dosyasını içerir.
+
+## KAPSAM-088 bellek ölçümü
+
+Aynı tür, hassasiyet ve değerdeki sonuçlar son kullanılan kayıtları paylaşabilir.
+Önbellekteki bir kaydın yerini başka bir kayıt alsa da eski adresler geçerlidir.
+En fazla 18 karakterlik BIGI sonuçlarında yalnız kesin ondalık metin tutulur.
+Bir sonraki işlemde GMP sayısı bu metinden yeniden oluşturulur. Ayrı sonuçlar
+kapanışa kadar tutulduğundan bu değişiklik sabit bellek garantisi vermez.
+
+Linux deposunun kökünde, kitaplıklar derlendikten sonra her ölçümü ayrı süreçte yapın.
+
+```bash
+gcc -O2 -Iruntime_ext/bigfp runtime_ext/bigfp/tests/native_memory.c \
+    -Llinux/out/lib -luxb_bigfp -o /tmp/uxb_big_memory
+LD_LIBRARY_PATH=linux/out/lib /tmp/uxb_big_memory repeated
+LD_LIBRARY_PATH=linux/out/lib /tmp/uxb_big_memory distinct
+```

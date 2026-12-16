@@ -12287,3 +12287,5 @@ tests/big_precision içinde dört program ve karma hassasiyette 1e-90 farkı AST
 
 ### KAPSAM-088 — Büyük sayıların yaşam süresi (açık)
 Atamalarda adresler paylaşıldığı için yerel büyük sayı sonuçları kapanışa kadar tutuluyor. Temizleme kapanışta yapılıyor. Uzun döngülerde canlı olmayan sonuçları daha erken serbest bırakmak için sahiplik takibi gerekiyor.
+
+Kısmi düzeltme ile aynı hassasiyet ve değerdeki değişmez sonuçlar paylaşılabiliyor. BIGD koruma basamakları ile BALL yarıçapı ayrı denetleniyor. Kısa BIGI sonuçları kesin metin olarak saklanıyor. tests/native_memory.c ile BIGFP C arayüzünde 200 bin işlemden oluşan üç koşunun ortanca tepe RSS değeri, aynı sonuçta 30820 KiB'den 896 KiB'ye, farklı sonuçlarda 30940 KiB'den 13792 KiB'ye indi. Her adımda farklı bir sonuç üretilen döngüde bellek büyümesi sürüyor. Kayıt bu nedenle açık. Ölçüm adımları runtime_ext/bigfp/NATIVE_ABI.md dosyasında.

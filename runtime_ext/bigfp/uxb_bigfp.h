@@ -52,6 +52,7 @@ UXB_EXPORT void  uxb_ball_add(void *a, void *b, void *outp);
 UXB_EXPORT void  uxb_ball_sub(void *a, void *b, void *outp);
 UXB_EXPORT void  uxb_ball_mul(void *a, void *b, void *outp);
 UXB_EXPORT void  uxb_ball_div(void *a, void *b, void *outp);
+UXB_EXPORT int   uxb_ball_equal_exact(void *a, void *b);
 UXB_EXPORT int   uxb_ball_cmp_mid(void *a, void *b);
 
 #ifdef __cplusplus

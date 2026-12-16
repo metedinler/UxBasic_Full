@@ -381,3 +381,10 @@ UXB_EXPORT int uxb_ball_cmp_mid(void *a, void *b) {
     if (!a || !b) return 0;
     return mpfr_cmp(((UXB_Ball*)a)->mid, ((UXB_Ball*)b)->mid);
 }
+
+UXB_EXPORT int uxb_ball_equal_exact(void *left, void *right) {
+    UXB_Ball *a = left, *b = right;
+    return a && b && a->precision_bits == b->precision_bits &&
+           mpfr_signbit(a->mid) == mpfr_signbit(b->mid) &&
+           mpfr_equal_p(a->mid, b->mid) && mpfr_equal_p(a->rad, b->rad);
+}
