@@ -4,6 +4,8 @@
 #include <string.h>
 #include <math.h>
 #include <ctype.h>
+#include <limits.h>
+#include <stdint.h>
 
 #ifndef UXD_EXPORT
 #ifdef _WIN32
@@ -19,6 +21,7 @@ typedef struct UXDataset {
     int target_dim;
     double *x;
     double *y;
+    unsigned refs; /* owner plus outstanding batch loaders */
 } UXDataset;
 
 typedef struct UXScaler {
@@ -55,8 +58,11 @@ UXD_EXPORT const char* uxdataset_backend(void) { return "uxdataset.c/std-c"; }
 
 UXD_EXPORT void* uxdataset_create(int rows, int input_dim, int target_dim) {
     if (rows < 0 || input_dim < 0 || target_dim < 0) return NULL;
+    if (input_dim > INT_MAX - target_dim) return NULL;
+    if (rows && (input_dim > INT_MAX / rows || target_dim > INT_MAX / rows)) return NULL;
     UXDataset *d = (UXDataset*)calloc(1, sizeof(UXDataset));
     if (!d) return NULL;
+    d->refs = 1;
     d->rows = rows;
     d->input_dim = input_dim;
     d->target_dim = target_dim;
@@ -68,7 +74,7 @@ UXD_EXPORT void* uxdataset_create(int rows, int input_dim, int target_dim) {
 
 UXD_EXPORT void uxdataset_free(void* ds) {
     UXDataset *d = (UXDataset*)ds;
-    if (!d) return;
+    if (!d || --d->refs) return;
     free(d->x); free(d->y); free(d);
 }
 
@@ -82,52 +88,83 @@ UXD_EXPORT void* uxdataset_clone(void* ds) {
     return o;
 }
 
-static int count_csv_rows(FILE *f, int has_header) {
-    char line[65536]; int n=0;
-    rewind(f);
-    if (has_header) fgets(line, sizeof(line), f);
-    while (fgets(line, sizeof(line), f)) {
-        char *p=line; while (*p && isspace((unsigned char)*p)) p++;
-        if (*p && *p!='#') n++;
+/* A physical row can span several input buffer reads. */
+static int csv_line(FILE *f, char **line, size_t *capacity) {
+    size_t used = 0;
+    int ch;
+    while ((ch = fgetc(f)) != EOF) {
+        if (!ch) return -1;
+        if (used + 1 >= *capacity) {
+            if (*capacity > SIZE_MAX / 2) return -1;
+            size_t cap = *capacity ? *capacity * 2 : 1024;
+            char *buf = (char*)realloc(*line, cap);
+            if (!buf) return -1;
+            *line = buf;
+            *capacity = cap;
+        }
+        (*line)[used++] = (char)ch;
+        if (ch == '\n') break;
     }
-    rewind(f); return n;
+    if (ferror(f)) return -1;
+    if (!used) return 0;
+    (*line)[used] = 0;
+    return 1;
 }
 
-static int parse_line_doubles(char *line, double *vals, int maxvals) {
-    int n=0; char *p=line; char *end=NULL;
-    while (*p && n<maxvals) {
-        while (*p==',' || *p==';' || *p=='\t' || isspace((unsigned char)*p)) p++;
-        if (!*p || *p=='\n' || *p=='\r') break;
-        vals[n]=strtod(p,&end);
-        if (end==p) { vals[n]=NAN; while (*p && *p!=',' && *p!=';' && *p!='\t' && *p!='\n' && *p!='\r') p++; }
-        else p=end;
-        n++;
-        while (*p && *p!=',' && *p!=';' && *p!='\t' && *p!='\n' && *p!='\r') p++;
-    }
-    return n;
+static int csv_data_row(const char *p) {
+    while (isspace((unsigned char)*p)) ++p;
+    return *p && *p != '#';
+}
+
+static double csv_next_number(char **cursor) {
+    char *start = *cursor;
+    if (!start) return NAN;
+    char *sep = strpbrk(start, ",;\t\r\n");
+    *cursor = sep ? sep + 1 : NULL;
+    if (sep) *sep = 0;
+    char *end;
+    double value = strtod(start, &end);
+    if (end == start) return NAN;
+    while (isspace((unsigned char)*end)) ++end;
+    return *end ? NAN : value;
 }
 
 UXD_EXPORT void* uxdataset_load_csv(const char* path, int input_dim, int target_dim, int has_header) {
-    if (!path || input_dim < 0 || target_dim < 0 || input_dim + target_dim <= 0) return NULL;
-    FILE *f=fopen(path,"rb"); if(!f) return NULL;
-    int rows=count_csv_rows(f,has_header);
-    UXDataset *d=(UXDataset*)uxdataset_create(rows,input_dim,target_dim);
-    if(!d){ fclose(f); return NULL; }
-    char line[65536]; int r=0; int total=input_dim+target_dim;
-    double *vals=(double*)calloc((size_t)total,sizeof(double));
-    if(!vals){ fclose(f); uxdataset_free(d); return NULL; }
-    if(has_header) fgets(line,sizeof(line),f);
-    while(r<rows && fgets(line,sizeof(line),f)) {
-        char *p=line; while(*p && isspace((unsigned char)*p)) p++;
-        if(!*p || *p=='#') continue;
-        for(int i=0;i<total;i++) vals[i]=NAN;
-        parse_line_doubles(line, vals, total);
-        for(int c=0;c<input_dim;c++) d->x[uxd_xi(d,r,c)]=vals[c];
-        for(int c=0;c<target_dim;c++) d->y[uxd_yi(d,r,c)]=vals[input_dim+c];
-        r++;
+    if (!path || input_dim < 0 || target_dim < 0 || input_dim > INT_MAX - target_dim ||
+        (!input_dim && !target_dim)) return NULL;
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    char *line = NULL;
+    size_t capacity = 0;
+    int rows = 0, rc, r = 0;
+    UXDataset *d = NULL;
+    if (has_header && csv_line(f, &line, &capacity) < 0) goto fail;
+    while ((rc = csv_line(f, &line, &capacity)) > 0) {
+        if (!csv_data_row(line)) continue;
+        if (rows == INT_MAX) goto fail;
+        ++rows;
     }
-    d->rows=r;
-    free(vals); fclose(f); return d;
+    if (rc < 0 || fseek(f, 0, SEEK_SET)) goto fail;
+    d = (UXDataset*)uxdataset_create(rows, input_dim, target_dim);
+    if (!d) goto fail;
+    if (has_header && csv_line(f, &line, &capacity) < 0) goto fail;
+    while ((rc = csv_line(f, &line, &capacity)) > 0) {
+        if (!csv_data_row(line)) continue;
+        if (r >= rows) goto fail;
+        char *field = line;
+        for (int c = 0; c < input_dim; ++c) d->x[uxd_xi(d,r,c)] = csv_next_number(&field);
+        for (int c = 0; c < target_dim; ++c) d->y[uxd_yi(d,r,c)] = csv_next_number(&field);
+        ++r;
+    }
+    if (rc < 0 || r != rows) goto fail;
+    free(line);
+    fclose(f);
+    return d;
+fail:
+    free(line);
+    fclose(f);
+    uxdataset_free(d);
+    return NULL;
 }
 
 UXD_EXPORT int uxdataset_save_csv(void* ds, const char* path) {
@@ -139,7 +176,8 @@ UXD_EXPORT int uxdataset_save_csv(void* ds, const char* path) {
         for(int c=0;c<d->target_dim;c++) { if(!first) fprintf(f,","); first=0; fprintf(f,"%.17g",d->y[uxd_yi(d,r,c)]); }
         fprintf(f,"\n");
     }
-    fclose(f); return 1;
+    int ok = !ferror(f);
+    return fclose(f) == 0 && ok;
 }
 
 UXD_EXPORT int uxdataset_row_count(void* ds){ UXDataset*d=(UXDataset*)ds; return d?d->rows:0; }
@@ -156,7 +194,7 @@ static void swap_rows(UXDataset*d,int a,int b){ if(a==b)return; for(int c=0;c<d-
 UXD_EXPORT void uxdataset_shuffle(void* ds,unsigned long long seed){ UXDataset*d=(UXDataset*)ds; if(!uxd_good_ds(d))return; if(seed==0) seed=88172645463325252ULL; for(int i=d->rows-1;i>0;i--){ int j=(int)(uxd_rng(&seed)%((unsigned long long)i+1ULL)); swap_rows(d,i,j);} }
 
 static void* split_copy(UXDataset*d,double ratio,unsigned long long seed,int want_train){
-    if(!uxd_good_ds(d))return NULL; if(ratio<0)ratio=0; if(ratio>1)ratio=1;
+    if(!uxd_good_ds(d)||!isfinite(ratio))return NULL; if(ratio<0)ratio=0; if(ratio>1)ratio=1;
     int ntrain=(int)floor((double)d->rows*ratio+0.5); int n=want_train?ntrain:(d->rows-ntrain); int start=want_train?0:ntrain;
     int *idx=(int*)calloc((size_t)d->rows,sizeof(int)); if(!idx)return NULL; for(int i=0;i<d->rows;i++)idx[i]=i;
     if(seed==0)seed=1234567ULL; for(int i=d->rows-1;i>0;i--){ int j=(int)(uxd_rng(&seed)%((unsigned long long)i+1ULL)); int t=idx[i];idx[i]=idx[j];idx[j]=t; }
@@ -176,10 +214,42 @@ UXD_EXPORT void uxdataset_scaler_free(void* sc){ UXScaler*s=(UXScaler*)sc; if(!s
 UXD_EXPORT void uxdataset_scaler_transform(void* sc,void* ds){ UXScaler*s=(UXScaler*)sc; UXDataset*d=(UXDataset*)ds; if(!s||!uxd_good_ds(d))return; int m=s->input_dim<d->input_dim?s->input_dim:d->input_dim; for(int r=0;r<d->rows;r++)for(int c=0;c<m;c++){ double*v=&d->x[uxd_xi(d,r,c)]; if(!isnan(*v))*v=(*v-s->a[c])/s->b[c]; }}
 UXD_EXPORT void uxdataset_scaler_inverse_transform(void* sc,void* ds){ UXScaler*s=(UXScaler*)sc; UXDataset*d=(UXDataset*)ds; if(!s||!uxd_good_ds(d))return; int m=s->input_dim<d->input_dim?s->input_dim:d->input_dim; for(int r=0;r<d->rows;r++)for(int c=0;c<m;c++){ double*v=&d->x[uxd_xi(d,r,c)]; if(!isnan(*v))*v=(*v*s->b[c])+s->a[c]; }}
 
-UXD_EXPORT void* uxdataset_batch_create(void* ds,int batch_size,int shuffle,unsigned long long seed){ UXDataset*d=(UXDataset*)ds; if(!uxd_good_ds(d)||batch_size<1)return NULL; UXBatchLoader*l=(UXBatchLoader*)calloc(1,sizeof(UXBatchLoader)); if(!l)return NULL; l->ds=d; l->batch_size=batch_size; l->shuffle=shuffle; l->seed=seed?seed:987654321ULL; l->indices=(int*)calloc((size_t)d->rows,sizeof(int)); l->bx=(double*)calloc((size_t)batch_size*d->input_dim,sizeof(double)); l->by=(double*)calloc((size_t)batch_size*d->target_dim,sizeof(double)); if(!l->indices||!l->bx||!l->by){uxdataset_batch_free(l);return NULL;} uxdataset_batch_reset(l); return l; }
-UXD_EXPORT void uxdataset_batch_free(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; if(!l)return; free(l->indices);free(l->bx);free(l->by);free(l); }
+UXD_EXPORT void* uxdataset_batch_create(void* ds,int batch_size,int shuffle,unsigned long long seed) {
+    UXDataset *d = (UXDataset*)ds;
+    if (!uxd_good_ds(d) || batch_size < 1 || d->refs == UINT_MAX) return NULL;
+    UXBatchLoader *l = (UXBatchLoader*)calloc(1,sizeof(*l));
+    if (!l) return NULL;
+    ++d->refs;
+    l->ds = d;
+    l->batch_size = batch_size;
+    l->shuffle = shuffle;
+    l->seed = seed ? seed : 987654321ULL;
+    int count = batch_size < d->rows ? batch_size : d->rows;
+    if (count) {
+        l->indices = (int*)calloc((size_t)d->rows,sizeof(int));
+        if (d->input_dim) l->bx = (double*)calloc((size_t)count*d->input_dim,sizeof(double));
+        if (d->target_dim) l->by = (double*)calloc((size_t)count*d->target_dim,sizeof(double));
+        if (!l->indices || (d->input_dim && !l->bx) || (d->target_dim && !l->by)) {
+            uxdataset_batch_free(l);
+            return NULL;
+        }
+    }
+    uxdataset_batch_reset(l);
+    return l;
+}
+
+UXD_EXPORT void uxdataset_batch_free(void* loader) {
+    UXBatchLoader *l = (UXBatchLoader*)loader;
+    if (!l) return;
+    uxdataset_free(l->ds);
+    free(l->indices);
+    free(l->bx);
+    free(l->by);
+    free(l);
+}
+
 UXD_EXPORT void uxdataset_batch_reset(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; if(!l||!l->ds)return; for(int i=0;i<l->ds->rows;i++)l->indices[i]=i; l->pos=0; l->current_rows=0; if(l->shuffle){ unsigned long long s=l->seed; for(int i=l->ds->rows-1;i>0;i--){ int j=(int)(uxd_rng(&s)%((unsigned long long)i+1ULL)); int t=l->indices[i];l->indices[i]=l->indices[j];l->indices[j]=t; } l->seed=s; }}
-UXD_EXPORT int uxdataset_batch_next(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; if(!l||!l->ds||l->pos>=l->ds->rows)return 0; int n=l->batch_size; if(l->pos+n>l->ds->rows)n=l->ds->rows-l->pos; l->current_rows=n; for(int br=0;br<n;br++){ int sr=l->indices[l->pos+br]; for(int c=0;c<l->ds->input_dim;c++)l->bx[br*l->ds->input_dim+c]=l->ds->x[uxd_xi(l->ds,sr,c)]; for(int c=0;c<l->ds->target_dim;c++)l->by[br*l->ds->target_dim+c]=l->ds->y[uxd_yi(l->ds,sr,c)]; } l->pos+=n; return 1; }
+UXD_EXPORT int uxdataset_batch_next(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; if(!l||!l->ds||l->pos>=l->ds->rows)return 0; int n=l->batch_size; if(n>l->ds->rows-l->pos)n=l->ds->rows-l->pos; l->current_rows=n; for(int br=0;br<n;br++){ int sr=l->indices[l->pos+br]; for(int c=0;c<l->ds->input_dim;c++)l->bx[br*l->ds->input_dim+c]=l->ds->x[uxd_xi(l->ds,sr,c)]; for(int c=0;c<l->ds->target_dim;c++)l->by[br*l->ds->target_dim+c]=l->ds->y[uxd_yi(l->ds,sr,c)]; } l->pos+=n; return 1; }
 UXD_EXPORT int uxdataset_batch_rows(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; return l?l->current_rows:0; }
 UXD_EXPORT double* uxdataset_batch_x_ptr(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; return l?l->bx:NULL; }
 UXD_EXPORT double* uxdataset_batch_y_ptr(void* loader){ UXBatchLoader*l=(UXBatchLoader*)loader; return l?l->by:NULL; }

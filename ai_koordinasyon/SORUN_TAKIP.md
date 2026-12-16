@@ -11936,3 +11936,25 @@ doğrulandı. 300 kenarın CSV gidiş dönüşü AST ve MIR'de geçti.
 KAPSAM-007 açık. uxgraph yerleşik C yolu 30/30, AST ve MIR için
 30 sarmalayıcı çağrıldı. Harici igraph sınanmadı. AST varsayılan
 REPORT_ONLY kipinde çalıştı. Linux ctypes kapsamı 384/846 oldu.
+
+### KAPSAM-051 — uxdataset CSV sütunlarının kayması (çözüldü)
+
+Sayısal CSV okuyucusu ardışık ayraçları tek ayraç sayıyordu. 1,,10
+örneğinde ikinci alan artık NaN, hedef 10. Virgül, noktalı virgül ve
+sekme sınandı. 65536 baytı aşan satır bölünmüyor. Yazma ve kapanış
+hataları çağırana dönüyor. Tırnaklı genel CSV desteği kapsam dışı.
+
+### KAPSAM-052 — uxdataset okuyucu ömrü ve boyut taşması (çözüldü)
+
+Her batch okuyucusu veri kümesinin bir başvurusunu tutuyor. Free
+çağrısından sonra iki okuyucunun sırayla çalışması ASan ve UBSan ile
+sınandı. Geçersiz boyut çarpımları reddediliyor. Batch için en fazla
+mevcut satır sayısı kadar yer ayrılıyor. NaN bölme oranı reddediliyor.
+
+    gcc -fsanitize=address,undefined -no-pie tests/dataset_wrappers/lifetime.c runtime_ext/uxdataset/uxdataset.c -lm -o /tmp/uxd-life
+    /tmp/uxd-life
+    python3 tests/dataset_wrappers/check.py linux/run_uxb.sh
+
+KAPSAM-007 açık. uxdataset 34/34 C işlevi ve 34 uXBasic sarmalayıcısı
+AST ve MIR üzerinden sınandı. Linux ctypes çağrı kapsamı 415/846.
+AST çalıştırması varsayılan REPORT_ONLY kipinde yapıldı.

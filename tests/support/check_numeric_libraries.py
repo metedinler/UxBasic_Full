@@ -189,3 +189,5 @@ if __name__ == "__main__":
     check_matrix(direct)
     from check_uxgraph import check_graph
     check_graph(direct)
+    from check_uxdataset import check_dataset
+    check_dataset(direct)
