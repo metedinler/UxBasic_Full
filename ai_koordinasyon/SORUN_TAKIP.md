@@ -24,9 +24,9 @@ testler eklendi. linux/test_slot_contract.sh iki yorumlayıcıda tanıyı ve
 hata sayısını kontrol eder. Aynı numaranın birden fazla kez yazılması,
 aynı hedefin farklı numaralara bağlanmasından ayrıdır.
 
-KAPSAM-010 açık. Olayın yuvadan tamamen çıkarılması ile OFF durumunda
-kaydın korunması ayrı davranışlardır. Dinamik çıkarma, yeniden bağlama ve
-bloklar arası etkinlik durumları henüz tam doğrulanmadı. EVENT adı ve yuva
+KAPSAM-010 güncel karar uyarınca kapandı. OFF kaydı korur, ON aynı kaydı
+etkinleştirir. Yuvayı değiştirmek için aynı numaraya yeniden atama kullanılır.
+Ayrı silme komutu ertelendi. EVENT adı ve yuva
 numarası görev örneği kimliğinden ayrıdır. TASK ve TASKGROUP yaşam döngüsü,
 THREAD ve PARALEL yürütmesi, görev PIPE ve boru operatörü ayrı sınanmalı.
 
@@ -76,8 +76,7 @@ MIR yorumlayıcısı yüklü yerel çalışma zamanına da etkinlik durumunu ile
 tests/r2_call_context/slot_toggle, slot_toggle_alias, slot_toggle_rebind
 sırasıyla olay adını, yuva adını ve numarasını, yeniden bağlama sonrasında
 etkinleştirmeyi kapsar. Kayıt bulunmadığında ve numara aralık dışındayken
-tanı ON veya OFF adını gösterir. Dinamik kayıt kaldırma, yordamlar arası
-erişim ve birden çok yuvanın aynı hedefte bağımsız durumu hâlâ açık.
+tanı ON veya OFF adını gösterir. Yordamlar arası erişim açık. Bağımsız yuvalar KAPSAM-008 içinde doğrulandı.
 
 ## S-396 ve KAPSAM-005 — statik SLOT çözümleme
 
@@ -105,8 +104,7 @@ bağda aynı gövdenin tekrar üretilmesi kod boyutunu büyütebilir.
 Birden fazla görünür bağ varken yalnız EVENT adı ile tetikleme veya
 açma/kapama belirsizdir. Yuva numarası ya da takma adı kullanılmalıdır.
 Aynı numaranın üstüne yazma ve UXB_SLOT_REPLACED uyarısı korunur.
-Yordam sınırı aşan çözümleme, dinamik ID, KAPSAM-010 kapsamında kaydı
-silme ve diğer görev türleri bu düzeltmenin kapsamı dışındadır.
+Yordam sınırı aşan çözümleme, dinamik ID ve diğer görev türleri bu düzeltmenin kapsamı dışındadır.
 
 tests/r2_call_context/slot_independent ve slot_independent_replace
 AST/MIR/JS/WASM ve Wine altında AST-x64/MIR-x64 ile doğrulandı.
@@ -11541,3 +11539,17 @@ run_six_engine_parity.py yorumlayıcıların program çıktısını ayrı dosyad
 31/31 (beklenen ret dahil), sürüm JSON ve proje paketleri motor başına
 45/45 ve 30/30. Wine altında Windows x64 EVENT 46 ve sınır 16 denetimi geçti.
 Windows ana makinesinde çalışan yorumlayıcı bu turda sınanmadı.
+
+## KAPSAM-018 — yeniden bağlamada eski geri çağrı (düzeltildi)
+
+Yeni kayıt eski callback ve user_data alanlarını taşıyordu. Eski kitaplıkla
+native/uxb_runtime/tests/slot_rebind.cpp ilk yeniden atamada başarısız oldu.
+Başarılı register/bind artık temiz kaydı kilit altında yerleştirir. Geçersiz
+girdi önceki kaydı bozmaz. Yeni kayıt için callback yeniden atanır. OFF/ON
+aynı callback'i korur. Önceden yürütülmeye başlamış çağrılar iptal edilmez.
+AST'de hatayla biten yerel callback'in gövdesi ikinci kez çalıştırılmaz.
+tests/slot_contract/failed_event.uxb ASSERT öncesi tek satır üretir.
+
+Linux libuxb_runtime.so, Wine altında uxb_runtime.dll ve Ranix QEMU üzerinde
+0–255 yeniden bağlama testi geçti. Çalışma zamanının Linux SHELL yolu henüz
+zaman aşımı sözleşmesini karşılamadığından SHELL yorumlayıcı yolunu kullanır.

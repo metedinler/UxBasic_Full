@@ -1,6 +1,7 @@
 #include "uxb_runtime_state.h"
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace uxb {
 
@@ -45,12 +46,15 @@ bool RuntimeState::register_task(int slot_id, int task_type, const char* name) {
     if (!valid_slot(slot_id)) { last_error_ = "slot id must be in range 0..255"; return false; }
     if (!valid_type(task_type)) { last_error_ = "invalid task type"; return false; }
     if (name == nullptr || *name == '\0') { last_error_ = "task name is empty"; return false; }
-    TaskRecord& task = tasks_[slot_id];
-    task.defined = true;
-    task.active = true;
-    task.slot_id = slot_id;
-    task.task_type = task_type;
-    task.name = name;
+    // Registration replaces the entire binding, including its callback and context.
+    // Build first so a failed allocation cannot partially overwrite a live slot.
+    TaskRecord replacement;
+    replacement.defined = true;
+    replacement.active = true;
+    replacement.slot_id = slot_id;
+    replacement.task_type = task_type;
+    replacement.name = name;
+    tasks_[slot_id] = std::move(replacement);
     last_error_.clear();
     return true;
 }
