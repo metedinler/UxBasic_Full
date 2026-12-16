@@ -1,5 +1,25 @@
 # uXBasic Sorun Takip Defteri
 
+## S-108 ve S-037 — Hamle-3 çağrı zinciri
+
+Eski hamle3_chain_mir_x64 örneği nesneleri oluşturmuyor, parametresiz
+metoda argüman gönderiyor ve nesne referanslarını doğrudan yazdırıyordu.
+Güncel örnek NEW ve METHOD kullanıyor. Beş zincirin sırasıyla 11, 23,
+11, 37, 1123 üretmesi gerekiyor. Son çağrıda iç ve dış alıcılar farklı.
+Kaynak listesi yorumlama adımını, R2 listesi tam çıktı denetimini içeriyor.
+AST-x64 çağrı sonucunun sınıfını alan çözümleme sırasında buluyor,
+adresi hesaplarken çağrıyı bir kez yürütüp NULL denetimi yapıyor.
+Altı motorun beşi eski kodla geçiyordu. Düzeltilen AST-x64 de
+MinGW-w64 ve Wine ile doğrulandı.
+
+### Açık bulgu — sınıf alanlarının ortak referans üzerinden güncellenmesi
+
+ai_koordinasyon/repro/nested_class_alias.uxb iki farklı yoldan aynı
+Leaf nesnesine erişiyor. Beklenen 19, 23, 23, 23. AST ve MIR çıktısı
+0, 0, 19, 4. Alana yazma ve okuma yolları sınıf referansları ile satır
+içi TYPE alanlarını ayırmalı. Yalnız hedefi geçici bir değişkene alan
+deneme doğrudan okumayı düzeltmediği için yayımlanmadı. Hamle-3
+başarısı bu ayrı sorunu kapatmıyor.
 ## S-101 — AST-x64 dizi sınırları
 
 AST-x64 parametreyi bildirimin adıyla aramadan önce geçerli yordamda
