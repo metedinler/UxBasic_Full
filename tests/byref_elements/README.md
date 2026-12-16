@@ -1,0 +1,22 @@
+# Dizi elemanlarının BYREF aktarımı
+
+KAPSAM-027 ve B1M için örnekler. B1M, dizi elemanı gibi bir bileşik
+argümanın değerini çağrıdan önce alır ve sonucu dönüşte geri yazar.
+Düz değişkenlerin ortak adres davranışı için `tests/byref_visibility` kullanılır.
+
+- `once` ve `method_once` sayaçla indisin bir kez hesaplandığını, doğru
+  elemanın güncellendiğini ve komşuların korunduğunu sınar.
+- `method_repeat` aynı elemanı iki parametreye geçirir. İlk parametre 3,
+  ikincisi 4 olur. Metot 3 döndürür. Sıralı geri yazma sonunda eleman 4 olur.
+- `local_array` yerel dizinin sıfırdan farklı alt sınırını sınar.
+- `forward_array` bir dizi parametresinin F64 elemanını başka rutine geçirir.
+- `single` F32 hücrelerinin ve bağımsız F32 değişkenin güncellenmesini sınar.
+
+Linux deposunda derlenmiş uxb, WABT ve Node.js ile çalıştırma
+
+```sh
+python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh \
+  --suite tests/byref_elements --out "$(mktemp -d)/results" --engines AST MIR JS WASM
+```
+
+Windows için derleyici yolunu değiştirin ve motorlara AST-x64 MIR-x64 ekleyin.

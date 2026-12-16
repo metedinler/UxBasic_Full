@@ -11680,3 +11680,31 @@ tests/byref_contract/byref_metot.uxb satır 37, s.Ekle(a(2)) için
 AST-x64 yalnız düz değişken kabul ediyor. İndisin bir kez hesaplanması,
 eleman adresinin doğru genişlik ve alt sınırla iletilmesi gerekiyor.
 F32, kullanıcı STRING ve TYPE BYREF desteği de henüz tam değil.
+
+### KAPSAM-027 — Tek boyutlu sayısal dizi elemanları (bildirilen vaka düzeltildi)
+
+AST-x64 artık byref_metot.uxb satır 37 ve byref_wasm.uxb örneklerini
+çalıştırıyor. Eski testlerin beklenen çıktıları korundu, motor listelerine
+AST-x64 eklendi. tests/byref_elements altında altı örnek AST, MIR, JS,
+WASM ve Wine üzerinde iki Windows x64 yolunda 36/36 geçti. Alt sınır,
+yerel dizi, parametre dizisi ve yan etkili indis sınandı. Sınır dışı indis
+AST-x64 üzerinde kod 1 ile durdu. Çok boyutlu diziler, çağrı sırasında
+REDIM ile değişen dizi depolaması, kullanıcı STRING ve TYPE parametreleri
+bu doğrulamanın dışında.
+
+## KAPSAM-028 — F32 BYREF bellek genişliği (düzeltildi)
+
+AST-x64 dört baytlık yerel yuvaya sekiz baytlık adres yazıyordu.
+MIR-x64 ise dizi elemanının geçici kopyasını F64 olarak sakladığından
+F32 yazma işlemi geri dönüşte kayboluyordu. Adres için sekiz, F32 hücresi
+için dört bayt kullanılıyor. single.uxb komşu elemanları ve bağımsız F32
+değişkenini doğruluyor. S-502 ve S-503 için PowerShell koşucusundaki
+beklenen çıktılar ortak koşucuya aktarıldı. İki test altı motorda 12/12 geçti.
+
+## KAPSAM-029 — Metotta tekrarlı BYREF dizi elemanı (düzeltildi)
+
+B1M sözleşmesi (doc/tasarim/UXB_TIP_P2_P6_TASARIM_VE_UYGULAMA_PLANI_20261118.md)
+bileşik argümanlara değer-sonuç uygular. AST-x64 ilk denemede aynı adresi
+iki parametreye geçirince method_repeat 6 ve 6 yazıyordu. Çağrı çerçevesinde
+her argüman için değer ve adres saklanıyor. Normal dönüşte sonuçlar sırayla
+yazılıyor. Altı motor 3 ve 4 verdi. Düz değişkenlerde adres paylaşımı sürüyor.

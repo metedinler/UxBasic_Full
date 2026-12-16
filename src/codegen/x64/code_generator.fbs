@@ -5170,13 +5170,13 @@ Private Function GenerateRoutineCore(ByRef ps As ParseState, ByVal nodeIdx As In
     End If
 
     X64EmitLabel cg, cg.currentEpilogLabel
-    ' B2: BYREF skaler parametrelerin son degerleri cagiranin okuyacagi hucrelere (rax/xmm0 korunur, r10 gecici)
+    ' S-227: publish only compiler-generated record outputs.
     If routineKindUpperId = UXB_AST_KIND_SUB_STMT Or routineKindUpperId = UXB_AST_KIND_FUNCTION_STMT Then
         Dim brPos As Integer = 0
         Dim brCh As Integer = ps.ast.nodes(nodeIdx).firstChild
         Do While brCh <> -1
             If ps.ast.nodes(brCh).kindId = UXB_AST_KIND_PARAM_DECL Then
-                If X64ByRefScalarKind(ps, brCh) <> 0 Then
+                If X64ByRefIsCompilerOutParam(ps, brCh) <> 0 AndAlso X64ByRefScalarKind(ps, brCh) <> 0 Then
                     Dim brOff As Integer, brSlots As Integer
                     If X64TryFindLocalInfo(cg, Trim(ps.ast.nodes(brCh).value), brOff, brSlots) <> 0 Then
                         Dim brCell As String = X64EnsureGlobalSymbol(cg, X64ByRefCellSymbol(nodeIdx, brPos), 1, 8)
@@ -8859,6 +8859,8 @@ Private Function X64EmitRoutineArgToRax(ByRef ps As ParseState, ByVal argNode As
     Return X64SyncEmitArgument(ps, argNode, cg, 0, errText, textOffset)
 End Function
 
+#include once "helpers/x64_byref_elements.bi"
+
 Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef calleeName As String, ByVal argCount As Integer, ByVal methodPrependReceiver As Integer, ByRef methodReceiverOwner As String, ByRef methodReceiverType As String, ByRef methodName As String, ByVal methodVirtualSlot As Integer, ByVal methodReceiverNodeIdx As Integer, ByRef errText As String, ByVal argNodeOffset As Integer) As Integer
     Dim expectedArgCount As Integer
     Dim calleeIsFunction As Integer
@@ -8900,12 +8902,29 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
     savedRspOffset = 32 + (stackArgCount * 8) + (regSpillSlots * 8)
     ' TUR7: reserve descriptor scratch only for array arguments. Scalar-only
     ' calls retain their previous frame size, unlike 24 * every argument.
+    ' The hidden receiver takes a Win64 register but is not a PARAM_DECL.
+    Dim byRefRoutine As Integer = -1
+    If argCount > 0 Then byRefRoutine = X64ByRefFindRoutineNode(ps, calleeName)
+    Dim elementOffset(Any) As Integer
+    Dim elementStores As String = ""
     Dim arrayDescOffset(Any) As Integer
     Dim arrayDescBytes As Integer = 0
     If argCount > 0 Then
         ReDim arrayDescOffset(0 To argCount - 1)
+        ReDim elementOffset(0 To argCount - 1)
         For ai As Integer = 0 To argCount - 1
             arrayDescOffset(ai) = -1
+            If X64RoutineParamByRefKind(ps, byRefRoutine, ai) = 1 Then
+                Dim candidate As Integer = X64ChildAt(ps, nodeIdx, ai + argNodeOffset)
+                If candidate >= 0 Then
+                    Select Case ps.ast.nodes(candidate).kindNormalizedId
+                    Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER
+                    Case Else
+                        elementOffset(ai) = savedRspOffset + 8 + arrayDescBytes
+                        arrayDescBytes += 16
+                    End Select
+                End If
+            End If
             Dim atype As String
             If X64TryGetRoutineParamType(cg, calleeName, ai + methodPrependReceiver, atype) <> 0 Then
                 If Right(X64Upper(Trim(atype)), 2) = "[]" Then
@@ -8937,9 +8956,6 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
     End If
 
     Dim i As Integer
-    ' The hidden receiver takes a Win64 register but is not a PARAM_DECL.
-    Dim byRefRoutine As Integer = -1
-    If argCount > 0 Then byRefRoutine = X64ByRefFindRoutineNode(ps, calleeName)
     For i = 0 To argCount - 1
         Dim argNode As Integer
         argNode = X64ChildAt(ps, nodeIdx, i + argNodeOffset)
@@ -8952,7 +8968,13 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
         argFloatKind = 0
         If X64TryGetRoutineParamType(cg, calleeName, dstIndex, argType) <> 0 Then argFloatKind = X64TypeToFloatKind(argType)
         Dim byRefKind As Integer = X64RoutineParamByRefKind(ps, byRefRoutine, i)
-        If byRefKind = 1 Then argFloatKind = 0
+        If byRefKind = 1 Then
+            argFloatKind = 0
+            If X64EmitByRefArgumentAddress(ps, argNode, cg, errText) = 0 Then Return 0
+            If elementOffset(i) <> 0 Then
+                If X64StageByRefElement(cg, elementOffset(i), argType, elementStores, errText) = 0 Then Return 0
+            End If
+        End If
         If dstIndex < 4 Then
             Dim spillOffset As Integer
             spillOffset = 32 + (stackArgCount * 8) + (dstIndex * 8)
@@ -8965,13 +8987,7 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
                     X64EmitText cg, "    movsd [rsp + " & X64ToStr(spillOffset) & "], xmm0"
                 End If
             Else
-                If byRefKind = 1 Then
-                    If ps.ast.nodes(argNode).kindId <> UXB_AST_KIND_IDENTIFIER AndAlso ps.ast.nodes(argNode).kindId <> UXB_AST_KIND_LONG_IDENTIFIER Then
-                        errText = "legacy AST-x64: BYREF argumani duz degisken olmali -- satir " & LTrim(Str(ps.ast.nodes(argNode).lineNo))
-                        Return 0
-                    End If
-                    If X64EmitAddrOfVar(cg, Trim(ps.ast.nodes(argNode).value), errText) = 0 Then Return 0
-                Else
+                If byRefKind <> 1 Then
                     If X64EmitRoutineArgToRax(ps, argNode, cg, argType, errText, arrayDescOffset(i)) = 0 Then Return 0
                 End If
                 X64EmitText cg, "    mov [rsp + " & X64ToStr(spillOffset) & "], rax"
@@ -8988,13 +9004,7 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
                     X64EmitText cg, "    movsd [rsp + " & X64ToStr(stackOffset) & "], xmm0"
                 End If
             Else
-                If byRefKind = 1 Then
-                    If ps.ast.nodes(argNode).kindId <> UXB_AST_KIND_IDENTIFIER AndAlso ps.ast.nodes(argNode).kindId <> UXB_AST_KIND_LONG_IDENTIFIER Then
-                        errText = "legacy AST-x64: BYREF argumani duz degisken olmali -- satir " & LTrim(Str(ps.ast.nodes(argNode).lineNo))
-                        Return 0
-                    End If
-                    If X64EmitAddrOfVar(cg, Trim(ps.ast.nodes(argNode).value), errText) = 0 Then Return 0
-                Else
+                If byRefKind <> 1 Then
                     If X64EmitRoutineArgToRax(ps, argNode, cg, argType, errText, arrayDescOffset(i)) = 0 Then Return 0
                 End If
                 X64EmitText cg, "    mov [rsp + " & X64ToStr(stackOffset) & "], rax"
@@ -9102,6 +9112,7 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
             X64EmitText cg, "    test r11, r11"
             X64EmitText cg, "    jz " & vcallNullSlotLbl
             X64EmitText cg, "    call r11"
+            X64CommitByRefElements cg, elementStores
             X64EmitText cg, "    jmp " & vcallAfterLbl
             X64EmitLabel cg, vcallNullObjLbl
             X64EmitText cg, "    xor rax, rax"
@@ -9118,16 +9129,14 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
     End If
 
     X64EmitText cg, "    call " & calleeName
+    X64CommitByRefElements cg, elementStores
     X64EmitText cg, "    mov rsp, [rsp + " & X64ToStr(savedRspOffset) & "]"
     Return 1
 End Function
 
 ' ---------------------------------------------------------------------------
-' B2 (2026-11-19, S-167-L kapandi): legacy AST-x64 BYREF skaler parametre = deger-sonuc (B1/B4 ile ayni anlam).
-' Cagri: arguman degeri gecer (degisiklik yok). Callee epilogu: BYREF parametrenin son degeri rutin+konum basina tek
-' global hucreye (__UXB_BYREF_R<dugum>_<konum>, 8 bayt) yazilir. Cagiran donuste (istisna yoksa) hucreyi argumana yazar.
-' Hucre donusten hemen sonra okunur: ozyineleme guvenli. Kapsam: SUB/FUNCTION, tamsayi/BOOLEAN/F64, duz degisken argumani;
-' sabit/ifade argumani gecici sayilir (diger motorlarla ayni). Dizi elemani/alan argumani ve metot/F32/STRING BYREF: acik tani.
+' S-167: user BYREF parameters receive storage addresses. Only generated
+' record-return outputs need the legacy value-result cell and writeback.
 Private Function X64ByRefIsCompilerOutParam(ByRef ps As ParseState, ByVal paramNode As Integer) As Integer
     If paramNode < 0 Then Return 0
     Return IIf(Left(X64Upper(Trim(ps.ast.nodes(paramNode).value)), 8) = "_UXB_RR_", 1, 0)
@@ -9139,14 +9148,9 @@ Private Function X64ByRefScalarKind(ByRef ps As ParseState, ByVal paramNode As I
     Select Case X64Upper(Trim(X64ExtractParamType(ps, paramNode)))
     Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "BOOLEAN", "BOOL", "BYTE", "UBYTE", "SHORT", "USHORT", "INTEGER", "UINTEGER", "LONG", "ULONG", "LONGINT", "ULONGINT"
         Return 1
-    Case "F64", "DOUBLE"
+    Case "F32", "SINGLE", "F64", "DOUBLE"
         Return 2
     Case "STRING"
-        ' Eski AST-x64 BYREF'i deger-sonuc (kopyala/geri-yaz) ile uygular; dil kurali (S-167) GERCEK takma addir. Kullanici
-        ' BYREF'inde bu fark (cagri sirasinda asil degiskeni baska yoldan okuma) sessiz sapma olurdu -> yalniz S-227'nin
-        ' derleyici uretimi cikis parametreleri (_UXB_RR_*) kabul edilir: geri-donuste bir kez yazilan, cagrilan tarafindan
-        ' okunmayan saf ciktilarda deger-sonuc ve takma ad ayni sonucu verir. Hucre geri-donus anindaki metin isaretcisini
-        ' tasir; cagiran __uxb_rt_str_store ile kendi kopyasini alir, cagri metinleri birakilmadan ONCE (phase 1).
         If X64ByRefIsCompilerOutParam(ps, paramNode) <> 0 Then Return 3
     End Select
     Return 0
@@ -11356,7 +11360,7 @@ Private Function GenerateX64Code(ByRef ps As ParseState, ByRef outputText As Str
         Case UXB_AST_KIND_SUB_STMT, UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_CLASS_METHOD_DECL
             If X64ByRefScalarKind(ps, byRefScanIdx) <> 0 Then Continue For
         End Select
-        errText = "legacy AST-x64: BYREF parametre desteklenmiyor (S-167-L kalan kisim: F32, STRING ve TYPE BYREF; SUB/FUNCTION/METHOD tamsayi/BOOLEAN/F64 desteklenir; MIR tabanli native x64 destekler: `uxb bld` varsayilan motoru) -- " & Trim(ps.ast.nodes(byRefOwner).value) & "." & Trim(ps.ast.nodes(byRefScanIdx).value) & " satir " & LTrim(Str(ps.ast.nodes(byRefScanIdx).lineNo))
+        errText = "legacy AST-x64: BYREF parametre desteklenmiyor (S-167-L kalan kisim: STRING ve TYPE BYREF; SUB/FUNCTION/METHOD tamsayi/BOOLEAN/F32/F64 desteklenir; MIR tabanli native x64 destekler: `uxb bld` varsayilan motoru) -- " & Trim(ps.ast.nodes(byRefOwner).value) & "." & Trim(ps.ast.nodes(byRefScanIdx).value) & " satir " & LTrim(Str(ps.ast.nodes(byRefScanIdx).lineNo))
         Return 0
     Next byRefScanIdx
 
