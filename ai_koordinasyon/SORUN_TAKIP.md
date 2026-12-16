@@ -12128,3 +12128,28 @@ AST/MIR/JS/WASM 100/100, iki x64 yolu 50/50. x64 denetiminde asm
 çıktıları NASM ve MinGW ile derlenip Wine altında çalıştırıldı.
 Linux genel 725/725, ELF 31/31, xtestx R2, sürüm ve proje sırasıyla
 38/38, 45/45, 30/30 (AST ve MIR). Bu sonuçlar tüm test arşivini kapsamaz.
+
+### KAPSAM-067 — ANY bildirimi ve IEEE tanısı (çözüldü)
+
+20261124 birleşik dil sözleşmesindeki DIM x AS ANY artık ayrıştırılır.
+Mevcut TYPE_ANY kullanılır. VARIANT ve örtük dönüşümler reddedilir.
+ISINF(ANY) artık bilinmeyen tür hatası yerine beklenen anlamsal
+operand tanısını verir. NONE atamasından sonra ISANY sonucu 0.
+any_binding 36/36, p1b_ieee_provider_guard 24/24, tip_p1 150/150,
+tip_p6 107/107. Paketlerin seçtiği AST, MIR, JS, WASM ve Wine üzerinde
+iki Windows x64 yolunun toplamıdır. Linux genel 725/725, ELF 31/31.
+
+### KAPSAM-068 — ANY dinamik değer taşıma (açık)
+
+ANY(42), tür etiketiyle saklama ve kontrollü geri alma, kopyalama
+ve serbest bırakma davranışı ayrıca uygulanıp sınanmalı.
+
+### KAPSAM-069 — MIR-x64 sınıf sınaması (açık)
+
+tip_p6_ad_20261122/p6_istype_sinif ek denemesinde INSTANCEOF
+çağrısı çözülemiyor. Alt sınıf ve üst sınıf eşleşmeleri sınanmalı.
+
+### KAPSAM-070 — AST-x64 koleksiyonlar (açık)
+
+tip_p6_ad_20261122/p6_kurucu ek denemesinde DICT_NEW, dictget,
+SET_NEW ve setlen çözülemiyor. Bu iki ek deneme 317 kontrole dahil değil.

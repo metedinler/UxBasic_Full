@@ -35,3 +35,12 @@ Current suite:23programs/138enginecells. Added six actually observed ULP witness
 V2 `e2db7176...` ile ilk23program/138hücre:113PASS25FAIL. Hamkanıt `build/tip_p1_integration_e2db_20261118/summary.json`. Yukarıdaki HAZIRLANDI etiketi tarihsel hazırlık durumudur; son ölçüm onu günceller. ANY ve VARIANT bildirimleri bu adayda bilinmeyen tip olarak parserda reddedilir; onların iki testi artık yalnız tip kullanılabilirliği reddidir, predicate operand kapısı kanıtı değildir. Geçersiz U8/U16/U32/U64 değişken adları düzeltildi; çıktı beklentisi değişmedi. Orijinaller tests/tip_p0_p1_20261118/historical altında korunur. GenişI64/U64 WASM önkoşulu S085 nedeniyle ayrıca açık, bu testin başarısızlığı saklanmaz.
 
 24.program `float_power_and_virtual_return`: değişkenF64 üslerinde negatif/kesirli üs ve negatif taban; virtualF64metot NaN dönüşü. Yeni toplam24program/144hücre. Girdiler sonraki adayda ölçülecek; V2sonucuna eklenmez.
+
+## KAPSAM-067 güncellemesi
+
+P6 adlandırması ve 24 Kasım dil sözleşmesindeki `DIM x AS ANY`
+bildirimi uygulanınca `ret_provider_any` yeniden ISINF operand denetimine
+ulaşır. Bu yüzden güncel cases.json yalnız ISINF tür tanısını kabul eder.
+`ret_provider_variant` ise P6 gereği hâlâ ayrıştırıcıda reddedilir.
+PROVENANCE.json ilk teslimin tarihsel kaydıdır. Yeni testler
+`tests/any_binding` ve `tests/p1b_ieee_provider_guard` altındadır.
