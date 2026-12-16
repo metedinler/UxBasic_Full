@@ -1,0 +1,87 @@
+#ifndef UXB_INTERP_QUAD_FBS
+#define UXB_INTERP_QUAD_FBS
+#include once "../../mir/mir_opcode_id.fbs"
+
+' The existing pointer ABI takes 16-byte payloads. Keep 36 significant
+' digits between operations so binary128 values round-trip without F64.
+Type UXBQuadParse As Sub Cdecl(ByVal s As ZString Ptr, ByVal dst As Any Ptr)
+Type UXBQuadFormat As Sub Cdecl(ByVal src As Any Ptr, ByVal dst As ZString Ptr, ByVal cap As Long)
+Type UXBQuadBinary As Sub Cdecl(ByVal a As Any Ptr, ByVal b As Any Ptr, ByVal dst As Any Ptr)
+Type UXBQuadCompare As Function Cdecl(ByVal a As Any Ptr, ByVal b As Any Ptr) As Long
+Private Dim Shared quadParse As UXBQuadParse, quadFormat As UXBQuadFormat
+Private Dim Shared quadAdd As UXBQuadBinary, quadSub As UXBQuadBinary
+Private Dim Shared quadMul As UXBQuadBinary, quadDiv As UXBQuadBinary
+Private Dim Shared quadCompare As UXBQuadCompare
+
+Private Function UXBQuadReady() As Integer
+    Static modulePtr As Any Ptr
+    If modulePtr = 0 Then
+#ifdef __FB_WIN32__
+        modulePtr = DyLibLoad("uxb_fp128.dll")
+#else
+        modulePtr = DyLibLoad("libuxb_fp128.so")
+#endif
+        If modulePtr = 0 Then Return 0
+        quadParse = DyLibSymbol(modulePtr, "uxb_f128_from_str")
+        quadFormat = DyLibSymbol(modulePtr, "uxb_f128_to_str")
+        quadAdd = DyLibSymbol(modulePtr, "uxb_f128_add")
+        quadSub = DyLibSymbol(modulePtr, "uxb_f128_sub")
+        quadMul = DyLibSymbol(modulePtr, "uxb_f128_mul")
+        quadDiv = DyLibSymbol(modulePtr, "uxb_f128_div")
+        quadCompare = DyLibSymbol(modulePtr, "uxb_f128_cmp")
+    End If
+    Return quadParse <> 0 And quadFormat <> 0 And quadAdd <> 0 And quadSub <> 0 And quadMul <> 0 And quadDiv <> 0 And quadCompare <> 0
+End Function
+
+Private Function UXBQuadResult(ByVal dataPtr As Any Ptr) As UXBInterpValue
+    Dim buf As ZString * 96
+    quadFormat(dataPtr, @buf, SizeOf(buf))
+    Dim result As UXBInterpValue = UXBInterpValueFloat(Val(buf))
+    result.kind = UXB_VAL_F128
+    result.typeName = "F128"
+    result.stringValue = buf
+    Return result
+End Function
+
+Private Function UXBQuadFromText(ByVal s As String) As UXBInterpValue
+    If UXBQuadReady() = 0 Then Return UXBInterpValueError(22, "F128 runtime unavailable")
+    Dim raw(0 To 15) As UByte
+    If InStr(s,"D") Or InStr(s,"d") Then
+        For i As Integer = 0 To Len(s)-1
+            If s[i]=68 Or s[i]=100 Then s[i]=101
+        Next
+    End If
+    quadParse(StrPtr(s), @raw(0))
+    Return UXBQuadResult(@raw(0))
+End Function
+
+Private Function UXBQuadOp(ByVal opId As Integer, ByRef lhs As UXBInterpValue, ByRef rhs As UXBInterpValue) As UXBInterpValue
+    If UXBQuadReady() = 0 Then Return UXBInterpValueError(22, "F128 runtime unavailable")
+    Dim a(0 To 15) As UByte, b(0 To 15) As UByte, z(0 To 15) As UByte
+    Dim sa As String = UXBInterpValueToString(lhs), sb As String = UXBInterpValueToString(rhs)
+    quadParse(StrPtr(sa), @a(0))
+    quadParse(StrPtr(sb), @b(0))
+    Select Case opId
+    Case UXB_OPID_MIR_ADD, UXB_OPID_MIR_FADD, UXB_OPID_SYMBOL_2B: quadAdd(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_SUB, UXB_OPID_MIR_FSUB, UXB_OPID_SYMBOL_2D: quadSub(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_MUL, UXB_OPID_MIR_FMUL, UXB_OPID_SYMBOL_2A: quadMul(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_DIV, UXB_OPID_MIR_FDIV, UXB_OPID_SYMBOL_2F: quadDiv(@a(0), @b(0), @z(0))
+    Case UXB_OPID_MIR_NEG, UXB_OPID_MIR_FNEG
+        a(15) Xor= 128
+        Return UXBQuadResult(@a(0))
+    Case Else
+        Dim cmp As Integer = quadCompare(@a(0), @b(0))
+        Dim unordered As Integer = InStr(LCase(sa),"nan") Or InStr(LCase(sb),"nan")
+        Select Case opId
+        Case UXB_OPID_MIR_EQ, UXB_OPID_SYMBOL_3D: Return UXBInterpValueBool(cmp=0 And unordered=0)
+        Case UXB_OPID_MIR_NE, UXB_OPID_SYMBOL_3C3E: Return UXBInterpValueBool(cmp<>0 Or unordered<>0)
+        Case UXB_OPID_MIR_LT, UXB_OPID_SYMBOL_3C: Return UXBInterpValueBool(cmp<0)
+        Case UXB_OPID_MIR_GT, UXB_OPID_SYMBOL_3E: Return UXBInterpValueBool(cmp>0)
+        Case UXB_OPID_MIR_LE, UXB_OPID_SYMBOL_3C3D: Return UXBInterpValueBool(cmp<=0 And unordered=0)
+        Case UXB_OPID_MIR_GE, UXB_OPID_SYMBOL_3E3D: Return UXBInterpValueBool(cmp>=0 And unordered=0)
+        End Select
+        Return UXBInterpValueError(22, "unsupported F128 operation")
+    End Select
+    Return UXBQuadResult(@z(0))
+End Function
+#endif

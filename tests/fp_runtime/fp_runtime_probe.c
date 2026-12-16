@@ -6,17 +6,24 @@
 typedef unsigned char UXB_F80[16];
 typedef unsigned char UXB_F128[16];
 
-__declspec(dllimport) int  uxb_f80_size(void);
-__declspec(dllimport) int  uxb_f80_storage_size(void);
-__declspec(dllimport) void uxb_f80_from_str(const char *src, void *outp);
-__declspec(dllimport) void uxb_f80_to_str(const void *a, char *outBuf, int outBytes);
-__declspec(dllimport) void uxb_f80_add(const void *a, const void *b, void *outp);
+#ifdef _WIN32
+#define UXB_FP_IMPORT __declspec(dllimport)
+#else
+#define UXB_FP_IMPORT
+#endif
 
-__declspec(dllimport) int  uxb_f128_size(void);
-__declspec(dllimport) int  uxb_f128_storage_size(void);
-__declspec(dllimport) void uxb_f128_from_str(const char *src, void *outp);
-__declspec(dllimport) void uxb_f128_to_str(const void *a, char *outBuf, int outBytes);
-__declspec(dllimport) void uxb_f128_add(const void *a, const void *b, void *outp);
+UXB_FP_IMPORT int  uxb_f80_size(void);
+UXB_FP_IMPORT int  uxb_f80_storage_size(void);
+UXB_FP_IMPORT void uxb_f80_from_str(const char *src, void *outp);
+UXB_FP_IMPORT void uxb_f80_to_str(const void *a, char *outBuf, int outBytes);
+UXB_FP_IMPORT void uxb_f80_add(const void *a, const void *b, void *outp);
+
+UXB_FP_IMPORT int  uxb_f128_size(void);
+UXB_FP_IMPORT int  uxb_f128_storage_size(void);
+UXB_FP_IMPORT void uxb_f128_from_str(const char *src, void *outp);
+UXB_FP_IMPORT void uxb_f128_to_str(const void *a, char *outBuf, int outBytes);
+UXB_FP_IMPORT void uxb_f128_add(const void *a, const void *b, void *outp);
+#undef UXB_FP_IMPORT
 
 int main(void) {
     char buf[256];

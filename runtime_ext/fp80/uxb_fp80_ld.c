@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 #include <quadmath.h>
@@ -11,11 +12,18 @@
 
 typedef long double UXB_F80;
 
+/* x87 stores ten payload bytes. Never copy indeterminate ABI padding. */
+#if (defined(__i386__) || defined(__x86_64__)) && LDBL_MANT_DIG == 64
+#define UXB_F80_PAYLOAD 10
+#else
+#define UXB_F80_PAYLOAD sizeof(UXB_F80)
+#endif
+
 static UXB_F80 uxb_f80_load(const void *p)
 {
     UXB_F80 v = 0.0L;
     if (p != NULL) {
-        memcpy(&v, p, sizeof(v));
+        memcpy(&v, p, UXB_F80_PAYLOAD);
     }
     return v;
 }
@@ -26,7 +34,7 @@ static void uxb_f80_store(UXB_F80 v, void *outp)
         return;
     }
     memset(outp, 0, 16);
-    memcpy(outp, &v, sizeof(v));
+    memcpy(outp, &v, UXB_F80_PAYLOAD);
 }
 
 UXB_API int uxb_f80_size(void)

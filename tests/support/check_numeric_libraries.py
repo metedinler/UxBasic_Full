@@ -199,3 +199,5 @@ if __name__ == "__main__":
     check_nn3(direct)
     from check_uxtensor import check_tensor
     check_tensor(direct)
+    from check_extended_fp import check_fp
+    check_fp(direct)

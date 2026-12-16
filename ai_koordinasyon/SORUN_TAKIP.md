@@ -12044,3 +12044,34 @@ C 44/44 ve uXBasic 44/44. AST (REPORT_ONLY) ve MIR beklenen çıktıyı
 verdi. ASan ve UBSan geçti, sızıntı denetimi kapalı. Linux yerleşik C
 uygulaması sınandı. OpenBLAS başlıkları yoktu. Paket ELF 31/31.
 KAPSAM-007 açık. Linux ctypes kapsamı 538/890.
+
+### KAPSAM-061 — F80 ve F128 tampon ABI (çözüldü)
+
+F128 yükleme ve yazma, hizasız alanlar için memcpy kullanıyor.
+x87 F80 yükü 10 bayt, 16 baytlık tamponun kalanı sıfırlanıyor.
+F80 12/12 ve F128 11/11 C işlevi, hizasız tampon, yerinde güncelleme,
+bir birim fark ve dar metin tamponuyla sınandı. UBSan geçti.
+Linux ctypes toplamı 555/890. Bu sayı tüm dil yüzeyini ölçmez.
+
+### KAPSAM-062 — Boş MIR F128 çıktısı ve AST TYPE alan kesri (çözüldü)
+
+F128 ayrı sayısal değer etiketiyle taşınıyor. Ortak dört işlem ve
+karşılaştırma kodu binary128 işlemlerini uxb_fp128 üzerinden yapıyor.
+Doğrudan atanan ondalık sabit ilk F128 dönüştürmesine kadar korunuyor.
+F64 üzerinden atamada önceki yuvarlama geçerli. AST F80 ve F128 alanları
+tamsayıya kesilmiyor. libuxb_fp128.so Linux paketine dahildir.
+
+    python3 tests/fp_ext/check.py linux/run_uxb.sh
+    python3 tests/support/check_numeric_libraries.py linux/out/lib
+
+Linux derlemesi ve açılan pakette 8 örnek × AST/MIR geçti. ELF 31/31,
+Linux 725/725, xtestx R2 38/38, sürüm 45/45 ve proje 30/30 son üçünde
+her iki yorumlayıcı da geçti. Sayısal denetimde doğrudan 0, dolaylı 0,
+arşiv 597, diğer 17. Bu denetim tüm kararların kanıtı değildir.
+
+### KAPSAM-063 — Geniş hassasiyetin diğer yolları (açık)
+
+F80 yorumlayıcı aritmetiğinde Double ara değerleri sürüyor. F128 karışık
+tip dönüşümleri, üstel işlemler, taşmalar, tam NaN davranışı, çalışma
+zamanı bulunmayan kurulumlar ve tüm kod üreticilerinde eşitlik ayrıca
+doğrulanmalı. Windows derlemesi bu turda çalıştırılmadı.
