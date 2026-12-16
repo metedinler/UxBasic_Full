@@ -1,0 +1,1362 @@
+#ifndef UXB_JS_STMT_EMIT_FBS
+#define UXB_JS_STMT_EMIT_FBS
+
+Public Function UXBJsBlockLabel(ByVal blockId As Integer) As String
+    Return "B" & Trim(Str(blockId))
+End Function
+
+' S-051: JS backend never implemented BYREF (grep for paramByRef under
+' src/codegen/js returned nothing before this fix) -- generated JS always
+' passed parameters by value, so `SUB BumpVal(BYREF x AS I32)` mutating x
+' never propagated back to the caller (silent wrong result vs. AST/MIR/x64,
+' all three of which already implement real BYREF). Each generated JS
+' function has its OWN `const vars = Object.create(null)` (js_emitter.fbs),
+' so unlike a shared/global namespace, a caller's and callee's `vars` are
+' genuinely different objects -- passing the raw value can never let the
+' callee write back. The fix is the same "getter/setter box" Codex proposed
+' on 2026-09-07 and reuses the exact Object.defineProperty forwarding
+' pattern already used for global variables a few lines below: byref
+' arguments are passed as a tiny accessor object closing over the CALLER's
+' vars slot; the callee defines its parameter as a property that forwards
+' through that accessor instead of copying a value in. Needs the MIR module
+' (for the callee's paramByRef signature by name) which UXBJsEmitInstruction
+' historically was never given -- kept as a module-level pointer set once by
+' UXBJsSetCurrentModule (js_emitter.fbs) rather than threading a new
+' parameter through every JS emit function, to keep the change contained.
+Dim Shared gJsCurrentModulePtr As MIRModule Ptr
+Dim Shared gJsCurrentFunctionPtr As MIRFunction Ptr
+
+' S-085: I64/U64 degerlerin JS tasiyicisi BigInt'tir. Degismez: genis tipli yuvaya yazilan deger ux.i64/ux.u64 ile BigInt'e
+' sarilir; genis sonuclu islem islenenlerini ux.i64/ux.u64 ile okur (Number da kabul eder); genis olmayan sonuclu islem
+' genis tipli islenenini Number(...) ile okur. Guvenli araliktaki (|x| <= 2^53-1) sabitler Number kalir: MIR kucuk
+' tamsayi sabitlerini de TYPE_I64 damgaladigindan, dizi indisi/sayac gibi dar tuketicilere BigInt sizmaz.
+Private Function UXBJsNormType(ByRef rawType As String) As String
+    Dim t As String = UCase(Trim(rawType))
+    If Right(t, 2) = "#N" Then t = Left(t, Len(t) - 2)
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Return t
+End Function
+
+Private Function UXBJsTypeIsWide(ByRef rawType As String) As Integer
+    Select Case UXBJsNormType(rawType)
+    Case "I64", "LONGINT", "U64", "ULONGINT": Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function UXBJsTypeIsUnsignedWide(ByRef rawType As String) As Integer
+    Select Case UXBJsNormType(rawType)
+    Case "U64", "ULONGINT": Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function UXBJsTypeIsIntegral(ByRef rawType As String) As Integer
+    Select Case UXBJsNormType(rawType)
+    Case "I8", "U8", "BYTE", "UBYTE", "SBYTE", "I16", "U16", "SHORT", "USHORT", "I32", "U32", "INTEGER", "INT", "UINT", _
+         "UINTEGER", "LONG", "ULONG", "I64", "U64", "LONGINT", "ULONGINT", "BOOL", "BOOLEAN"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+' "ux.i64" / "ux.u64": genis sonuc tipinin sarma/okuma islevi.
+' Hibrit aritmetik yardimcilarinin isaretsiz bayragi: U64 icin ", 1".
+Private Function UXBJsWideU(ByRef rawType As String) As String
+    If UXBJsTypeIsUnsignedWide(rawType) <> 0 Then Return ", 1"
+    Return ""
+End Function
+
+Private Function UXBJsWideFn(ByRef rawType As String) As String
+    If UXBJsTypeIsUnsignedWide(rawType) <> 0 Then Return "ux.u64"
+    Return "ux.i64"
+End Function
+
+' Ondalik tamsayi metni |x| > 2^53-1 mi? (isaret ve bastaki sifirlar atlanir; ayni uzunlukta metin karsilastirmasi sayisaldir)
+Private Function UXBJsIsUnsafeIntegerText(ByRef rawText As String) As Integer
+    Dim t As String = Trim(rawText)
+    If t = "" Then Return 0
+    If Left(t, 1) = "-" Or Left(t, 1) = "+" Then t = Mid(t, 2)
+    Dim i As Integer
+    For i = 1 To Len(t)
+        If Mid(t, i, 1) < "0" Or Mid(t, i, 1) > "9" Then Return 0
+    Next i
+    Do While Len(t) > 1 And Left(t, 1) = "0"
+        t = Mid(t, 2)
+    Loop
+    If Len(t) > 16 Then Return 1
+    If Len(t) = 16 And t > "9007199254740991" Then Return 1
+    Return 0
+End Function
+
+' S-085: islenen statik tip araması islev basina bir kez kurulan acik adresli tabloyla yapilir. Eski arama her islenen icin
+' parametre/yerel/tum komut sonuclari/genel listesini dogrusal tariyordu (islev basina O(n^2)); geniş tamsayi tasiyicisi her
+' aritmetik islenende tip sordugundan bu maliyet buyuyordu. Oncelik sirasi aynidir: ilk eklenen kazanir
+' (parametre > yerel > ilk tipli komut sonucu > genel). Bellek: 2^k yuva, k = log2(2*ad sayisi+16); islev degisince yeniden kurulur.
+Dim Shared gJsTypeKeys() As String
+Dim Shared gJsTypeVals() As String
+Dim Shared gJsTypeMask As Integer = -1
+Dim Shared gJsTypeValid As Integer = 0
+
+Public Sub UXBJsSetCurrentModule(ByRef m As MIRModule)
+    gJsCurrentModulePtr = @m
+    gJsTypeValid = 0
+End Sub
+
+Public Sub UXBJsSetCurrentFunction(ByRef fn As MIRFunction)
+    gJsCurrentFunctionPtr = @fn
+    gJsTypeValid = 0
+End Sub
+
+Private Function UXBJsTypeHash(ByRef key As String) As ULong
+    Dim h As ULong = 2166136261UL
+    Dim i As Integer
+    For i = 0 To Len(key) - 1
+        h = (h Xor key[i]) * 16777619UL
+    Next i
+    Return h
+End Function
+
+Private Sub UXBJsTypeCachePut(ByVal rawKey As String, ByVal rawType As String)
+    Dim key As String = UCase(Trim(rawKey))
+    Dim typeText As String = UCase(Trim(rawType))
+    If key = "" Or typeText = "" Then Exit Sub
+    Dim slot As Integer = CInt(UXBJsTypeHash(key) And CULng(gJsTypeMask))
+    Do While gJsTypeKeys(slot) <> ""
+        If gJsTypeKeys(slot) = key Then Exit Sub
+        slot = (slot + 1) And gJsTypeMask
+    Loop
+    gJsTypeKeys(slot) = key
+    gJsTypeVals(slot) = typeText
+End Sub
+
+Private Sub UXBJsTypeCacheBuild()
+    Dim nameCount As Integer = 0
+    Dim i As Integer
+    Dim j As Integer
+    If gJsCurrentFunctionPtr <> 0 Then
+        nameCount += gJsCurrentFunctionPtr->paramVarCount + gJsCurrentFunctionPtr->localVarCount
+        For i = 0 To gJsCurrentFunctionPtr->blockCount - 1
+            nameCount += gJsCurrentFunctionPtr->blocks(i).instructionCount
+        Next i
+    End If
+    If gJsCurrentModulePtr <> 0 Then nameCount += gJsCurrentModulePtr->globalVarCount
+    Dim capacity As Integer = 16
+    Do While capacity < nameCount * 2 + 16
+        capacity Shl= 1
+    Loop
+    ReDim gJsTypeKeys(0 To capacity - 1)
+    ReDim gJsTypeVals(0 To capacity - 1)
+    gJsTypeMask = capacity - 1
+    If gJsCurrentFunctionPtr <> 0 Then
+        For i = 0 To gJsCurrentFunctionPtr->paramVarCount - 1
+            UXBJsTypeCachePut gJsCurrentFunctionPtr->paramVars(i), gJsCurrentFunctionPtr->paramVarTypes(i)
+        Next i
+        For i = 0 To gJsCurrentFunctionPtr->localVarCount - 1
+            UXBJsTypeCachePut gJsCurrentFunctionPtr->localVars(i), gJsCurrentFunctionPtr->localVarTypes(i)
+        Next i
+        For i = 0 To gJsCurrentFunctionPtr->blockCount - 1
+            For j = 0 To gJsCurrentFunctionPtr->blocks(i).instructionCount - 1
+                Dim cIns As MIRIRInstruction Ptr = @gJsCurrentFunctionPtr->blocks(i).instructions(j)
+                Dim cType As String = cIns->resultType
+                ' Guvenli araliktaki genis-tipli sabit geciciyi Number tasir: "#N" isareti (UXBJsOperandIsWide bunu genis saymaz).
+                If cIns->operandCount >= 1 AndAlso UXBJsTypeIsWide(cType) <> 0 AndAlso UXBJsCanonicalOpcode(cIns->opcode) = "LOAD_CONST" Then
+                    If UXBJsIsUnsafeIntegerText(UXBJsOperand(cIns->operands(0))) = 0 Then cType = Trim(cType) & "#N"
+                End If
+                UXBJsTypeCachePut cIns->result, cType
+            Next j
+        Next i
+    End If
+    If gJsCurrentModulePtr <> 0 Then
+        For i = 0 To gJsCurrentModulePtr->globalVarCount - 1
+            UXBJsTypeCachePut gJsCurrentModulePtr->globalVars(i), gJsCurrentModulePtr->globalVarTypes(i)
+        Next i
+    End If
+    gJsTypeValid = 1
+End Sub
+
+Private Function UXBJsStaticTypeRaw(ByRef operandText As String) As String
+    Dim key As String = UCase(Trim(operandText))
+    If key = "" Then Return ""
+    If UXBJsIsQuoted(key) <> 0 Or UXBJsIsNumericLiteral(key) <> 0 Then Return ""
+    If gJsTypeValid = 0 Then UXBJsTypeCacheBuild()
+    Dim slot As Integer = CInt(UXBJsTypeHash(key) And CULng(gJsTypeMask))
+    Do While gJsTypeKeys(slot) <> ""
+        If gJsTypeKeys(slot) = key Then Return gJsTypeVals(slot)
+        slot = (slot + 1) And gJsTypeMask
+    Loop
+    Return ""
+End Function
+
+Private Function UXBJsStaticTypeForOperand(ByRef operandText As String) As String
+    Dim t As String = UXBJsStaticTypeRaw(operandText)
+    If Right(t, 2) = "#N" Then Return Left(t, Len(t) - 2)
+    Return t
+End Function
+
+Private Function UXBJsTypeIsF32(ByRef rawType As String) As Integer
+    Dim t As String = UCase(Trim(rawType))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Return IIf(t = "F32" Or t = "SINGLE", 1, 0)
+End Function
+
+
+' BigInt tasiyabilen islenen mi? "#N" isaretli guvenli sabit gecicisi Number tasir, genis sayilmaz.
+Private Function UXBJsOperandIsWide(ByRef operandText As String) As Integer
+    Dim t As String = UXBJsStaticTypeRaw(operandText)
+    If Right(t, 2) = "#N" Then Return 0
+    Return UXBJsTypeIsWide(t)
+End Function
+
+' Genis olmayan tuketici icin okuma: genis tipli islenen Number'a indirilir.
+Private Function UXBJsOperandNumber(ByRef operandText As String) As String
+    Dim e As String = UXBJsOperand(operandText)
+    If UXBJsOperandIsWide(operandText) <> 0 Then Return "Number(" & e & ")"
+    Return e
+End Function
+
+' Islenen tamsayi mi (tamsayi tipli yuva ya da kesirsiz sayisal sabit)? Karisik karsilastirmada BigInt yolunu secer.
+Private Function UXBJsOperandIsIntegral(ByRef operandText As String) As Integer
+    Dim t As String = Trim(operandText)
+    If UXBJsIsNumericLiteral(t) <> 0 Then
+        If InStr(t, ".") = 0 And InStr(UCase(t), "E") = 0 Then Return 1
+        Return 0
+    End If
+    If Left(t, 1) = "&" Then Return 1
+    Return UXBJsTypeIsIntegral(UXBJsStaticTypeForOperand(t))
+End Function
+
+
+' S-598 (2026-10-17): the JS literal a never-written class field reads as. Text types read as the empty string, every other type
+' (numbers, booleans, object references = NULL) as 0, exactly like the other engines' zero-filled objects.
+Private Function UXBJsFieldDefaultLiteral(ByRef rawType As String) As String
+    Dim t As String = UCase(Trim(rawType))
+    If Right(t, 2) = "[]" Then t = Left(t, Len(t) - 2)
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    If t = "STRING" Or t = "WSTRING" Or t = "ZSTRING" Then Return """"""
+    Return "0"
+End Function
+
+Private Function UXBJsTypedArgsFromInstruction(ByRef ins As MIRIRInstruction, ByVal startIndex As Integer) As String
+    Dim args As String
+    Dim i As Integer
+    For i = startIndex To ins.operandCount - 1
+        If i > startIndex Then args &= ", "
+        Dim expr As String
+        expr = UXBJsOperand(ins.operands(i))
+        If UXBJsTypeIsF32(UXBJsStaticTypeForOperand(ins.operands(i))) <> 0 Then expr = "ux.formatF32(" & expr & ")"
+        args &= expr
+    Next i
+    Return args
+End Function
+
+Private Function UXBJsFindFunctionByName(ByRef nameText As String, ByRef fnOut As MIRFunction Ptr) As Integer
+    fnOut = 0
+    If gJsCurrentModulePtr = 0 Then Return 0
+    Dim target As String
+    target = UCase(Trim(nameText))
+    Dim i As Integer
+    For i = 0 To gJsCurrentModulePtr->functionCount - 1
+        If UCase(Trim(gJsCurrentModulePtr->functions(i).name)) = target Then
+            fnOut = @gJsCurrentModulePtr->functions(i)
+            Return 1
+        End If
+    Next i
+    Return 0
+End Function
+
+Private Function UXBJsLooksLikePlainVariableToken(ByRef tokenText As String) As Integer
+    Dim t As String
+    t = Trim(tokenText)
+    If t = "" Then Return 0
+    Dim c0 As String
+    c0 = Mid(t, 1, 1)
+    If (c0 >= "A" And c0 <= "Z") = 0 AndAlso (c0 >= "a" And c0 <= "z") = 0 AndAlso c0 <> "_" Then Return 0
+    Dim i As Integer
+    For i = 1 To Len(t)
+        Dim c As String
+        c = Mid(t, i, 1)
+        Dim isAlnum As Integer
+        isAlnum = IIf((c >= "A" And c <= "Z") Or (c >= "a" And c <= "z") Or (c >= "0" And c <= "9") Or c = "_", 1, 0)
+        If isAlnum = 0 Then Return 0
+    Next i
+    Return 1
+End Function
+
+' Builds the comma-joined argument list for a call to a known user function,
+' boxing each BYREF argument as a get/set accessor over the CALLER's own
+' `vars` slot instead of passing its plain value. Falls back to the normal
+' by-value form for any argument that is not a plain variable token (a
+' non-lvalue at a BYREF position is a semantic-checker bug elsewhere, not
+' something this backend should crash on) and for every non-BYREF parameter.
+' S-085: by-value arguman cagrilanin parametre tipine gore tasinir: genis parametre BigInt alir, sayisal dar/kayan
+' parametre genis argumani Number olarak alir (cagrilanin Number aritmetigi BigInt ile karismaz).
+Private Function UXBJsCallArgForParam(ByRef argText As String, ByRef calleeFn As MIRFunction, ByVal paramIdx As Integer) As String
+    Dim paramType As String = ""
+    If paramIdx >= 0 And paramIdx < calleeFn.paramVarCount Then paramType = calleeFn.paramVarTypes(paramIdx)
+    If UXBJsTypeIsWide(paramType) <> 0 Then Return UXBJsWideFn(paramType) & "(" & UXBJsOperand(argText) & ")"
+    Select Case UXBJsNormType(paramType)
+    Case "F32", "SINGLE", "F64", "DOUBLE"
+        Return UXBJsOperandNumber(argText)
+    End Select
+    If UXBJsTypeIsIntegral(paramType) <> 0 Then Return UXBJsOperandNumber(argText)
+    Return UXBJsOperand(argText)
+End Function
+
+Private Function UXBJsBuildCallArgsWithByRef(ByRef ins As MIRIRInstruction, ByRef calleeFn As MIRFunction) As String
+    Dim outText As String
+    outText = ""
+    Dim i As Integer
+    For i = 1 To ins.operandCount - 1
+        If i > 1 Then outText &= ", "
+        Dim paramIdx As Integer
+        paramIdx = i - 1
+        Dim isByRef As Integer
+        isByRef = 0
+        If paramIdx <= UBound(calleeFn.paramByRef) Then isByRef = calleeFn.paramByRef(paramIdx)
+        If isByRef <> 0 AndAlso UXBJsLooksLikePlainVariableToken(ins.operands(i)) <> 0 Then
+            Dim key As String
+            key = UXBJsVarKey(ins.operands(i))
+            outText &= "{ get value() { return vars[" & key & "]; }, set value(v) { vars[" & key & "] = v; } }"
+        Else
+            outText &= UXBJsCallArgForParam(ins.operands(i), calleeFn, paramIdx)
+        End If
+    Next i
+    Return outText
+End Function
+
+
+Private Function UXBJsSourceComment(ByRef ins As MIRIRInstruction, ByRef noteText As String = "") As String
+    Dim lineText As String
+    lineText = MIRGetSourceLine(ins)
+    If lineText = "" And Trim(noteText) = "" Then Return ""
+    Dim outText As String
+    outText = "      //"
+    If lineText <> "" Then outText &= " " & lineText
+    outText &= " " & UXBJsCanonicalOpcode(ins.opcode)
+    If Trim(ins.srcLoc.lexemeSnippet) <> "" Then outText &= " lexeme=" & UXBJsQuote(ins.srcLoc.lexemeSnippet)
+    If Trim(noteText) <> "" Then outText &= " " & noteText
+    Return outText & Chr(10)
+End Function
+
+Private Function UXBJsArgsFromInstruction(ByRef ins As MIRIRInstruction, ByVal startIndex As Integer) As String
+    Dim i As Integer
+    Dim args As String
+    args = ""
+    For i = startIndex To ins.operandCount - 1
+        If i > startIndex Then args &= ", "
+        args &= UXBJsOperand(ins.operands(i))
+    Next i
+    Return args
+End Function
+
+' BIGINIT's first operand is a type-name token (BIGINT/BIGF/BIGD/BALL), not a
+' variable lookup.  Keeping it as vars["BIGINT"] made the JS runtime receive
+' undefined and incorrectly take the external-runtime rejection path.
+Private Function UXBJsArgsForCall(ByRef ins As MIRIRInstruction, ByVal startIndex As Integer, ByRef callName As String) As String
+    If UCase(Trim(callName)) <> "BIGINIT" Then Return UXBJsArgsFromInstruction(ins, startIndex)
+    Dim i As Integer
+    Dim args As String
+    args = ""
+    For i = startIndex To ins.operandCount - 1
+        If i > startIndex Then args &= ", "
+        If i = startIndex Then
+            args &= UXBJsQuote(UCase(Trim(ins.operands(i))))
+        Else
+            args &= UXBJsOperand(ins.operands(i))
+        End If
+    Next i
+    Return args
+End Function
+
+Private Function UXBJsRawArgsFromInstruction(ByRef ins As MIRIRInstruction, ByVal startIndex As Integer) As String
+    Dim i As Integer
+    Dim args As String
+    args = ""
+    For i = startIndex To ins.operandCount - 1
+        If i > startIndex Then args &= ", "
+        args &= UXBJsQuote(ins.operands(i))
+    Next i
+    Return args
+End Function
+
+
+Private Function UXBJsIsVirtualMethodTarget(ByRef targetText As String) As Integer
+    Return IIf(Left(UCase(Trim(targetText)), Len("__VT_SLOT__:")) = "__VT_SLOT__:", 1, 0)
+End Function
+
+Private Function UXBJsVirtualSlot(ByRef targetText As String) As Integer
+    Dim p As Integer
+    p = InStrRev(Trim(targetText), ":")
+    If p <= 0 Then Return -1
+    Return Val(Mid(Trim(targetText), p + 1))
+End Function
+
+' S-602 (2026-10-17): the function a METHOD_CALL / VIRTUAL_CALL target resolves to, so BYREF parameters can be boxed as accessors exactly
+' like in a plain CALL. A "__VT_SLOT__:CLASS:slot" target is looked up in the module's vtable; any other target is a routine name.
+Private Function UXBJsFindMethodFunction(ByRef targetUpper As String, ByRef fnOut As MIRFunction Ptr) As Integer
+    fnOut = 0
+    If gJsCurrentModulePtr = 0 Then Return 0
+    If UXBJsIsVirtualMethodTarget(targetUpper) <> 0 Then
+        Dim lastColon As Integer
+        lastColon = InStrRev(targetUpper, ":")
+        If lastColon <= 0 Then Return 0
+        Dim slotNo As Integer
+        slotNo = Val(Mid(targetUpper, lastColon + 1))
+        Dim classPart As String
+        classPart = Mid(targetUpper, Len("__VT_SLOT__:") + 1, lastColon - Len("__VT_SLOT__:") - 1)
+        Dim ci As Integer
+        For ci = 0 To gJsCurrentModulePtr->vtableClassCount - 1
+            If UCase(Trim(gJsCurrentModulePtr->vtableClassNames(ci))) = classPart Then
+                Dim ei As Integer
+                For ei = 0 To gJsCurrentModulePtr->vtableEntryCount - 1
+                    If gJsCurrentModulePtr->vtableEntryClassIndex(ei) = ci And gJsCurrentModulePtr->vtableEntrySlots(ei) = slotNo Then
+                        Dim fi As Integer
+                        fi = gJsCurrentModulePtr->vtableEntryFunctionIndex(ei)
+                        If fi >= 0 And fi < gJsCurrentModulePtr->functionCount Then
+                            fnOut = @gJsCurrentModulePtr->functions(fi)
+                            Return 1
+                        End If
+                    End If
+                Next ei
+            End If
+        Next ci
+        Return 0
+    End If
+    Return UXBJsFindFunctionByName(targetUpper, fnOut)
+End Function
+
+' Method call arguments with BYREF boxing. A method's MIR operands are (target, receiver, method, receiver type, arg1, ...) and its function
+' takes the receiver as parameter 0, so argument k is parameter k+1 (a static method has no receiver: parameter k). Plain values were passed
+' before, so a BYREF method parameter was a copy and writes inside the method were lost silently.
+Private Function UXBJsBuildMethodArgsWithByRef(ByRef ins As MIRIRInstruction, ByRef calleeFn As MIRFunction) As String
+    Dim outText As String
+    outText = ""
+    Dim receiverShift As Integer
+    receiverShift = IIf(Trim(ins.operands(1)) <> "", 1, 0)
+    Dim i As Integer
+    For i = 4 To ins.operandCount - 1
+        If i > 4 Then outText &= ", "
+        Dim paramIdx As Integer
+        paramIdx = (i - 4) + receiverShift
+        Dim isByRef As Integer
+        isByRef = 0
+        If paramIdx <= UBound(calleeFn.paramByRef) Then isByRef = calleeFn.paramByRef(paramIdx)
+        If isByRef <> 0 AndAlso UXBJsLooksLikePlainVariableToken(ins.operands(i)) <> 0 Then
+            Dim key As String
+            key = UXBJsVarKey(ins.operands(i))
+            outText &= "{ get value() { return vars[" & key & "]; }, set value(v) { vars[" & key & "] = v; } }"
+        Else
+            outText &= UXBJsCallArgForParam(ins.operands(i), calleeFn, paramIdx)
+        End If
+    Next i
+    Return outText
+End Function
+
+Private Function UXBJsEmitMethodCall(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef errText As String) As Integer
+    If ins.operandCount < 4 Then
+        errText = "JS METHOD_CALL requires target, receiver, method and receiver type"
+        Return 0
+    End If
+
+    Dim receiver As String
+    Dim target As String
+    Dim methodName As String
+    Dim args As String
+    receiver = UXBJsOperand(ins.operands(1))
+    target = UCase(Trim(ins.operands(0)))
+    methodName = UCase(Trim(ins.operands(2)))
+    args = UXBJsArgsFromInstruction(ins, 4)
+    Dim methodCalleeFn As MIRFunction Ptr
+    If UXBJsFindMethodFunction(target, methodCalleeFn) <> 0 Then args = UXBJsBuildMethodArgsWithByRef(ins, *methodCalleeFn)
+
+    If Trim(ins.operands(1)) = "" Then
+        If UXBJsIsVirtualMethodTarget(target) <> 0 Then
+            errText = "JS METHOD_CALL static receiver cannot be virtual"
+            Return 0
+        End If
+        If target = "__METHOD_CALL__:" Or target = "" Then
+            errText = "JS STATIC METHOD_CALL unresolved target: " & methodName
+            Return 0
+        End If
+        If Trim(ins.result) <> "" Then
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.callStaticMethod(" & UXBJsQuote(target)
+        Else
+            outText &= "      await ux.callStaticMethod(" & UXBJsQuote(target)
+        End If
+        ' S-571: the runtime takes the argument list as ONE array (callStaticMethod(target, args = [])) and
+        ' drops anything that is not an array (`Array.isArray(args) ? args : []`); a bare operand list lost every
+        ' argument silently (`h.Yatir(80)` ran with an undefined parameter).
+        If args <> "" Then
+            outText &= ", [" & args & "]"
+        Else
+            outText &= ", []"
+        End If
+        outText &= ", true"
+        outText &= ");" & Chr(10)
+        Return 1
+    End If
+
+    If UXBJsIsVirtualMethodTarget(target) <> 0 Then
+        Dim slot As Integer
+        slot = UXBJsVirtualSlot(target)
+        If slot < 0 Then
+            errText = "JS METHOD_CALL invalid virtual slot: " & target
+            Return 0
+        End If
+        If Trim(ins.result) <> "" Then
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.virtualCall(" & receiver & ", " & Trim(Str(slot))
+        Else
+            outText &= "      await ux.virtualCall(" & receiver & ", " & Trim(Str(slot))
+        End If
+    Else
+        If target = "__METHOD_CALL__:" Or target = "" Then
+            errText = "JS METHOD_CALL unresolved target: " & methodName
+            Return 0
+        End If
+        If Trim(ins.result) <> "" Then
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.callMethod(" & receiver & ", " & UXBJsQuote(target) 
+        Else
+            outText &= "      await ux.callMethod(" & receiver & ", " & UXBJsQuote(target)
+        End If
+    End If
+
+    ' S-571: callMethod(object, target, args = []) / virtualCall(object, slot, args = []) take ONE argument array.
+    If args <> "" Then
+        outText &= ", [" & args & "]"
+    Else
+        outText &= ", []"
+    End If
+    outText &= ", true"
+    outText &= ");" & Chr(10)
+    Return 1
+End Function
+
+Private Function UXBJsEmitVirtualMethodCall(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef errText As String) As Integer
+    If ins.operandCount < 4 Then
+        errText = "JS VIRTUAL_CALL requires target, receiver, method and receiver type"
+        Return 0
+    End If
+    If UXBJsIsVirtualMethodTarget(ins.operands(0)) = 0 Then
+        errText = "JS VIRTUAL_CALL target is not a vtable slot: " & ins.operands(0)
+        Return 0
+    End If
+    Return UXBJsEmitMethodCall(ins, outText, errText)
+End Function
+
+Private Function UXBJsEmitHostCall(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef callName As String, ByRef args As String) As Integer
+    If Trim(ins.result) <> "" Then
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.callHost(" & UXBJsQuote(callName) & ", [" & args & "]);" & Chr(10)
+    Else
+        outText &= "      await ux.callHost(" & UXBJsQuote(callName) & ", [" & args & "]);" & Chr(10)
+    End If
+    Return 1
+End Function
+
+Private Function UXBJsEmitNativeBlocked(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef callName As String) As Integer
+    outText &= "      throw new Error(" & UXBJsQuote("native-only opcode in JS backend: " & callName) & ");" & Chr(10)
+    Return 1
+End Function
+
+' S-022: the name set UXBJsEmitCall's Case Else must route to ux.builtin(...)
+' instead of a blind ux.callHost(...) — kept in sync with UXBJsEmitRuntimeBuiltin's
+' Select Case below (which stayed unreachable dead code before this fix) and with
+' the same name list implemented in runtime/js/common/ux_runtime_core.js's
+' lang.builtin(name, args).
+Private Function UXBJsIsRuntimeBuiltinName(ByRef callName As String) As Integer
+    Select Case callName
+    Case "CSRLIN", "POS"
+        Return 1
+    Case "ABS", "SQR", "SQRT", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "FIX", "INT", "ROUND", "ROUND_EVEN", "ROUND_AWAY", "ROUND_TRUNC", "ROUND_FLOOR", "ROUND_CEIL", "SGN", "RND", "TIMER", "ISNAN", "ISINF", "ISFINITE"
+        Return 1
+    Case "_UXB_VAL_STATUS", "_UXB_VALI8_VALUE", "_UXB_VALU8_VALUE", "_UXB_VALI16_VALUE", "_UXB_VALU16_VALUE", "_UXB_VALI32_VALUE", "_UXB_VALU32_VALUE", "_UXB_VALI64_VALUE", "_UXB_VALU64_VALUE", "_UXB_VALF32_VALUE", "_UXB_VALF64_VALUE"   ' TIP-P2b
+        Return 1
+    Case "ASC", "CHR", "VAL", "STR", "CINT", "CLNG", "CSNG", "CDBL", "LEN", "CPLEN", "LEFT", "RIGHT", "MID", "INSTR", "LCASE", "UCASE", "LTRIM", "RTRIM", "TRIM", "SPACE", "STRING", "HEX", "OCT", "BIN", "BIGINIT", "RATIONAL.FROM_I64", "RATIONAL.FROM_PAIR", "RATIONAL.ADD", "RATIONAL.SUB", "RATIONAL.MUL", "RATIONAL.DIV", "RATIONAL.EQ", "RATIONAL.NE", "RATIONAL.LT", "RATIONAL.LE", "RATIONAL.GT", "RATIONAL.GE"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function UXBJsEmitRuntimeBuiltin(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef callName As String, ByRef args As String) As Integer
+    Select Case callName
+    Case "CSRLIN", "POS"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.builtin(" & UXBJsQuote(callName) & ", []);" & Chr(10)
+    Case "ABS", "SQR", "SQRT", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "FIX", "INT", "ROUND", "ROUND_EVEN", "ROUND_AWAY", "ROUND_TRUNC", "ROUND_FLOOR", "ROUND_CEIL", "SGN", "RND", "TIMER", "ISNAN", "ISINF", "ISFINITE", "_UXB_VAL_STATUS", "_UXB_VALI8_VALUE", "_UXB_VALU8_VALUE", "_UXB_VALI16_VALUE", "_UXB_VALU16_VALUE", "_UXB_VALI32_VALUE", "_UXB_VALU32_VALUE", "_UXB_VALI64_VALUE", "_UXB_VALU64_VALUE", "_UXB_VALF32_VALUE", "_UXB_VALF64_VALUE"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.builtin(" & UXBJsQuote(callName) & ", [" & args & "]);" & Chr(10)
+    Case "ASC", "CHR", "VAL", "STR", "CINT", "CLNG", "CSNG", "CDBL", "LEN", "CPLEN", "LEFT", "RIGHT", "MID", "INSTR", "LCASE", "UCASE", "LTRIM", "RTRIM", "TRIM", "SPACE", "STRING", "HEX", "OCT", "BIN", "BIGINIT", "RATIONAL.FROM_I64", "RATIONAL.FROM_PAIR", "RATIONAL.ADD", "RATIONAL.SUB", "RATIONAL.MUL", "RATIONAL.DIV", "RATIONAL.EQ", "RATIONAL.NE", "RATIONAL.LT", "RATIONAL.LE", "RATIONAL.GT", "RATIONAL.GE"
+        If Trim(ins.result) <> "" Then
+            If callName = "STR" And ins.operandCount >= 2 And UXBJsTypeIsF32(UXBJsStaticTypeForOperand(ins.operands(1))) <> 0 Then
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.formatF32(" & UXBJsOperand(ins.operands(1)) & ");" & Chr(10)
+            Else
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.builtin(" & UXBJsQuote(callName) & ", [" & args & "]);" & Chr(10)
+            End If
+        End If
+    Case Else
+        Return UXBJsEmitHostCall(ins, outText, callName, args)
+    End Select
+    Return 1
+End Function
+
+Private Function UXBJsEmitCall(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef errText As String) As Integer
+    Dim callName As String
+    Dim args As String
+    If ins.operandCount < 1 Then
+        errText = "JS call target is empty"
+        Return 0
+    End If
+    callName = UXBJsCallName(ins.operands(0))
+    args = UXBJsArgsForCall(ins, 1, callName)
+    If UXBJsNativeOnly(callName) <> 0 Then Return UXBJsEmitNativeBlocked(ins, outText, callName)
+
+    If callName = "__UXB_DATA_APPEND" Or callName = "__UXB_DATA_RESTORE" Then
+        outText &= "      await ux.callHost(" & UXBJsQuote(callName) & ", [" & args & "]);" & Chr(10)
+        Return 1
+    End If
+    If callName = "__UXB_DATA_READ" Then
+        outText &= "      { const __uxb_data_read_values = await ux.callHost(" & UXBJsQuote(callName) & ", [" & args & "]);"
+        Dim readTargetA2 As Integer
+        For readTargetA2 = 1 To ins.operandCount - 1
+            outText &= " " & UXBJsAssignTarget(ins.operands(readTargetA2)) & " = __uxb_data_read_values[" & LTrim(Str(readTargetA2 - 1)) & "];"
+        Next readTargetA2
+        outText &= " }" & Chr(10)
+        Return 1
+    End If
+
+    Select Case callName
+    Case "PRINT"
+        outText &= "      ux.print(" & UXBJsTypedArgsFromInstruction(ins, 1) & ");" & Chr(10)
+    Case "PRINTLN"
+        outText &= "      ux.println(" & UXBJsTypedArgsFromInstruction(ins, 1) & ");" & Chr(10)
+    Case "PRINT_SEP_COMMA"
+        outText &= "      ux.printSeparator(""comma"");" & Chr(10)
+    Case "PRINT_SEP_SPACE"
+        outText &= "      ux.printSeparator(""space"");" & Chr(10)
+    Case "INPUT"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.input(" & args & ");" & Chr(10)
+    Case "CLS"
+        outText &= "      ux.cls();" & Chr(10)
+    Case "COLOR"
+        outText &= "      ux.color(" & args & ");" & Chr(10)
+    Case "LOCATE"
+        outText &= "      ux.locate(" & args & ");" & Chr(10)
+    Case Else
+        If Trim(callName) <> "" Then
+            Dim fallbackExpr As String
+            If UXBJsIsRuntimeBuiltinName(callName) <> 0 Then
+                If callName = "STR" And ins.operandCount >= 2 And UXBJsTypeIsF32(UXBJsStaticTypeForOperand(ins.operands(1))) <> 0 Then
+                    fallbackExpr = "ux.formatF32(" & UXBJsOperand(ins.operands(1)) & ")"
+                Else
+                    fallbackExpr = "ux.builtin(" & UXBJsQuote(callName) & ", [" & args & "])"
+                End If
+            Else
+                fallbackExpr = "await ux.callHost(" & UXBJsQuote(callName) & ", [" & args & "])"
+            End If
+            ' S-051: if callName resolves to a known user function, pass its
+            ' BYREF arguments (if any) as get/set accessor boxes over the
+            ' caller's own vars slots instead of plain values, so writes
+            ' inside the callee are visible here after it returns. Host/
+            ' builtin calls (fallbackExpr above) are unaffected -- BYREF is
+            ' only meaningful for a real uXBasic SUB/FUNCTION.
+            Dim userCallArgs As String
+            userCallArgs = args
+            Dim calleeFn As MIRFunction Ptr
+            If UXBJsFindFunctionByName(callName, calleeFn) <> 0 Then
+                userCallArgs = UXBJsBuildCallArgsWithByRef(ins, *calleeFn)
+            End If
+
+            If Trim(ins.result) <> "" Then
+                outText &= "      if (__uxbUser[" & UXBJsQuote(callName) & "]) {" & UXBJsAssignTarget(ins.result) & " = await __uxbUser[" & UXBJsQuote(callName) & "](" & userCallArgs & "); } else {" & UXBJsAssignTarget(ins.result) & " = " & fallbackExpr & "; }" & Chr(10)
+            Else
+                outText &= "      if (__uxbUser[" & UXBJsQuote(callName) & "]) { await __uxbUser[" & UXBJsQuote(callName) & "](" & userCallArgs & "); } else { " & fallbackExpr & "; }" & Chr(10)
+            End If
+        End If
+    End Select
+    Return 1
+End Function
+
+Private Function UXBJsTargetBlockId(ByRef textValue As String) As Integer
+    Return Val(Trim(textValue))
+End Function
+
+' S-301: `divisor === 0` (also -0) raises a run time error before the integer quotient/remainder is formed. rhs is a variable slot, a
+' literal or a temp (no side effects), so naming it twice is safe.
+Private Function UXBJsDivisorGuard(ByRef divisorExpr As String, ByRef messageText As String, ByRef okExpr As String) As String
+    Return "((" & divisorExpr & ") === 0 ? (() => { throw new Error(" & UXBJsQuote(messageText) & "); })() : " & okExpr & ")"
+End Function
+
+Private Sub UXBJsEmitCompoundAssign(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef jsop As String, ByRef opName As String)
+    Dim lhs As String
+    Dim rhs As String
+    If ins.operandCount >= 2 Then
+        lhs = UXBJsAssignTarget(ins.operands(0))
+        Dim targetType As String = UXBJsStaticTypeForOperand(ins.operands(0))
+        If UXBJsNormType(targetType) = "STRING" Or UXBJsNormType(targetType) = "WSTRING" Or UXBJsNormType(targetType) = "ZSTRING" Then
+            If opName = "ADD" Then
+                outText &= "      " & lhs & " = (" & lhs & " + " & UXBJsOperand(ins.operands(1)) & ");" & Chr(10)
+            Else
+                outText &= "      " & lhs & " = (" & lhs & " " & jsop & " " & UXBJsOperand(ins.operands(1)) & ");" & Chr(10)
+            End If
+        ElseIf UXBJsTypeIsWide(targetType) <> 0 Then
+            ' S-085: genis hedefte bilesik atama hibrit yardimcilarla (Number hizli yol, tasmada BigInt) 64 bitte sarilir.
+            Dim w As String = UXBJsWideFn(targetType)
+            Dim u As String = UXBJsWideU(targetType)
+            Dim r As String = UXBJsOperand(ins.operands(1))
+            Dim e As String
+            Select Case opName
+            Case "ADD": e = "ux.add64(" & lhs & ", " & r & u & ")"
+            Case "SUB": e = "ux.sub64(" & lhs & ", " & r & u & ")"
+            Case "MUL": e = "ux.mul64(" & lhs & ", " & r & u & ")"
+            Case "IDIV": e = "ux.div64(" & lhs & ", " & r & u & ")"
+            Case "MOD": e = "ux.mod64(" & lhs & ", " & r & u & ")"
+            Case "DIV": e = w & "(Number(" & lhs & ") / Number(" & r & "))"
+            Case "SHL": e = "ux.bit64(ux.big(" & lhs & ") << (ux.big(" & r & ") & 63n)" & u & ")"
+            Case "SHR"
+                If u <> "" Then
+                    e = "ux.bit64(BigInt.asUintN(64, ux.big(" & lhs & ")) >> (ux.big(" & r & ") & 63n)" & u & ")"
+                Else
+                    e = "ux.bit64(BigInt.asIntN(64, ux.big(" & lhs & ")) >> (ux.big(" & r & ") & 63n))"
+                End If
+            Case "OR": e = "ux.or64(" & lhs & ", " & r & u & ")"
+            Case "XOR": e = "ux.xor64(" & lhs & ", " & r & u & ")"
+            Case Else: e = "ux.bit64(ux.big(" & lhs & ") " & jsop & " ux.big(" & r & ")" & u & ")"
+            End Select
+            outText &= "      " & lhs & " = " & e & ";" & Chr(10)
+        Else
+            rhs = UXBJsOperandNumber(ins.operands(1))
+            outText &= "      " & lhs & " = (" & lhs & " " & jsop & " " & rhs & ");" & Chr(10)
+        End If
+    End If
+End Sub
+
+Private Function UXBJsScalarCastExpression(ByRef sourceExpr As String, ByRef targetTypeRaw As String) As String
+    Dim t As String
+    t = UCase(Trim(targetTypeRaw))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Select Case t
+    Case "BOOL": t = "BOOLEAN"
+    Case "BYTE", "UBYTE": t = "U8"
+    Case "SHORT": t = "I16"
+    Case "USHORT": t = "U16"
+    Case "INTEGER", "LONG": t = "I32"
+    Case "UINTEGER", "ULONG": t = "U32"
+    Case "LONGINT": t = "I64"
+    Case "ULONGINT": t = "U64"
+    Case "SINGLE", "SNG", "SNGLE": t = "F32"
+    Case "DOUBLE", "DBL", "DBLE": t = "F64"
+    End Select
+    Select Case t
+    Case "BOOLEAN": Return "(Number(" & sourceExpr & ") !== 0 ? -1 : 0)"
+    Case "U8": Return "Number(BigInt.asUintN(8, ux.big(" & sourceExpr & ")))"
+    Case "U16": Return "Number(BigInt.asUintN(16, ux.big(" & sourceExpr & ")))"
+    Case "U32": Return "Number(BigInt.asUintN(32, ux.big(" & sourceExpr & ")))"
+    Case "U64": Return "ux.u64(" & sourceExpr & ")"
+    Case "I8": Return "Number(BigInt.asIntN(8, ux.big(" & sourceExpr & ")))"
+    Case "I16": Return "Number(BigInt.asIntN(16, ux.big(" & sourceExpr & ")))"
+    Case "I32": Return "Number(BigInt.asIntN(32, ux.big(" & sourceExpr & ")))"
+    Case "I64": Return "ux.i64(" & sourceExpr & ")"
+    Case "F32": Return "Math.fround(Number(" & sourceExpr & "))"
+    Case "F64", "PTR": Return "Number(" & sourceExpr & ")"
+    End Select
+    Return "(() => { throw new Error(" & UXBJsQuote("unsupported scalar CAST target: " & t) & "); })()"
+End Function
+
+Private Function UXBJsIsScalarStoreType(ByRef rawType As String) As Integer
+    Dim t As String = UCase(Trim(rawType))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Select Case t
+    Case "BOOL", "BOOLEAN", "BYTE", "UBYTE", "I8", "U8", "SHORT", "I16", "USHORT", "U16", _
+         "INTEGER", "LONG", "I32", "UINTEGER", "ULONG", "U32", "LONGINT", "I64", "ULONGINT", "U64", _
+         "SINGLE", "SNG", "SNGLE", "F32", "DOUBLE", "DBL", "DBLE", "F64", "PTR"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+
+' S-088: an operation whose instruction carries the static type U32 wraps modulo 2^32 (the
+' temporary too, not only a later store). MUL uses Math.imul so the LOW 32 bits stay exact
+' (a plain double product loses them above 2^53); the others fit a double exactly.
+Private Function UXBJsWrapIfU32(ByRef ins As MIRIRInstruction, ByRef op As String, ByRef lhs As String, ByRef rhs As String, ByRef exprText As String) As String
+    Dim t As String
+    t = UCase(Trim(ins.resultType))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    If t <> "U32" Then Return exprText
+    Select Case op
+    Case "MUL"
+        Return "(Math.imul(Number(" & lhs & "), Number(" & rhs & ")) >>> 0)"
+    Case "ADD", "SUB", "SHL", "AND", "OR", "XOR", "NEG", "NOT", "NAND", "NOR", "XNOR", "IMP", "CIMP", "NIMP", "NCIMP", "NOTA", "NOTB", "ROL", "ROR"
+        Return "((" & exprText & ") >>> 0)"
+    End Select
+    Return exprText
+End Function
+
+Private Function UXBJsWrapRotateByType(ByRef ins As MIRIRInstruction, ByRef exprText As String) As String
+    Dim t As String
+    t = UCase(Trim(ins.resultType))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Select Case t
+    Case "U8", "UBYTE": Return "((" & exprText & ") & 255)"
+    Case "U16", "USHORT": Return "((" & exprText & ") & 65535)"
+    Case "U32", "UINTEGER", "UINT", "ULONG": Return "((" & exprText & ") >>> 0)"
+    Case "I8", "BYTE", "SBYTE": Return "((" & exprText & " << 24) >> 24)"
+    Case "I16", "SHORT": Return "((" & exprText & " << 16) >> 16)"
+    Case "I32", "INTEGER", "INT", "LONG": Return "((" & exprText & ") | 0)"
+    End Select
+    Return exprText
+End Function
+
+Private Function UXBJsRotateExpression(ByRef ins As MIRIRInstruction, ByRef op As String, ByRef lhs As String, ByRef rhs As String) As String
+    Dim t As String = UCase(Trim(ins.resultType))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Dim widthBits As Integer = 64
+    Dim unsignedResult As Integer = 0
+    Select Case t
+    Case "U8", "UBYTE": widthBits = 8: unsignedResult = 1
+    Case "I8", "BYTE", "SBYTE": widthBits = 8
+    Case "U16", "USHORT": widthBits = 16: unsignedResult = 1
+    Case "I16", "SHORT": widthBits = 16
+    Case "U32", "UINTEGER", "UINT", "ULONG": widthBits = 32: unsignedResult = 1
+    Case "I32", "INTEGER", "INT", "LONG": widthBits = 32
+    Case "U64", "ULONGINT": unsignedResult = 1
+    End Select
+    Dim countMask As Integer = widthBits - 1
+    Dim sourceExpr As String = "BigInt.asUintN(" & LTrim(Str(widthBits)) & ", ux.big(" & lhs & "))"
+    Dim shiftExpr As String = "BigInt(Number(" & rhs & ") & " & LTrim(Str(countMask)) & ")"
+    Dim inverseShift As String = "BigInt((" & LTrim(Str(widthBits)) & " - (Number(" & rhs & ") & " & LTrim(Str(countMask)) & ")) & " & LTrim(Str(countMask)) & ")"
+    Dim rotated As String
+    If op = "ROL" Then
+        rotated = "((" & sourceExpr & " << " & shiftExpr & ") | (" & sourceExpr & " >> " & inverseShift & "))"
+    Else
+        rotated = "((" & sourceExpr & " >> " & shiftExpr & ") | (" & sourceExpr & " << " & inverseShift & "))"
+    End If
+    If widthBits = 64 And UXBJsTypeIsWide(ins.resultType) <> 0 Then Return UXBJsWideFn(ins.resultType) & "(" & rotated & ")"
+    If unsignedResult <> 0 Then Return "Number(BigInt.asUintN(" & LTrim(Str(widthBits)) & ", " & rotated & "))"
+    Return "Number(BigInt.asIntN(" & LTrim(Str(widthBits)) & ", " & rotated & "))"
+End Function
+
+' S-085: Number aritmetigiyle uretilen ikili islemler (BigInt ile karisinca TypeError ya da === ile yanlis esitsizlik verir).
+' BigInt tabanli bit/isaretsiz islemler genis islenenini kesin okur; onlara Number indirmesi uygulanmaz. Metin sonucu
+' (STR_CONCAT -> ADD) BigInt'i ondalik metne kendisi cevirir.
+Private Function UXBJsBinaryNeedsNumberOperands(ByRef op As String, ByRef resultType As String) As Integer
+    If UXBJsNormType(resultType) = "STRING" Then Return 0
+    Select Case op
+    Case "ADD", "SUB", "MUL", "DIV", "IDIV", "MOD", "POW", "EQ", "NE", "LT", "LE", "GT", "GE", "ANDALSO", "ORELSE"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+' S-085: genis (I64/U64) sonuclu ikili islem BigInt uzerinde, 64 bite sarilarak; genis islenenli tamsayi karsilastirmasi
+' BigInt uzerinde kesin yapilir. Islenmeyen durumda 0 doner ve Number yolu kullanilir.
+Private Function UXBJsWideBinaryExpression(ByRef ins As MIRIRInstruction, ByRef op As String, ByRef exprOut As String) As Integer
+    Dim l As String = UXBJsOperand(ins.operands(0))
+    Dim r As String = UXBJsOperand(ins.operands(1))
+    If UXBJsTypeIsWide(ins.resultType) <> 0 Then
+        ' Aritmetik: hibrit yardimci (iki guvenli Number -> Number hizli yol; tasmada BigInt + 64 bit sarma).
+        ' Bit islemleri: BigInt uzerinde, ux.bit64 ile hibrit bicime normalize.
+        Dim w As String = UXBJsWideFn(ins.resultType)
+        Dim u As String = UXBJsWideU(ins.resultType)
+        Dim a As String = "ux.big(" & l & ")"
+        Dim b As String = "ux.big(" & r & ")"
+        Dim sh As String = "(ux.big(" & r & ") & 63n)"
+        Select Case op
+        Case "ADD": exprOut = "ux.add64(" & l & ", " & r & u & ")"
+        Case "SUB": exprOut = "ux.sub64(" & l & ", " & r & u & ")"
+        Case "MUL": exprOut = "ux.mul64(" & l & ", " & r & u & ")"
+        Case "IDIV": exprOut = "ux.div64(" & l & ", " & r & u & ")"
+        Case "MOD": exprOut = "ux.mod64(" & l & ", " & r & u & ")"
+        Case "UIDIV": exprOut = w & "(ux.div64(" & l & ", " & r & ", 1))"
+        Case "UMOD": exprOut = w & "(ux.mod64(" & l & ", " & r & ", 1))"
+        Case "AND": exprOut = "ux.and64(" & l & ", " & r & u & ")"
+        Case "OR": exprOut = "ux.or64(" & l & ", " & r & u & ")"
+        Case "XOR": exprOut = "ux.xor64(" & l & ", " & r & u & ")"
+        Case "SHL": exprOut = "ux.bit64(" & a & " << " & sh & u & ")"
+        Case "SHR"
+            If u <> "" Then
+                exprOut = "ux.bit64(BigInt.asUintN(64, " & a & ") >> " & sh & u & ")"
+            Else
+                exprOut = "ux.bit64(BigInt.asIntN(64, " & a & ") >> " & sh & ")"
+            End If
+        Case "USHR": exprOut = "ux.bit64(BigInt.asUintN(64, " & a & ") >> " & sh & u & ")"
+        Case "NAND": exprOut = "ux.bit64(~(" & a & " & " & b & ")" & u & ")"
+        Case "NOR": exprOut = "ux.bit64(~(" & a & " | " & b & ")" & u & ")"
+        Case "XNOR": exprOut = "ux.bit64(~(" & a & " ^ " & b & ")" & u & ")"
+        Case "IMP": exprOut = "ux.bit64((~" & a & ") | " & b & u & ")"
+        Case "CIMP": exprOut = "ux.bit64(" & a & " | (~" & b & ")" & u & ")"
+        Case "NIMP": exprOut = "ux.bit64(" & a & " & (~" & b & ")" & u & ")"
+        Case "NCIMP": exprOut = "ux.bit64((~" & a & ") & " & b & u & ")"
+        Case "IDA": exprOut = w & "(" & l & ")"
+        Case "IDB": exprOut = w & "(" & r & ")"
+        Case "NOTA": exprOut = "ux.not64(" & l & u & ")"
+        Case "NOTB": exprOut = "ux.not64(" & r & u & ")"
+        Case Else: Return 0
+        End Select
+        Return 1
+    End If
+    Select Case op
+    Case "EQ", "NE", "LT", "LE", "GT", "GE"
+        If UXBJsOperandIsWide(ins.operands(0)) = 0 And UXBJsOperandIsWide(ins.operands(1)) = 0 Then Return 0
+        Dim cmp As String
+        Select Case op
+        Case "EQ": cmp = " == "
+        Case "NE": cmp = " != "
+        Case "LT": cmp = " < "
+        Case "LE": cmp = " <= "
+        Case "GT": cmp = " > "
+        Case Else: cmp = " >= "
+        End Select
+        ' JS'in BigInt/Number karisik iliskisel karsilastirmasi ve gevsek esitligi (==, !=) matematiksel ve kesindir
+        ' (5n < 5.5, 2n**60n == 2**60); donusum/ayirma maliyeti yoktur. Tek istisna dil kurali S-077: U64 islenen
+        ' tamsayi karsilastirmasini isaretsiz yapar (I64 -1 = U64 max); o durumda iki taraf ux.u64 ile normalize edilir.
+        Dim lType As String = UXBJsStaticTypeRaw(ins.operands(0))
+        Dim rType As String = UXBJsStaticTypeRaw(ins.operands(1))
+        If UXBJsTypeIsUnsignedWide(lType) <> UXBJsTypeIsUnsignedWide(rType) AndAlso UXBJsOperandIsIntegral(ins.operands(0)) <> 0 AndAlso UXBJsOperandIsIntegral(ins.operands(1)) <> 0 Then
+            exprOut = "((ux.u64(" & l & ")" & cmp & "ux.u64(" & r & ")) ? -1 : 0)"
+        Else
+            exprOut = "(((" & l & ")" & cmp & "(" & r & ")) ? -1 : 0)"
+        End If
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Public Function UXBJsEmitInstruction(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef errText As String) As Integer
+    Dim op As String
+    Dim jsop As String
+    Dim cond As String
+    Dim targetLabel As String
+    Dim args As String
+    Dim lhs As String
+    Dim rhs As String
+
+    op = UXBJsCanonicalOpcode(ins.opcode)
+    outText &= UXBJsSourceComment(ins)
+
+    If UXBJsSurfaceIsMetadata(op) <> 0 Then
+        outText &= "      ;" & Chr(10)
+        Return 1
+    End If
+
+    If UXBJsNativeOnly(op) <> 0 Then
+        Return UXBJsEmitNativeBlocked(ins, outText, op)
+    End If
+
+    Select Case op
+    Case "LOAD_CONST"
+        If Trim(ins.result) <> "" And ins.operandCount >= 1 Then
+            Dim constExpr As String = UXBJsOperand(ins.operands(0))
+            If UXBJsTypeIsF32(ins.resultType) <> 0 Then
+                constExpr = "Math.fround(Number(" & constExpr & "))"
+            ElseIf UXBJsTypeIsWide(ins.resultType) <> 0 And UXBJsIsUnsafeIntegerText(constExpr) <> 0 Then
+                ' S-085: 2^53 ustu tamsayi sabiti Number'a yazilirsa yuvarlanir; kesin BigInt sabiti olarak uretilir.
+                constExpr = UXBJsWideFn(ins.resultType) & "(" & constExpr & "n)"
+            End If
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & constExpr & ";" & Chr(10)
+        End If
+
+    Case "LOAD_VAR"
+        If Trim(ins.result) <> "" And ins.operandCount >= 1 Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsOperand(ins.operands(0)) & ";" & Chr(10)
+
+    Case "STORE_VAR"
+        If ins.operandCount >= 2 Then
+            Dim storeExpr As String = UXBJsOperand(ins.operands(1))
+            Dim storeTargetType As String = UXBJsStaticTypeForOperand(ins.operands(0))
+            Dim storeSourceType As String = UXBJsStaticTypeForOperand(ins.operands(1))
+            Dim storeTargetIsRef As Integer = IIf(Left(UCase(Trim(storeTargetType)), 7) = "REF TO ", 1, 0)
+            If storeTargetIsRef = 0 And gJsCurrentModulePtr <> 0 Then
+                For storeGlobalIdx As Integer = 0 To gJsCurrentModulePtr->globalVarCount - 1
+                    If UCase(Trim(gJsCurrentModulePtr->globalVars(storeGlobalIdx))) = UCase(Trim(ins.operands(0))) And Left(UCase(Trim(gJsCurrentModulePtr->globalVarTypes(storeGlobalIdx))), 7) = "REF TO " Then storeTargetIsRef = 1: Exit For
+                Next storeGlobalIdx
+            End If
+            If UCase(Trim(ins.srcLoc.lexemeSnippet)) <> "DIM" And (storeTargetIsRef <> 0 Or UCase(Trim(storeSourceType)) = "REF" Or Left(UCase(Trim(storeSourceType)), 7) = "REF TO ") Then storeExpr = "ux.refAlias(" & storeExpr & ")"
+            If UXBJsTypeIsWide(storeTargetType) <> 0 Then
+                storeExpr = UXBJsWideFn(storeTargetType) & "(" & storeExpr & ")"
+            ElseIf UXBJsIsScalarStoreType(storeTargetType) <> 0 Then
+                storeExpr = UXBJsScalarCastExpression(storeExpr, storeTargetType)
+            ElseIf UXBJsTypeIsF32(ins.resultType) <> 0 Then
+                storeExpr = "Math.fround(Number(" & storeExpr & "))"
+            End If
+            outText &= "      " & UXBJsAssignTarget(ins.operands(0)) & " = " & storeExpr & ";" & Chr(10)
+            ' R2/S-031/K9: aggregate TYPE values carried by ITER_NEXT are
+            ' objects in JS.  Keep the legacy dotted field slots in sync so
+            ' ITEM.FIELD expressions observe the element that was bound.
+            If UXBJsIsScalarStoreType(storeTargetType) = 0 And UXBJsNormType(storeTargetType) <> "" Then
+                outText &= "      if (" & UXBJsAssignTarget(ins.operands(1)) & " && typeof " & UXBJsAssignTarget(ins.operands(1)) & " === ""object"") { for (const __uxb_k of Object.keys(" & UXBJsAssignTarget(ins.operands(1)) & ")) vars[" & Chr(34) & UCase(ins.operands(0)) & "." & Chr(34) & " + __uxb_k] = " & UXBJsAssignTarget(ins.operands(1)) & "[__uxb_k]; }" & Chr(10)
+            End If
+        ElseIf ins.operandCount >= 1 And Trim(ins.result) <> "" Then
+            Dim storeResultExpr As String = UXBJsOperand(ins.operands(0))
+            Dim storeResultType As String = UXBJsStaticTypeForOperand(ins.result)
+            Dim storeResultIsRef As Integer = IIf(Left(UCase(Trim(storeResultType)), 7) = "REF TO ", 1, 0)
+            If storeResultIsRef = 0 And gJsCurrentModulePtr <> 0 Then
+                For storeResultGlobalIdx As Integer = 0 To gJsCurrentModulePtr->globalVarCount - 1
+                    If UCase(Trim(gJsCurrentModulePtr->globalVars(storeResultGlobalIdx))) = UCase(Trim(ins.result)) And Left(UCase(Trim(gJsCurrentModulePtr->globalVarTypes(storeResultGlobalIdx))), 7) = "REF TO " Then storeResultIsRef = 1: Exit For
+                Next storeResultGlobalIdx
+            End If
+            If UCase(Trim(ins.srcLoc.lexemeSnippet)) <> "DIM" And (storeResultIsRef <> 0 Or UCase(Trim(UXBJsStaticTypeForOperand(ins.operands(0)))) = "REF") Then storeResultExpr = "ux.refAlias(" & storeResultExpr & ")"
+            If UXBJsTypeIsWide(storeResultType) <> 0 Then
+                storeResultExpr = UXBJsWideFn(storeResultType) & "(" & storeResultExpr & ")"
+            ElseIf UXBJsIsScalarStoreType(storeResultType) <> 0 Then
+                storeResultExpr = UXBJsScalarCastExpression(storeResultExpr, storeResultType)
+            ElseIf UXBJsTypeIsF32(ins.resultType) <> 0 Then
+                storeResultExpr = "Math.fround(Number(" & storeResultExpr & "))"
+            End If
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & storeResultExpr & ";" & Chr(10)
+            If UXBJsIsScalarStoreType(storeResultType) = 0 And UXBJsNormType(storeResultType) <> "" Then
+                outText &= "      if (" & UXBJsAssignTarget(ins.operands(0)) & " && typeof " & UXBJsAssignTarget(ins.operands(0)) & " === ""object"") { for (const __uxb_k of Object.keys(" & UXBJsAssignTarget(ins.operands(0)) & ")) vars[" & Chr(34) & UCase(ins.result) & "." & Chr(34) & " + __uxb_k] = " & UXBJsAssignTarget(ins.operands(0)) & "[__uxb_k]; }" & Chr(10)
+            End If
+        End If
+
+    Case "INC", "DEC"
+        If ins.operandCount >= 1 Then
+            Dim stepSign As String = IIf(op = "INC", " + ", " - ")
+            Dim stepType As String = UXBJsStaticTypeForOperand(ins.operands(0))
+            If UXBJsTypeIsWide(stepType) <> 0 Then
+                outText &= "      " & UXBJsAssignTarget(ins.operands(0)) & " = ux." & IIf(op = "INC", "add64", "sub64") & "(" & UXBJsOperand(ins.operands(0)) & ", 1" & UXBJsWideU(stepType) & ");" & Chr(10)
+            Else
+                outText &= "      " & UXBJsAssignTarget(ins.operands(0)) & " = (" & UXBJsOperand(ins.operands(0)) & stepSign & "1);" & Chr(10)
+            End If
+        End If
+
+    Case "ADD_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "+", "ADD"
+    Case "SUB_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "-", "SUB"
+    Case "MUL_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "*", "MUL"
+    Case "DIV_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "/", "DIV"
+    Case "IDIV_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "/", "IDIV"
+    Case "MOD_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "%", "MOD"
+    Case "SHL_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "<<", "SHL"
+    Case "SHR_ASSIGN": UXBJsEmitCompoundAssign ins, outText, ">>", "SHR"
+    Case "OR_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "|", "OR"
+    Case "XOR_ASSIGN": UXBJsEmitCompoundAssign ins, outText, "^", "XOR"
+
+    Case "NEG"
+        If Trim(ins.result) <> "" And ins.operandCount >= 1 Then
+            lhs = UXBJsOperandNumber(ins.operands(0))
+            rhs = ""
+            Dim negExpr As String = "-(" & lhs & ")"
+            If UXBJsTypeIsWide(ins.resultType) <> 0 Then negExpr = "ux.sub64(0, " & UXBJsOperand(ins.operands(0)) & UXBJsWideU(ins.resultType) & ")"
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsWrapIfU32(ins, op, lhs, rhs, negExpr) & ";" & Chr(10)
+        End If
+    Case "NOT"
+        If Trim(ins.result) <> "" And ins.operandCount >= 1 Then
+            lhs = UXBJsOperand(ins.operands(0))
+            rhs = ""
+            Dim notExpr As String = "Number(BigInt.asIntN(64, ~BigInt(" & lhs & ")))"
+            If UXBJsTypeIsWide(ins.resultType) <> 0 Then notExpr = "ux.not64(" & lhs & UXBJsWideU(ins.resultType) & ")"
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsWrapIfU32(ins, op, lhs, rhs, notExpr) & ";" & Chr(10)
+        End If
+    Case "ROL", "ROR"
+        If Trim(ins.result) <> "" And ins.operandCount >= 2 Then
+            lhs = UXBJsOperand(ins.operands(0))
+            rhs = UXBJsOperand(ins.operands(1))
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsRotateExpression(ins, op, lhs, rhs) & ";" & Chr(10)
+        End If
+    Case "POW"
+        If Trim(ins.result) <> "" And ins.operandCount >= 2 Then
+            If UXBJsTypeIsWide(ins.resultType) <> 0 Then
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.pow64(" & UXBJsOperand(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & UXBJsWideU(ins.resultType) & ");" & Chr(10)
+            Else
+                lhs = UXBJsOperandNumber(ins.operands(0))
+                rhs = UXBJsOperandNumber(ins.operands(1))
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsBinaryExpression(op, lhs, rhs) & ";" & Chr(10)
+            End If
+        End If
+
+    Case "CAST", "COERCE"
+        If Trim(ins.result) = "" Or ins.operandCount <> 1 Or Trim(ins.resultType) = "" Then
+            errText = "JS CAST requires one operand, result and target type"
+            Return 0
+        End If
+        lhs = UXBJsOperand(ins.operands(0))
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsScalarCastExpression(lhs, ins.resultType) & ";" & Chr(10)
+    Case "TYPEOF"
+        If Trim(ins.result) <> "" And ins.operandCount >= 1 Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.typeOf(" & UXBJsOperand(ins.operands(0)) & ");" & Chr(10)
+    Case "SIZEOF"
+        If Trim(ins.result) <> "" Then
+            If ins.operandCount >= 1 Then
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.sizeOf(" & UXBJsQuote(ins.operands(0)) & ");" & Chr(10)
+            Else
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.sizeOf(" & UXBJsQuote("") & ");" & Chr(10)
+            End If
+        End If
+    Case "OFFSETOF"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.offsetOf(" & UXBJsRawArgsFromInstruction(ins, 0) & ");" & Chr(10)
+    Case "CODEPTR", "LPTR", "ADDR_OF"
+        If Trim(ins.result) <> "" And ins.operandCount >= 1 Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.pointerOf(" & UXBJsQuote(op) & ", " & UXBJsQuote(ins.operands(0)) & ");" & Chr(10)
+
+    Case "ITER_CREATE"
+        If Trim(ins.result) = "" Or ins.operandCount <> 3 Then
+            errText = "JS ITER_CREATE requires result, source, kind and policy"
+            Return 0
+        End If
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.iterators.create(" & UXBJsOperand(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ");" & Chr(10)
+    Case "ITER_NEXT"
+        If Trim(ins.result) = "" Or ins.operandCount <> 2 Then
+            errText = "JS ITER_NEXT requires result, handle and hasValue target"
+            Return 0
+        End If
+        outText &= "      { const __uxb_iter_step = ux.iterators.next(" & UXBJsOperand(ins.operands(0)) & "); " & UXBJsAssignTarget(ins.result) & " = __uxb_iter_step.value; " & UXBJsAssignTarget(ins.operands(1)) & " = __uxb_iter_step.hasValue; }" & Chr(10)
+    Case "ITER_CLOSE"
+        If ins.operandCount <> 1 Then
+            errText = "JS ITER_CLOSE requires handle"
+            Return 0
+        End If
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.iterators.close(" & UXBJsOperand(ins.operands(0)) & ");" & Chr(10) Else outText &= "      ux.iterators.close(" & UXBJsOperand(ins.operands(0)) & ");" & Chr(10)
+    Case "ITER_AUX"
+        If Trim(ins.result) = "" Or ins.operandCount <> 1 Then
+            errText = "JS ITER_AUX requires result and handle"
+            Return 0
+        End If
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.iterators.aux(" & UXBJsOperand(ins.operands(0)) & ");" & Chr(10)
+
+    Case "CALL", "CALL_BUILTIN", "CALL_RUNTIME", "CALL_EXTERNAL", "CALL_DLL", "CALL_API"
+        If UXBJsEmitCall(ins, outText, errText) = 0 Then Return 0
+
+    Case "PRINT"
+        args = UXBJsArgsFromInstruction(ins, 0)
+        outText &= "      ux.print(" & args & ");" & Chr(10)
+    Case "INPUT"
+        args = UXBJsArgsFromInstruction(ins, 0)
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.input(" & args & ");" & Chr(10)
+    Case "CLS"
+        outText &= "      ux.cls();" & Chr(10)
+    Case "COLOR"
+        outText &= "      ux.color(" & UXBJsArgsFromInstruction(ins, 0) & ");" & Chr(10)
+    Case "LOCATE"
+        outText &= "      ux.locate(" & UXBJsArgsFromInstruction(ins, 0) & ");" & Chr(10)
+    Case "RANDOMIZE"
+        outText &= "      ux.randomize(" & UXBJsArgsFromInstruction(ins, 0) & ");" & Chr(10)
+    Case "TIMER", "RND"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.builtin(" & UXBJsQuote(op) & ", []);" & Chr(10)
+
+    Case "JMP"
+        If ins.operandCount >= 1 Then
+            targetLabel = UXBJsBlockLabel(UXBJsTargetBlockId(ins.operands(0)))
+            outText &= "      pc = " & UXBJsQuote(targetLabel) & "; continue;" & Chr(10)
+        End If
+    Case "JZ"
+        If ins.operandCount >= 2 Then
+            cond = UXBJsOperand(ins.operands(0))
+            targetLabel = UXBJsBlockLabel(UXBJsTargetBlockId(ins.operands(1)))
+            outText &= "      if (!(" & cond & ")) { pc = " & UXBJsQuote(targetLabel) & "; continue; }" & Chr(10)
+        End If
+    Case "JNZ"
+        If ins.operandCount >= 2 Then
+            cond = UXBJsOperand(ins.operands(0))
+            targetLabel = UXBJsBlockLabel(UXBJsTargetBlockId(ins.operands(1)))
+            outText &= "      if (" & cond & ") { pc = " & UXBJsQuote(targetLabel) & "; continue; }" & Chr(10)
+        End If
+    Case "GOSUB"
+        If ins.operandCount <> 2 Then errText = "JS GOSUB requires a resolved label and continuation": Return 0
+        outText &= "      if (__gosubReturns.length >= 16384) throw new Error('UXB_GOSUB_STACK_LIMIT');" & Chr(10)
+        outText &= "      __gosubReturns.push(" & UXBJsQuote(UXBJsBlockLabel(UXBJsTargetBlockId(ins.operands(1)))) & ");" & Chr(10)
+        outText &= "      pc = " & UXBJsQuote(UXBJsBlockLabel(UXBJsTargetBlockId(ins.operands(0)))) & "; continue;" & Chr(10)
+    Case "RET"
+        If ins.bareReturn <> 0 Then
+            outText &= "      if (__gosubReturns.length) { pc = __gosubReturns.pop(); continue; }" & Chr(10)
+            ' S-537: ana programda (MAIN) kaynak RETURN'u yalniz bir GOSUB'tan doner; yigin bossa sessizce bitmek yerine
+            ' acik calisma ani hatasidir (AST, MIR ile ayni ileti).
+            If gJsCurrentFunctionPtr <> 0 Then
+                If UCase(Trim(gJsCurrentFunctionPtr->name)) = "MAIN" Then outText &= "      throw new Error('RETURN used without GOSUB (9301)');" & Chr(10)
+            End If
+        End If
+        ' S-444: MIR exception lowering propagates an uncaught THROW/ASSERT
+        ' through a RET after the last routine boundary. Returning normally
+        ' here made the JS promise resolve with exit code 0 and hid the error.
+        ' CATCH paths clear __mir_exc_active before they reach their RET, so
+        ' this check preserves caught exceptions while making uncaught ones
+        ' follow the emitter's existing async error boundary. Functions that
+        ' never enter exception lowering do not have the hidden variable; an
+        ' absent value must be treated as the inactive state, not as NaN != 0.
+        ' S-243: only the MAIN routine turns a still active exception into a JS error. A routine that returns with the flag set hands it
+        ' to its caller, whose check after the call (MIR exception pass) jumps to the CATCH/FINALLY of an enclosing TRY or propagates it;
+        ' throwing here made a THROW inside a routine uncatchable by the caller's TRY.
+        Dim jsRetEndsProgram As Integer = 1
+        If gJsCurrentFunctionPtr <> 0 Then jsRetEndsProgram = IIf(UCase(Trim(gJsCurrentFunctionPtr->name)) = "MAIN", 1, 0)
+        If jsRetEndsProgram <> 0 Then outText &= "      if ((Number(" & UXBJsOperand("__mir_exc_active") & ") || 0) !== 0) { throw new Error(String(" & UXBJsOperand("__mir_exc_value") & ")); }" & Chr(10)
+        If ins.operandCount >= 1 Then
+            outText &= "      return " & UXBJsOperand(ins.operands(0)) & ";" & Chr(10)
+        ElseIf Trim(ins.result) <> "" Then
+            outText &= "      return " & UXBJsOperand(ins.result) & ";" & Chr(10)
+        Else
+            outText &= "      return;" & Chr(10)
+        End If
+
+    Case "METHOD_CALL"
+        Return UXBJsEmitMethodCall(ins, outText, errText)
+
+    Case "VIRTUAL_CALL"
+        Return UXBJsEmitVirtualMethodCall(ins, outText, errText)
+
+    Case "MEMORY_REF"
+        If ins.operandCount <> 4 Or Trim(ins.result) = "" Then errText = "JS MIR_MEMORY_REF requires kind,name,elementBytes,byteLength and result": Return 0
+        If UCase(Trim(ins.operands(0))) <> "ARRAY" Then errText = "JS MIR_MEMORY_REF unsupported kind: " & ins.operands(0): Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.memoryRefArray(" & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ");" & Chr(10)
+    Case "ARRAY_SIZEOF"
+        If ins.operandCount <> 3 Or Trim(ins.result) = "" Then errText = "JS MIR_ARRAY_SIZEOF requires name,elementBytes,elementCount and result": Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = (" & UXBJsOperandNumber(ins.operands(1)) & " * " & UXBJsOperandNumber(ins.operands(2)) & ");" & Chr(10)
+    Case "ARRAY_LBOUND", "ARRAY_UBOUND"
+        ' S-101: run-time bounds of a 1-D array (REDIM'd / array parameter); static bounds are constants.
+        If ins.operandCount <> 2 Or Trim(ins.result) = "" Then errText = "JS MIR_ARRAY_LBOUND/UBOUND requires name,dimension and result": Return 0
+        If Trim(ins.operands(1)) <> "1" Then errText = "JS MIR_ARRAY_LBOUND/UBOUND dimension must be 1 for run-time bounds: " & ins.operands(0): Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux." & IIf(op = "ARRAY_UBOUND", "arrayUBound", "arrayLBound") & "(" & UXBJsOperand(ins.operands(0)) & ");" & Chr(10)
+
+    Case "MEMORY_LOAD", "MIR_MEMORY_LOAD", "MIR_MEM_LOAD", "MIR_PEEK"
+        If ins.operandCount <> 3 Or Trim(ins.result) = "" Then errText = "JS MEMORY_LOAD requires mode,address,width": Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.memoryLoad(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ");" & Chr(10)
+    Case "MEMORY_STORE", "MIR_MEMORY_STORE", "MIR_MEM_STORE", "MIR_POKE"
+        If ins.operandCount <> 4 Then errText = "JS MEMORY_STORE requires mode,address,value,width": Return 0
+        outText &= "      ux.memoryStore(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ");" & Chr(10)
+    Case "MEMORY_COPY", "MIR_MEMORY_COPY", "MIR_MEM_COPY"
+        If ins.operandCount <> 5 Then errText = "JS MEMORY_COPY requires mode,src,dst,count,width": Return 0
+        outText &= "      ux.memoryCopy(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ", " & UXBJsOperand(ins.operands(4)) & ");" & Chr(10)
+    Case "MEMORY_FILL", "MIR_MEMORY_FILL", "MIR_MEM_FILL"
+        If ins.operandCount <> 5 Then errText = "JS MEMORY_FILL requires mode,dst,value,count,width": Return 0
+        outText &= "      ux.memoryFill(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ", " & UXBJsOperand(ins.operands(4)) & ");" & Chr(10)
+    Case "MEMORY_READ_SEQUENCE", "MIR_MEMORY_READ_SEQUENCE"
+        If ins.operandCount <> 3 Or Trim(ins.result) = "" Then errText = "JS MEMORY_READ_SEQUENCE requires mode,address,length,result": Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.memoryReadSequence(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ");" & Chr(10)
+    Case "MEMORY_WRITE_SEQUENCE", "MIR_MEMORY_WRITE_SEQUENCE"
+        If ins.operandCount <> 4 Then errText = "JS MEMORY_WRITE_SEQUENCE requires mode,dst,source,length": Return 0
+        outText &= "      ux.memoryWriteSequence(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ");" & Chr(10)
+    Case "DELETE_OBJECT"
+        If ins.operandCount < 1 Then
+            errText = "JS DELETE_OBJECT requires object operand"
+            Return 0
+        End If
+        outText &= "      await ux.objectDelete(" & UXBJsOperand(ins.operands(0)) & ", true);" & Chr(10)
+
+    Case "DIM"
+        ' DIM only ever reaches MIR as an instruction for array declarations (var, lowerBound,
+        ' upperBound) -- a plain scalar DIM never emits one (see mir_lower_stmt_core_split.fbs),
+        ' so this is always the array form. Allocates the real backing array that ARRAY_LOAD/
+        ' ARRAY_STORE below need; the lower bound rides along on the array object itself so
+        ' indexed access stays correct for non-zero-based DIMs without any extra bookkeeping here.
+        If ins.operandCount >= 3 Then
+            Dim dimLower As String
+            Dim dimUpper As String
+            dimLower = UXBJsOperandNumber(ins.operands(1))
+            dimUpper = UXBJsOperandNumber(ins.operands(2))
+            Dim elementType As String = UXBJsStaticTypeForOperand(ins.operands(0))
+            If ins.operandCount >= 5 Then elementType = ins.operands(4)
+            ' S-765: ERASE(a) = UNALLOCATED DIM of an existing variable -> empty the old array first so a REF or
+            ' array parameter still holding it fails "array index out of bounds" (ux.arrayRelease ignores non-arrays).
+            If ins.operandCount >= 6 AndAlso ins.operands(5) = "UNALLOCATED" Then
+                outText &= "      ux.arrayRelease(" & UXBJsOperand(ins.operands(0)) & ");" & Chr(10)
+            End If
+            outText &= "      " & UXBJsAssignTarget(ins.operands(0)) & " = ux.arrayNew((" & dimUpper & ") - (" & dimLower & ") + 1, " & UXBJsFieldDefaultLiteral(elementType) & ", " & dimLower & ");" & Chr(10)
+        End If
+    Case "REDIM"
+        If ins.operandCount >= 3 Then
+            Dim redimTarget As String
+            Dim redimLower As String
+            Dim redimUpper As String
+            Dim redimPreserve As String
+            redimTarget = UXBJsAssignTarget(ins.operands(0))
+            redimLower = UXBJsOperandNumber(ins.operands(1))
+            redimUpper = UXBJsOperandNumber(ins.operands(2))
+            redimPreserve = IIf(ins.operandCount >= 4 And Trim(ins.operands(3)) = "1", "true", "false")
+            Dim redimElementType As String = UXBJsStaticTypeForOperand(ins.operands(0))
+            outText &= "      " & redimTarget & " = ux.arrayResize(" & redimTarget & ", (" & redimUpper & ") - (" & redimLower & ") + 1, " & UXBJsFieldDefaultLiteral(redimElementType) & ", " & redimLower & ", " & redimPreserve & ");" & Chr(10)
+        End If
+
+    Case "ARRAY_FIELD_LOAD", "ARRAY_FIELD_STORE"
+        Dim afStore As Integer = IIf(op = "ARRAY_FIELD_STORE", 1, 0)
+        If ins.operandCount <> 6 + afStore Then errText = "JS ARRAY_FIELD operand count invalid": Return 0
+        Dim afExpr As String = "ux.arrayField" & IIf(afStore <> 0, "Store(", "Load(")
+        afExpr &= UXBJsOperand(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsQuote(ins.operands(2)) & ", "
+        If afStore <> 0 Then afExpr &= UXBJsOperand(ins.operands(3)) & ", "
+        afExpr &= UXBJsOperand(ins.operands(4 + afStore)) & ", " & UXBJsOperand(ins.operands(5 + afStore)) & ", " & UXBJsQuote(ins.resultType) & ")"
+        If afStore <> 0 Then
+            outText &= "      " & afExpr & ";" & Chr(10)
+        Else
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & afExpr & ";" & Chr(10)
+        End If
+    Case "ARRAY_NEW"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.arrayNew(" & UXBJsArgsFromInstruction(ins, 0) & ");" & Chr(10)
+    Case "ARRAY_LOAD"
+        If Trim(ins.result) <> "" And ins.operandCount >= 2 Then
+            Dim arrayLoadExpr As String
+            arrayLoadExpr = "ux.arrayLoad(" & UXBJsOperand(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ")"
+            If UXBJsTypeIsF32(ins.resultType) <> 0 Then arrayLoadExpr = "Math.fround(Number(" & arrayLoadExpr & "))"
+            outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & arrayLoadExpr & ";" & Chr(10)
+        End If
+    Case "ARRAY_STORE"
+        If ins.operandCount >= 3 Then
+            Dim arrayStoreExpr As String
+            arrayStoreExpr = UXBJsOperand(ins.operands(2))
+            If UXBJsTypeIsF32(ins.resultType) <> 0 Then
+                arrayStoreExpr = "Math.fround(Number(" & arrayStoreExpr & "))"
+            ElseIf UXBJsTypeIsWide(ins.resultType) <> 0 Then
+                arrayStoreExpr = UXBJsWideFn(ins.resultType) & "(" & arrayStoreExpr & ")"
+            End If
+            outText &= "      ux.arrayStore(" & UXBJsOperand(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & arrayStoreExpr & ");" & Chr(10)
+        End If
+    Case "INLINE_FIELD_ARRAY_LOAD"
+        If ins.operandCount < 8 Or Trim(ins.result) = "" Then errText = "JS inline field load operands invalid": Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.inlineFieldLoad(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsQuote(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(6)) & ", " & UXBJsOperand(ins.operands(7)) & ", " & UXBJsQuote(ins.operands(3)) & ");" & Chr(10)
+    Case "INLINE_FIELD_ARRAY_STORE"
+        If ins.operandCount < 9 Then errText = "JS inline field store operands invalid": Return 0
+        outText &= "      ux.inlineFieldStore(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsOperand(ins.operands(1)) & ", " & UXBJsQuote(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ", " & UXBJsOperand(ins.operands(7)) & ", " & UXBJsOperand(ins.operands(8)) & ", " & UXBJsQuote(ins.operands(4)) & ");" & Chr(10)
+    Case "INLINE_FIELD_ARRAY_REF"
+        If ins.operandCount < 7 Or Trim(ins.result) = "" Then errText = "JS inline field REF operands invalid": Return 0
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.inlineFieldRef(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsQuote(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(5)) & ", " & UXBJsOperand(ins.operands(6)) & ");" & Chr(10)
+    Case "OBJECT_NEW"
+        If Trim(ins.result) <> "" Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = await ux.objectNewInternal(" & UXBJsQuote(ins.operands(0)) & ", [" & UXBJsArgsFromInstruction(ins, 2) & "]);" & Chr(10)
+    Case "FIELD_LOAD"
+        If Trim(ins.result) <> "" And ins.operandCount >= 2 Then outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.fieldLoad(" & UXBJsOperand(ins.operands(0)) & ", " & UXBJsQuote(ins.operands(1)) & ", " & UXBJsFieldDefaultLiteral(ins.resultType) & ");" & Chr(10)
+    Case "FIELD_STORE"
+        If ins.operandCount >= 3 Then outText &= "      ux.fieldStore(" & UXBJsOperand(ins.operands(0)) & ", " & UXBJsQuote(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ");" & Chr(10)
+    Case "UNION_FIELD_LOAD"
+        If Trim(ins.result) = "" Or ins.operandCount <> 5 Then
+            errText = "JS UNION_FIELD_LOAD requires root, field, offset, width, type and result"
+            Return 0
+        End If
+        outText &= "      " & UXBJsAssignTarget(ins.result) & " = ux.unionFieldLoad(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsQuote(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ", " & UXBJsQuote(ins.operands(4)) & ");" & Chr(10)
+    Case "UNION_FIELD_STORE"
+        If ins.operandCount <> 6 Then
+            errText = "JS UNION_FIELD_STORE requires root, field, value, offset, width and type"
+            Return 0
+        End If
+        outText &= "      ux.unionFieldStore(" & UXBJsQuote(ins.operands(0)) & ", " & UXBJsQuote(ins.operands(1)) & ", " & UXBJsOperand(ins.operands(2)) & ", " & UXBJsOperand(ins.operands(3)) & ", " & UXBJsOperand(ins.operands(4)) & ", " & UXBJsQuote(ins.operands(5)) & ");" & Chr(10)
+
+    Case "OPEN", "CLOSE", "GET", "PUT", "SEEK", "DELETE", "EOF", "LOF", "MEMCOPY", "MEMFILL", "PEEK", "POKE", "BROWSER_CALL", "HOST_CALL", "LIBRARY_CALL", "JS_CALL", "EXTFP_CALL", "JSON", "REGEX", "HTTP", "OS", "STRINGX", "LLAMA", "LUA", "PROLOG", "SQLITE", "CURL", "CRYPTO", "ARCHIVE", "IMAGE", "AUDIO", "GRAPHICS", "SERVER", "ONNX", "WEBGPU", "CANVAS"
+        args = UXBJsArgsFromInstruction(ins, 0)
+        UXBJsEmitHostCall ins, outText, op, args
+
+    Case "NATIVE_ONLY", "WASM_UNSUPPORTED", "DIAGNOSTIC_ONLY", "RESERVED_NODE", "BROKEN_NODE"
+        Return UXBJsEmitNativeBlocked(ins, outText, op)
+
+    Case Else
+        If UXBJsIsBinaryOpcode(op) <> 0 Then
+            jsop = UXBJsBinaryOp(op)
+            Dim wideBinExpr As String
+            If Trim(ins.result) <> "" And ins.operandCount >= 2 AndAlso UXBJsWideBinaryExpression(ins, op, wideBinExpr) <> 0 Then
+                outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & wideBinExpr & ";" & Chr(10)
+            ElseIf Trim(ins.result) <> "" And ins.operandCount >= 2 Then
+                If UXBJsBinaryNeedsNumberOperands(op, ins.resultType) <> 0 Then
+                    lhs = UXBJsOperandNumber(ins.operands(0))
+                    rhs = UXBJsOperandNumber(ins.operands(1))
+                Else
+                    lhs = UXBJsOperand(ins.operands(0))
+                    rhs = UXBJsOperand(ins.operands(1))
+                End If
+                If op = "IDIV" Then
+                    ' S-301: integer division by zero is a run time error in every other engine (AST, MIR, native trap, WASM trap);
+                    ' JS divided to Infinity/NaN and ran on (`10 \ 0` printed on, a later BigInt conversion failed with a confusing text).
+                    outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsDivisorGuard(rhs, "division by zero", "Math.trunc((" & lhs & ") / (" & rhs & "))") & ";" & Chr(10)
+                Else
+                    Dim binExpr As String = UXBJsBinaryExpression(op, lhs, rhs)
+                    If op = "MOD" Then binExpr = UXBJsDivisorGuard(rhs, "modulo by zero", binExpr)
+                    If UXBJsTypeIsF32(ins.resultType) <> 0 Then binExpr = "Math.fround(Number(" & binExpr & "))"
+                    outText &= "      " & UXBJsAssignTarget(ins.result) & " = " & UXBJsWrapIfU32(ins, op, lhs, rhs, binExpr) & ";" & Chr(10)
+                End If
+            End If
+        Else
+            args = UXBJsArgsFromInstruction(ins, 0)
+            UXBJsEmitHostCall ins, outText, op, args
+        End If
+    End Select
+    Return 1
+End Function
+
+#endif

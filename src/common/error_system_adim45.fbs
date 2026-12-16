@@ -1,0 +1,608 @@
+#ifndef UXB_COMMON_ERROR_SYSTEM_ADIM45_FBS
+#define UXB_COMMON_ERROR_SYSTEM_ADIM45_FBS
+
+#include once "json_builder.fbs"
+#include once "uxb_tool_locations.fbs"   ' S-771: varsayilan katalog <UXB_HOME>\i18n\hata_katalogu.csv
+
+' S-771: tek katalog kaynagi i18n/hata_katalogu.csv (kod;sinif;en;tr, UTF-8). Asagidaki gomulu katalog
+' yalniz o dosya bulunamazsa kullanilan asgari yedektir; --error-language-file dosyasi ikisinin ustune yuklenir.
+Const UXB_ERROR45_MAX_CATALOG As Integer = 600
+Const UXB_ERROR45_MAX_LOG_BYTES As LongInt = 60 * 1024
+
+' Kaydin kokeni: gomulu (0) ve kullanici --error-language-file (2) kayitlari tani iletisinin YERINE gecer
+' (eski davranis, tests/compiler_consolidation catalog_en/tr); yalniz varsayilan dosyadan gelen yeni kodlar (1)
+' ayrintili iletiyi korur, eksik dili "katalog metni: ayrinti" olarak doldurur.
+Const UXB_ERROR45_ORIGIN_BUILTIN As Integer = 0
+Const UXB_ERROR45_ORIGIN_DEFAULT_FILE As Integer = 1
+Const UXB_ERROR45_ORIGIN_USER_FILE As Integer = 2
+
+Type UXBErrorCatalogEntry45
+    codeText As String
+    classText As String
+    messageEn As String
+    messageTr As String
+    origin As Integer
+End Type
+
+Type UXBErrorSystemState45
+    initialized As Integer
+    language As String
+    errorLogPath As String
+    catalogPath As String
+    mirrorToTerminal As Integer
+    sourcePath As String
+    explicitLogPath As Integer
+    terminalFormat As String
+    catalogCount As Integer
+    catalog(0 To UXB_ERROR45_MAX_CATALOG - 1) As UXBErrorCatalogEntry45
+End Type
+
+Dim Shared gUXBError45 As UXBErrorSystemState45
+
+Private Function UXBErr45Ts() As String
+    Return Date$ & " " & Time$
+End Function
+
+Private Function UXBErr45Lang(ByVal langText As String) As String
+    Dim l As String
+    l = LCase(Trim(langText))
+    If l = "tr" Or l = "turkish" Then Return "tr"
+    Return "en"
+End Function
+
+Private Function UXBErr45DirName(ByVal p As String) As String
+    Dim i As Integer
+    For i = Len(p) To 1 Step -1
+        If Mid(p, i, 1) = "\" Or Mid(p, i, 1) = "/" Then Return Left(p, i - 1)
+    Next i
+    Return "."
+End Function
+
+Private Sub UXBErr45EnsureDir(ByVal pathText As String)
+    If Trim(pathText) = "" Then Exit Sub
+    Dim d As String
+    d = UXBErr45DirName(pathText)
+    If d = "." Or d = "" Then Exit Sub
+    If Dir(d) <> "" Then Exit Sub
+
+    Dim norm As String
+    norm = ""
+    Dim j As Integer
+    For j = 1 To Len(d)
+        Dim chj As String
+        chj = Mid(d, j, 1)
+        If chj = "/" Then
+            norm &= "\"
+        Else
+            norm &= chj
+        End If
+    Next j
+
+    Dim i As Integer
+    Dim cur As String
+    cur = ""
+    For i = 1 To Len(norm)
+        Dim ch As String
+        ch = Mid(norm, i, 1)
+        cur &= ch
+        If ch = "\" Then
+            If Len(cur) > 0 And Right(cur, 1) = "\" And Len(cur) > 3 Then
+                Dim partial As String
+                partial = Left(cur, Len(cur) - 1)
+                If partial <> "" And Dir(partial) = "" Then MkDir partial
+            End If
+        End If
+    Next i
+    If Dir(norm) = "" Then MkDir norm
+End Sub
+
+Private Function UXBErr45BaseNameNoExt(ByVal p As String) As String
+    Dim f As String
+    f = p
+    Dim i As Integer
+    For i = Len(f) To 1 Step -1
+        If Mid(f, i, 1) = "\" Or Mid(f, i, 1) = "/" Then
+            f = Mid(f, i + 1)
+            Exit For
+        End If
+    Next i
+    For i = Len(f) To 1 Step -1
+        If Mid(f, i, 1) = "." Then
+            Return Left(f, i - 1)
+        End If
+    Next i
+    Return f
+End Function
+
+Private Sub UXBErr45RotateIfNeeded(ByVal pathText As String)
+    If Trim(pathText) = "" Then Exit Sub
+    If Dir(pathText) = "" Then Exit Sub
+    Dim sz As LongInt
+    Dim f As Integer
+    f = FreeFile
+    On Error GoTo _rotErr
+    If Open(pathText For Binary Access Read As #f) <> 0 Then On Error GoTo 0: Exit Sub
+    sz = LOF(f)
+    Close #f
+    On Error GoTo 0
+    If sz < UXB_ERROR45_MAX_LOG_BYTES Then Exit Sub
+    Dim bak As String
+    bak = pathText & ".bak"
+    On Error GoTo _rotErr
+    ' Preserve earlier evidence; rotation must never replace an existing backup.
+    Dim suffix As Integer = 0
+    Do While Dir(bak) <> ""
+        suffix += 1
+        bak = pathText & ".bak." & LTrim(Str(suffix))
+    Loop
+    Name pathText As bak
+    On Error GoTo 0
+    Exit Sub
+_rotErr:
+    On Error GoTo 0
+End Sub
+
+Sub UXBErrorLogWriteFailure45(ByVal pathText As String, ByVal fileError As Integer)
+    Dim msgEn As String = "Diagnostic log could not be written: " & pathText
+    Dim msgTr As String = "Tani gunlugu yazilamadi: " & pathText
+    If gUXBError45.terminalFormat = "json" Then
+        Dim b As UXBJsonBuilder
+        UXBJsonInit b
+        UXBJsonBeginObject b
+        UXBJsonFieldString b, "code", "UXB_DIAGNOSTIC_LOG_WRITE_FAILED"
+        UXBJsonFieldString b, "severity", "error"
+        UXBJsonFieldString b, "message_en", msgEn
+        UXBJsonFieldString b, "message_tr", msgTr
+        UXBJsonFieldString b, "path", pathText
+        UXBJsonFieldInt b, "file_error", fileError
+        UXBJsonEndObject b
+        Print UXBJsonText(b)
+    Else
+        Print "ERROR: UXB_DIAGNOSTIC_LOG_WRITE_FAILED: " & IIf(gUXBError45.language = "tr", msgTr, msgEn) & " err=" & LTrim(Str(fileError))
+    End If
+    ' Do not recurse through the failed logger, or report a successful session.
+    End 22
+End Sub
+
+Private Sub UXBErr45Append(ByVal pathText As String, ByVal lineText As String)
+    If Trim(pathText) = "" Then Exit Sub
+    Dim f As Integer = FreeFile
+    On Error GoTo _aerr
+    UXBErr45EnsureDir pathText
+    UXBErr45RotateIfNeeded pathText
+    ' Rotation has its own error handler; restore ours for the actual append.
+    On Error GoTo _aerr
+    If Open(pathText For Append As #f) <> 0 Then GoTo _aerr
+    Print #f, lineText
+    Close #f
+    On Error GoTo 0
+    Exit Sub
+_aerr:
+    Dim fileError As Integer = Err
+    On Error GoTo 0
+    ' FreeBASIC closes outstanding handles at END; avoid a second failing close.
+    UXBErrorLogWriteFailure45 pathText, fileError
+End Sub
+
+Private Sub UXBErr45CatalogClear()
+    gUXBError45.catalogCount = 0
+End Sub
+
+' Katalogdaki kaydin sirasi; yoksa -1. Kodlar ASCII oldugu icin UCase karsilastirmasi yeterli.
+Private Function UXBErr45CatalogFind(ByVal codeText As String) As Integer
+    Dim wanted As String = UCase(Trim(codeText))
+    If wanted = "" Then Return -1
+    For i As Integer = 0 To gUXBError45.catalogCount - 1
+        If UCase(gUXBError45.catalog(i).codeText) = wanted Then Return i
+    Next i
+    Return -1
+End Function
+
+Private Sub UXBErr45CatalogAdd(ByVal codeText As String, ByVal classText As String, ByVal messageEn As String, ByVal messageTr As String = "", ByVal originValue As Integer = UXB_ERROR45_ORIGIN_BUILTIN)
+    ' An overlay replaces its code; appending made the builtin win every lookup.
+    Dim existing As Integer = UXBErr45CatalogFind(codeText)
+    If existing >= 0 Then
+        gUXBError45.catalog(existing).classText = Trim(classText)
+        gUXBError45.catalog(existing).messageEn = Trim(messageEn)
+        gUXBError45.catalog(existing).messageTr = Trim(messageTr)
+        ' Gomulu kodun metni varsayilan dosyadan gelse de davranisi (yerine gecme) degismez.
+        If originValue = UXB_ERROR45_ORIGIN_USER_FILE Then gUXBError45.catalog(existing).origin = originValue
+        Exit Sub
+    End If
+    If gUXBError45.catalogCount >= UXB_ERROR45_MAX_CATALOG Then Exit Sub
+    Dim i As Integer
+    i = gUXBError45.catalogCount
+    gUXBError45.catalog(i).codeText = Trim(codeText)
+    gUXBError45.catalog(i).classText = Trim(classText)
+    gUXBError45.catalog(i).messageEn = Trim(messageEn)
+    gUXBError45.catalog(i).messageTr = Trim(messageTr)
+    gUXBError45.catalog(i).origin = originValue
+    gUXBError45.catalogCount += 1
+End Sub
+
+Private Sub UXBErr45CatalogBuiltin()
+    UXBErr45CatalogClear
+    ' Range spread: E.0001 - E.0299
+    UXBErr45CatalogAdd "E.0001", "General", "General compiler message", "Genel derleyici bildirimi"
+    UXBErr45CatalogAdd "E.0010", "CLI", "Command line argument error", "Komut satiri arguman hatasi"
+    UXBErr45CatalogAdd "E.0020", "I18N", "Language file or message localization error", "Dil dosyasi veya mesaj yerellestirme hatasi"
+    UXBErr45CatalogAdd "E.0030", "Path", "File path or output path validation error", "Dosya veya cikti yolu dogrulama hatasi"
+    UXBErr45CatalogAdd "E.0040", "Report", "Report or JSON writing error", "Rapor veya JSON yazma hatasi"
+    UXBErr45CatalogAdd "E.0100", "Lexer", "Lexer/tokenization error", "Lexer/tokenlestirme hatasi"
+    UXBErr45CatalogAdd "E.0110", "Preprocessor", "Preprocessor/meta command error", "Onislemci/meta komut hatasi"
+    UXBErr45CatalogAdd "E.0120", "Include", "Include processing error", "Include isleme hatasi"
+    UXBErr45CatalogAdd "E.0200", "Parser", "Parser/syntax error", "Parser/sozdizimi hatasi"
+    UXBErr45CatalogAdd "E.0210", "AST", "AST contract or AST structure error", "AST sozlesme veya yapi hatasi"
+    UXBErr45CatalogAdd "E.0300", "Semantic", "Semantic analysis error", "Semantik analiz hatasi"
+    UXBErr45CatalogAdd "E.0310", "Type", "Type inference or type mismatch error", "Tip cikarimi veya tip uyusmazligi"
+    UXBErr45CatalogAdd "E.0320", "Layout", "Layout or memory model error", "Yerlesim veya bellek modeli hatasi"
+    UXBErr45CatalogAdd "E.0400", "MIR", "MIR lowering or verification error", "MIR indirgeme veya dogrulama hatasi"
+    UXBErr45CatalogAdd "E.0410", "Interpreter", "Interpreter execution error", "Yorumlayici calistirma hatasi"
+    UXBErr45CatalogAdd "E.0500", "Backend", "Backend/code generation error", "Backend/kod uretim hatasi"
+    UXBErr45CatalogAdd "E.0510", "X64", "x64 code generation error", "x64 kod uretim hatasi"
+    ' E.0520 (x86 kod uretim hatasi) S-666 ile emekli edildi: x86 kod uretimi yok; numara yeniden kullanilmaz.
+    UXBErr45CatalogAdd "E.0530", "JS", "JavaScript backend error", "JavaScript backend hatasi"
+    UXBErr45CatalogAdd "E.0540", "WAT", "WAT/WASM backend error", "WAT/WASM backend hatasi"
+    UXBErr45CatalogAdd "E.0550", "Browser", "Browser artifact generation error", "Tarayici artifact uretim hatasi"
+    UXBErr45CatalogAdd "E.0600", "Runtime", "Runtime or service error", "Runtime veya servis hatasi"
+    UXBErr45CatalogAdd "E.0610", "FFI", "DLL/API/FFI error", "DLL/API/FFI hatasi"
+    UXBErr45CatalogAdd "E.0620", "BIG", "BIG number runtime/type error", "BIG sayi runtime/tip hatasi"
+    UXBErr45CatalogAdd "E.0700", "Test", "Gate/test runner error", "Kapi/test kosucu hatasi"
+    UXBErr45CatalogAdd "E.0800", "Internal", "Internal consistency error", "Dahili tutarlilik hatasi"
+    UXBErr45CatalogAdd "UXB_IFF_ARGUMENT_COUNT", "Semantic", "IFF requires exactly three arguments (condition,true,false)", "IFF tam olarak uc arguman ister (kosul,dogru,yanlis)"
+    UXBErr45CatalogAdd "UXB_INVALID_ERROR_LIMIT", "CLI", "--error-limit must be an integer in 1..1000000", "--error-limit 1..1000000 araliginda bir tamsayi olmali"
+    UXBErr45CatalogAdd "UXB_FLOAT_INTEGER_RANGE", "Type", "Floating value cannot be converted to an integer", "Ondalik deger tamsayiya donusturulemiyor"
+    UXBErr45CatalogAdd "UXB_CALL_PAREN_REQUIRED", "Parser", "Callable statements require parentheses; use Name(...)", "Cagrilabilir deyimler parantez ister; Name(...) kullanin"
+    UXBErr45CatalogAdd "UXB_CONST_ASSIGNMENT", "Semantic", "Cannot assign to CONST; constants are read-only", "CONST degerine atama yapilamaz; sabitler salt okunurdur"
+    UXBErr45CatalogAdd "UXB_FFI_ARGUMENT_TYPE_LIST", "FFI", "CALL(DLL/API) argument type-list contains an unknown token", "CALL(DLL/API) arguman tip listesinde bilinmeyen simge var"
+    UXBErr45CatalogAdd "UXB_MIXED_STRING_NUMERIC", "Type", "String and numeric operands cannot be mixed; use STR or VAL", "STRING ve sayisal operandlar karistirilamaz; STR veya VAL kullanin"
+    UXBErr45CatalogAdd "UXB_INTERPRETER_COMPARE_MISMATCH", "Interpreter", "AST and MIR interpreter observable outputs differ", "AST ve MIR yorumlayicilarinin gozlenebilir program ciktilari farkli"
+    UXBErr45CatalogAdd "UXB_LIBTYPE_PROVIDER_UNAVAILABLE", "LibraryType", "Library type provider is unavailable for the selected execution target", "Secilen calistirma hedefi icin kutuphane tipi saglayicisi kullanilamiyor"
+    UXBErr45CatalogAdd "UXB_LIBTYPE_PROVIDER_MISSING", "LibraryType", "Library type provider is missing", "Kutuphane tipi saglayicisi eksik"
+    UXBErr45CatalogAdd "UXB_LIBTYPE_PROVIDER_TYPE_MISMATCH", "LibraryType", "Library type provider does not support this type", "Kutuphane tipi saglayicisi bu tipi desteklemiyor"
+    UXBErr45CatalogAdd "UXB_LIBTYPE_PROVIDER_OPERATION_UNAVAILABLE", "LibraryType", "Library type provider does not support this operation", "Kutuphane tipi saglayicisi bu islemi desteklemiyor"
+End Sub
+
+Private Function UXBErr45CsvField(ByVal lineText As String, ByVal idxWant As Integer) As String
+    Dim cur As String
+    cur = ""
+    Dim idx As Integer
+    idx = 0
+    Dim i As Integer
+    For i = 1 To Len(lineText)
+        Dim ch As String
+        ch = Mid(lineText, i, 1)
+        If ch = ";" Then
+            If idx = idxWant Then Return Trim(cur)
+            idx += 1
+            cur = ""
+        Else
+            cur &= ch
+        End If
+    Next i
+    If idx = idxWant Then Return Trim(cur)
+    Return ""
+End Function
+
+Private Sub UXBErr45CatalogOverlay(ByVal csvPath As String, ByVal originValue As Integer)
+    If Trim(csvPath) = "" Then Exit Sub
+    If Dir(csvPath) = "" Then Exit Sub
+    Dim f As Integer
+    f = FreeFile
+    On Error GoTo _cerr
+    If Open(csvPath For Input As #f) <> 0 Then GoTo _cerr
+    Do While Not Eof(f)
+        Dim lineText As String
+        Line Input #f, lineText
+        If Left(lineText, 3) = Chr(&hEF, &hBB, &hBF) Then lineText = Mid(lineText, 4)   ' UTF-8 BOM
+        lineText = Trim(lineText)
+        If lineText = "" Then Continue Do
+        If Left(lineText, 1) = "#" Then Continue Do
+        If LCase(Left(lineText, 5)) = "code;" Or LCase(Left(lineText, 4)) = "kod;" Then Continue Do
+        Dim c As String, className As String, msgEn As String, msgTr As String
+        c = UXBErr45CsvField(lineText, 0)
+        className = UXBErr45CsvField(lineText, 1)
+        msgEn = UXBErr45CsvField(lineText, 2)
+        msgTr = UXBErr45CsvField(lineText, 3)
+        If c = "" Then Continue Do
+        UXBErr45CatalogAdd c, className, msgEn, msgTr, originValue
+    Loop
+    Close #f
+    On Error GoTo 0
+    Exit Sub
+_cerr:
+    On Error GoTo 0
+End Sub
+
+' S-771: varsayilan katalog dosyasi (yoksa bos metin doner; o zaman gomulu yedek kullanilir).
+Function UXBErrorDefaultCatalogPath45() As String
+    Dim p As String = UXBToolHomeDir() & "\i18n\hata_katalogu.csv"
+    If Dir(p) <> "" Then Return p
+    Return ""
+End Function
+
+' Katalog sayisi (tests/hata_katalogu ve `uxb info` icin).
+Function UXBErrorCatalogCount45() As Integer
+    Return gUXBError45.catalogCount
+End Function
+
+' S-771: kodun verilen dildeki (tr/en) katalog metni; kod katalogda yoksa ya da metin bossa 0.
+' Hata sistemi henuz yapilandirilmadiysa (CLI ayristirmasindaki erken hatalar) katalog burada yuklenir;
+' sonraki UXBErrorSystemConfigure45 katalogu bastan kurar.
+Function UXBErrorCatalogText45(ByVal codeText As String, ByVal langText As String, ByRef textOut As String) As Integer
+    If gUXBError45.catalogCount = 0 Then
+        UXBErr45CatalogBuiltin
+        UXBErr45CatalogOverlay UXBErrorDefaultCatalogPath45(), UXB_ERROR45_ORIGIN_DEFAULT_FILE
+    End If
+    Dim i As Integer = UXBErr45CatalogFind(codeText)
+    If i < 0 Then Return 0
+    If UXBErr45Lang(langText) = "tr" Then textOut = Trim(gUXBError45.catalog(i).messageTr) Else textOut = Trim(gUXBError45.catalog(i).messageEn)
+    If textOut = "" Then Return 0
+    Return 1
+End Function
+
+' S-771: "KOD: ayrinti" ya da "KOD" bicimindeki ham hata metnini verilen dile cevirir:
+' katalog metni + ": " + ayrinti. Basinda katalogda olan bir kod yoksa bos metin doner (cagiran baska yola gecer).
+Function UXBErrorLocalizeCoded45(ByVal rawText As String, ByVal langText As String) As String
+    Dim t As String = Trim(rawText)
+    Dim n As Integer = 0
+    Do While n < Len(t)
+        Dim ch As Integer = Asc(Mid(t, n + 1, 1))
+        If (ch >= 65 AndAlso ch <= 90) OrElse (ch >= 48 AndAlso ch <= 57) OrElse ch = 95 OrElse ch = 46 Then n += 1 Else Exit Do
+    Loop
+    If n < 4 Then Return ""
+    Dim codeText As String = Left(t, n)
+    Dim rest As String = Mid(t, n + 1)
+    If rest <> "" AndAlso Left(rest, 1) <> ":" Then Return ""
+    Dim msg As String
+    If UXBErrorCatalogText45(codeText, langText, msg) = 0 Then Return ""
+    rest = Trim(Mid(rest, 2))
+    If rest = "" Then Return msg
+    Return msg & ": " & rest
+End Function
+
+Private Function UXBErr45GetClass(ByVal codeText As String, ByVal fallbackClass As String) As String
+    Dim i As Integer = UXBErr45CatalogFind(codeText)
+    If i >= 0 AndAlso Trim(gUXBError45.catalog(i).classText) <> "" Then Return gUXBError45.catalog(i).classText
+    Return fallbackClass
+End Function
+
+Private Function UXBErr45GetMsg(ByVal codeText As String, ByVal fallbackMsg As String) As String
+    Dim i As Integer = UXBErr45CatalogFind(codeText)
+    If i < 0 Then Return fallbackMsg
+    If gUXBError45.catalog(i).origin = UXB_ERROR45_ORIGIN_DEFAULT_FILE Then
+        ' S-771: ayrinti korunur; Turkcede kodlu ileti katalogla cevrilir.
+        If gUXBError45.language <> "tr" Then Return fallbackMsg
+        Dim localizedText As String = UXBErrorLocalizeCoded45(fallbackMsg, "tr")
+        If localizedText <> "" Then Return localizedText
+        Return fallbackMsg
+    End If
+    If gUXBError45.language = "tr" Then
+        If Trim(gUXBError45.catalog(i).messageTr) <> "" Then Return gUXBError45.catalog(i).messageTr
+    Else
+        If Trim(gUXBError45.catalog(i).messageEn) <> "" Then Return gUXBError45.catalog(i).messageEn
+    End If
+    Return fallbackMsg
+End Function
+
+
+Private Sub UXBErr45Infer(ByVal msgText As String, ByRef codeOut As String, ByRef classOut As String)
+    Dim m As String
+    m = LCase(msgText)
+    codeOut = "E.0001"
+    classOut = "General"
+    If InStr(m, "uxb_iff_argument_count:") > 0 Then codeOut = "UXB_IFF_ARGUMENT_COUNT": classOut = "Semantic": Exit Sub
+    If InStr(m, "uxb_invalid_error_limit:") > 0 Then codeOut = "UXB_INVALID_ERROR_LIMIT": classOut = "CLI": Exit Sub
+    If InStr(m, "uxb_float_integer_range:") > 0 Then codeOut = "UXB_FLOAT_INTEGER_RANGE": classOut = "Type": Exit Sub
+    If InStr(m, "uxb_call_paren_required:") > 0 Then codeOut = "UXB_CALL_PAREN_REQUIRED": classOut = "Parser": Exit Sub
+    If InStr(m, "uxb_const_assignment:") > 0 Then codeOut = "UXB_CONST_ASSIGNMENT": classOut = "Semantic": Exit Sub
+    If InStr(m, "uxb_ffi_argument_type_list:") > 0 Then codeOut = "UXB_FFI_ARGUMENT_TYPE_LIST": classOut = "FFI": Exit Sub
+    If InStr(m, "uxb_mixed_string_numeric:") > 0 Then codeOut = "UXB_MIXED_STRING_NUMERIC": classOut = "Type": Exit Sub
+    If InStr(m, "uxb_interpreter_compare_mismatch:") > 0 Then codeOut = "UXB_INTERPRETER_COMPARE_MISMATCH": classOut = "Interpreter": Exit Sub
+    If InStr(m, "uxb_libtype_provider_unavailable:") > 0 Then codeOut = "UXB_LIBTYPE_PROVIDER_UNAVAILABLE": classOut = "LibraryType": Exit Sub
+    If InStr(m, "uxb_libtype_provider_missing:") > 0 Then codeOut = "UXB_LIBTYPE_PROVIDER_MISSING": classOut = "LibraryType": Exit Sub
+    If InStr(m, "uxb_libtype_provider_type_mismatch:") > 0 Then codeOut = "UXB_LIBTYPE_PROVIDER_TYPE_MISMATCH": classOut = "LibraryType": Exit Sub
+    If InStr(m, "uxb_libtype_provider_operation_unavailable:") > 0 Then codeOut = "UXB_LIBTYPE_PROVIDER_OPERATION_UNAVAILABLE": classOut = "LibraryType": Exit Sub
+    If InStr(m, "cli") > 0 Or InStr(m, "arg") > 0 Then codeOut = "E.0010": classOut = "CLI": Exit Sub
+    If InStr(m, "lang") > 0 Or InStr(m, "i18n") > 0 Then codeOut = "E.0020": classOut = "I18N": Exit Sub
+    If InStr(m, "path") > 0 Or InStr(m, "dosya") > 0 Then codeOut = "E.0030": classOut = "Path": Exit Sub
+    If InStr(m, "json") > 0 Or InStr(m, "report") > 0 Then codeOut = "E.0040": classOut = "Report": Exit Sub
+    If InStr(m, "lexer") > 0 Or InStr(m, "token") > 0 Then codeOut = "E.0100": classOut = "Lexer": Exit Sub
+    If InStr(m, "preprocess") > 0 Or InStr(m, "meta") > 0 Then codeOut = "E.0110": classOut = "Preprocessor": Exit Sub
+    If InStr(m, "include") > 0 Then codeOut = "E.0120": classOut = "Include": Exit Sub
+    If InStr(m, "parser") > 0 Or InStr(m, "parse") > 0 Or InStr(m, "ayristirma") > 0 Then codeOut = "E.0200": classOut = "Parser": Exit Sub
+    If InStr(m, "ast") > 0 Then codeOut = "E.0210": classOut = "AST": Exit Sub
+    If InStr(m, "semantic") > 0 Or InStr(m, "anlamsal") > 0 Then codeOut = "E.0300": classOut = "Semantic": Exit Sub
+    If InStr(m, "type") > 0 Or InStr(m, "tip") > 0 Then codeOut = "E.0310": classOut = "Type": Exit Sub
+    If InStr(m, "layout") > 0 Then codeOut = "E.0320": classOut = "Layout": Exit Sub
+    If InStr(m, "mir") > 0 Then codeOut = "E.0400": classOut = "MIR": Exit Sub
+    If InStr(m, "interpreter") > 0 Or InStr(m, "exec") > 0 Or InStr(m, "runtime") > 0 Then codeOut = "E.0410": classOut = "Interpreter": Exit Sub
+    If InStr(m, "x64") > 0 Then codeOut = "E.0510": classOut = "X64": Exit Sub
+    If InStr(m, "js") > 0 Then codeOut = "E.0530": classOut = "JS": Exit Sub
+    If InStr(m, "wat") > 0 Or InStr(m, "wasm") > 0 Then codeOut = "E.0540": classOut = "WAT": Exit Sub
+    If InStr(m, "browser") > 0 Or InStr(m, "html") > 0 Then codeOut = "E.0550": classOut = "Browser": Exit Sub
+    If InStr(m, "ffi") > 0 Or InStr(m, "dll") > 0 Or InStr(m, "api") > 0 Then codeOut = "E.0610": classOut = "FFI": Exit Sub
+    If InStr(m, "big") > 0 Then codeOut = "E.0620": classOut = "BIG": Exit Sub
+    If InStr(m, "gate") > 0 Or InStr(m, "test") > 0 Then codeOut = "E.0700": classOut = "Test": Exit Sub
+End Sub
+
+Private Sub UXBErr45ExtractSrcPos(ByVal msgText As String, ByRef srcLineOut As Integer, ByRef srcColOut As Integer)
+    srcLineOut = 0
+    srcColOut = 0
+    Dim atPos As Integer
+    atPos = InStr(msgText, "@")
+    ' Compatibility only: structured producers pass their location directly.
+    If atPos <= 0 Then atPos = InStr(msgText, "[")
+    If atPos <= 0 Then Exit Sub
+    Dim frag As String
+    frag = Mid(msgText, atPos + 1)
+    Dim colon As Integer
+    colon = InStr(frag, ":")
+    If colon <= 0 Then Exit Sub
+    srcLineOut = ValInt(Left(frag, colon - 1))
+    srcColOut = ValInt(Mid(frag, colon + 1))
+    If srcLineOut <= 0 Then srcLineOut = 0: srcColOut = 0
+End Sub
+
+Sub UXBErrorSystemConfigure45(ByVal errorLogPathText As String, ByVal langText As String, ByVal catalogPathText As String, ByVal mirrorTerminal As Integer, ByVal explicitLogPath As Integer = 0)
+    gUXBError45.language = UXBErr45Lang(langText)
+    gUXBError45.catalogPath = Trim(catalogPathText)
+    gUXBError45.mirrorToTerminal = IIf(mirrorTerminal <> 0, 1, 0)
+    gUXBError45.explicitLogPath = explicitLogPath
+
+    If Trim(errorLogPathText) <> "" Then
+        gUXBError45.errorLogPath = errorLogPathText
+    Else
+        gUXBError45.errorLogPath = "build\manual\logs\uxbasic.hata.log"
+    End If
+
+    UXBErr45CatalogBuiltin
+    UXBErr45CatalogOverlay UXBErrorDefaultCatalogPath45(), UXB_ERROR45_ORIGIN_DEFAULT_FILE   ' S-771: tek kaynak i18n/hata_katalogu.csv
+    If Trim(gUXBError45.catalogPath) <> "" Then UXBErr45CatalogOverlay gUXBError45.catalogPath, UXB_ERROR45_ORIGIN_USER_FILE
+    gUXBError45.initialized = 1
+    UXBErr45Append gUXBError45.errorLogPath, "[" & UXBErr45Ts() & "] [INFO] [E.0001] class=General module=common/error_system_adim45.fbs module_line=0 module_col=0 source_file= source_line=0 source_col=0 msg=error system initialized"
+End Sub
+
+Sub UXBErrorSetSourcePath45(ByVal sourcePathText As String)
+    gUXBError45.sourcePath = Trim(sourcePathText)
+    If gUXBError45.explicitLogPath <> 0 Then Exit Sub
+    If Trim(gUXBError45.errorLogPath) = "" Then Exit Sub
+    Dim fixedName As String
+    fixedName = UXBErr45BaseNameNoExt(gUXBError45.sourcePath)
+    If fixedName = "" Then Exit Sub
+    Dim d As String
+    d = UXBErr45DirName(gUXBError45.errorLogPath)
+    If d = "." Then d = "build\manual\logs"
+    gUXBError45.errorLogPath = d & "\" & fixedName & ".hata.log"
+End Sub
+
+Sub UXBErrorSetTerminalFormat45(ByVal formatText As String)
+    gUXBError45.terminalFormat = LCase(Trim(formatText))
+End Sub
+
+Private Sub UXBErr45EnsureInit()
+    If gUXBError45.initialized <> 0 Then Exit Sub
+    UXBErrorSystemConfigure45 "", "en", "", 0
+End Sub
+
+Function UXBErrorLanguage45() As String
+    UXBErr45EnsureInit
+    Return gUXBError45.language
+End Function
+
+Function UXBErrorFormat45(ByVal severityText As String, ByVal codeText As String, ByVal classText As String, ByVal msgText As String, ByVal moduleText As String, ByVal detailsText As String) As String
+    UXBErr45EnsureInit
+    Dim codeUse As String
+    codeUse = Trim(codeText)
+    If codeUse = "" Then codeUse = "E.0001"
+    Dim classUse As String
+    classUse = UXBErr45GetClass(codeUse, classText)
+    If Trim(classUse) = "" Then classUse = "General"
+    Dim msgUse As String
+    msgUse = UXBErr45GetMsg(codeUse, msgText)
+    Dim srcL As Integer, srcC As Integer
+    UXBErr45ExtractSrcPos msgText, srcL, srcC
+    Dim outText As String
+    outText = "[" & UXBErr45Ts() & "] [" & UCase(Trim(severityText)) & "] [" & codeUse & "] class=" & classUse
+    outText &= " module=" & moduleText & " module_line=0 module_col=0"
+    outText &= " source_file=" & gUXBError45.sourcePath & " source_line=" & LTrim(Str(srcL)) & " source_col=" & LTrim(Str(srcC))
+    outText &= " msg=" & msgUse
+    If Trim(detailsText) <> "" Then outText &= " details=" & detailsText
+    If msgUse <> msgText And Trim(msgText) <> "" Then outText &= " raw=" & msgText
+    Return outText
+End Function
+
+Function UXBErrorStructuredJson45(ByVal severityText As String, ByVal codeText As String, ByVal layerText As String, ByVal phaseText As String, ByVal msgEn As String, ByVal msgTr As String, ByVal sourceFile As String, ByVal srcLine As Integer, ByVal srcCol As Integer, ByVal sourceLength As Integer = 0, ByVal detailText As String = "") As String
+    Dim b As UXBJsonBuilder
+    UXBJsonInit b
+    UXBJsonBeginObject b
+    UXBJsonFieldString b, "code", codeText
+    UXBJsonFieldString b, "severity", LCase(severityText)
+    UXBJsonFieldString b, "layer", layerText
+    UXBJsonFieldString b, "phase", phaseText
+    UXBJsonFieldString b, "message_en", msgEn
+    UXBJsonFieldString b, "message_tr", msgTr
+    UXBJsonFieldString b, "message", IIf(gUXBError45.language = "tr", msgTr, msgEn)
+    UXBJsonBeginObjectField b, "source"
+    UXBJsonFieldString b, "file", sourceFile
+    UXBJsonFieldInt b, "line", srcLine
+    UXBJsonFieldInt b, "col", srcCol
+    UXBJsonFieldInt b, "length", sourceLength
+    UXBJsonFieldBool b, "known", IIf(srcLine > 0 And srcCol > 0, 1, 0)
+    UXBJsonEndObject b
+    UXBJsonFieldString b, "details", detailText
+    UXBJsonEndObject b
+    Return UXBJsonText(b)
+End Function
+
+Sub UXBErrorEmitStructured45(ByVal severityText As String, ByVal codeText As String, ByVal layerText As String, ByVal phaseText As String, ByVal msgEn As String, ByVal msgTr As String, ByVal sourceFile As String, ByVal srcLine As Integer, ByVal srcCol As Integer, ByVal sourceLength As Integer = 0, ByVal detailText As String = "", ByVal forceTerminal As Integer = 0)
+    UXBErr45EnsureInit
+    ' Structured producers may carry a catalog code with their internal
+    ' diagnostic text. Apply the active bilingual catalog at the final emission
+    ' boundary so --error-language-file also affects JSON diagnostics.
+    Dim catalogIndex As Integer = UXBErr45CatalogFind(codeText)
+    If catalogIndex >= 0 Then
+        If gUXBError45.catalog(catalogIndex).origin <> UXB_ERROR45_ORIGIN_DEFAULT_FILE Then
+            msgEn = gUXBError45.catalog(catalogIndex).messageEn
+            msgTr = gUXBError45.catalog(catalogIndex).messageTr
+        Else
+            ' S-771: ayrintiyi koru, yalniz eksik/cevrilmemis dili katalogdan doldur.
+            If Trim(msgEn) = "" Then msgEn = gUXBError45.catalog(catalogIndex).messageEn
+            If Trim(msgTr) = "" OrElse msgTr = msgEn Then
+                Dim detailTr As String = UXBErrorLocalizeCoded45(msgEn, "tr")
+                If detailTr = "" Then detailTr = gUXBError45.catalog(catalogIndex).messageTr & ": " & msgEn
+                msgTr = detailTr
+            End If
+        End If
+    End If
+    Dim displayMessage As String = IIf(gUXBError45.language = "tr", msgTr, msgEn)
+    Dim lineText As String = "[" & UXBErr45Ts() & "] [" & UCase(severityText) & "] [" & codeText & "] class=" & layerText
+    lineText &= " source_file=" & sourceFile & " source_line=" & LTrim(Str(srcLine)) & " source_col=" & LTrim(Str(srcCol))
+    lineText &= " source_known=" & IIf(srcLine > 0 And srcCol > 0, "true", "false") & " phase=" & phaseText & " msg=" & displayMessage
+    If detailText <> "" Then lineText &= " details=" & detailText
+    UXBErr45Append gUXBError45.errorLogPath, lineText
+    If gUXBError45.mirrorToTerminal <> 0 Or forceTerminal <> 0 Then
+        If gUXBError45.terminalFormat = "json" Then
+            Print UXBErrorStructuredJson45(severityText, codeText, layerText, phaseText, msgEn, msgTr, sourceFile, srcLine, srcCol, sourceLength, detailText)
+        Else
+            Print lineText
+        End If
+    End If
+End Sub
+
+Function UXBErrorLegacyJson45(ByVal severityText As String, ByVal msgText As String) As String
+    UXBErr45EnsureInit
+    Dim codeText As String, layerText As String
+    UXBErr45Infer msgText, codeText, layerText
+    Dim msgEn As String = msgText, msgTr As String = msgText
+    Dim i As Integer = UXBErr45CatalogFind(codeText)
+    If i >= 0 Then
+        msgEn = gUXBError45.catalog(i).messageEn
+        msgTr = gUXBError45.catalog(i).messageTr
+    End If
+    Dim srcLine As Integer, srcCol As Integer
+    UXBErr45ExtractSrcPos msgText, srcLine, srcCol
+    Return UXBErrorStructuredJson45(severityText, codeText, layerText, "legacy", msgEn, msgTr, gUXBError45.sourcePath, srcLine, srcCol, 0, msgText)
+End Function
+
+Sub UXBErrorEmit45(ByVal severityText As String, ByVal codeText As String, ByVal classText As String, ByVal msgText As String, ByVal moduleText As String, ByVal detailsText As String)
+    UXBErr45EnsureInit
+    Dim lineText As String
+    lineText = UXBErrorFormat45(severityText, codeText, classText, msgText, moduleText, detailsText)
+    UXBErr45Append gUXBError45.errorLogPath, lineText
+    If gUXBError45.mirrorToTerminal <> 0 Then Print lineText
+End Sub
+
+Sub UXBErrorEmitInferred45(ByVal severityText As String, ByVal msgText As String, ByVal moduleText As String, ByVal detailsText As String)
+    Dim c As String, className As String
+    UXBErr45Infer msgText, c, className
+    UXBErrorEmit45 severityText, c, className, msgText, moduleText, detailsText
+End Sub
+
+Sub UXBErrorEmitLegacy45(ByVal msgText As String, ByVal moduleText As String, ByVal detailsText As String)
+    Dim severityText As String
+    severityText = IIf(gUXBError45.language = "tr", "HATA", "ERROR")
+    UXBErrorEmitInferred45 severityText, msgText, moduleText, detailsText
+End Sub
+
+#endif

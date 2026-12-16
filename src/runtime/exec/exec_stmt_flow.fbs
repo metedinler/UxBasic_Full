@@ -1,0 +1,1598 @@
+Private Function ExecEvalCondition(ByRef ps As ParseState, ByRef es As ExecState, ByVal expression As Integer, ByRef truthOut As Integer, ByRef errText As String) As Integer
+    Dim value As ExecValue
+    If ExecEvalExpression(ps, expression, es, value, errText) = 0 Then Return 0
+    If value.valueType = EXEC_VT_FLOAT Then
+        truthOut = IIf(value.floatValue <> 0.0, 1, 0)
+    Else
+        truthOut = IIf(ExecValueToU64(value) <> 0, 1, 0)
+    End If
+    Return 1
+End Function
+
+Private Function ExecHandleIfExitRequest(ByRef es As ExecState) As Integer
+    If es.runtime.exitRequest = "" Then Return 0
+
+    If UCase(es.runtime.exitRequest) = "IF" Then
+        es.runtime.exitRequest = ""
+    End If
+
+    Return 1
+End Function
+
+Private Sub ExecExceptionClear(ByRef es As ExecState)
+    es.runtime.execException.active = 0
+    es.runtime.execException.kindText = ""
+    es.runtime.execException.code = 0
+    es.runtime.execException.messageText = ""
+    es.runtime.execException.lineNo = 0
+    es.runtime.execException.colNo = 0
+    es.runtime.execException.routineName = ""
+    ExecValueInit es.runtime.execException.value
+End Sub
+
+Private Function ExecExceptionBuildMessage(ByRef es As ExecState) As String
+    Dim msg As String
+    msg = EXEC_ERR_PREFIX
+
+    If es.runtime.execException.kindText <> "" Then msg &= es.runtime.execException.kindText Else msg &= "ERROR"
+    If es.runtime.execException.code <> 0 Then msg &= "(" & LTrim(Str(es.runtime.execException.code)) & ")"
+
+    If es.runtime.execException.messageText <> "" Then
+        msg &= " " & es.runtime.execException.messageText
+    Else
+        msg &= " execution error"
+    End If
+
+    If es.runtime.execException.lineNo > 0 Then
+        msg &= " [line " & LTrim(Str(es.runtime.execException.lineNo)) & ":" & LTrim(Str(es.runtime.execException.colNo)) & "]"
+    End If
+
+    If es.runtime.execException.routineName <> "" Then
+        msg &= " [routine " & es.runtime.execException.routineName & "]"
+    End If
+
+    Return msg
+End Function
+
+Private Sub ExecExceptionRaise(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef kindText As String, ByVal code As Integer, ByRef messageText As String, ByRef payload As ExecValue)
+    es.runtime.execException.active = 1
+    es.runtime.execException.kindText = UCase(Trim(kindText))
+    es.runtime.execException.code = code
+    es.runtime.execException.messageText = messageText
+    es.runtime.execException.routineName = UCase(Trim(es.runtime.currentRoutineName))
+    es.runtime.execException.value = payload
+
+    es.runtime.execException.lineNo = 0
+    es.runtime.execException.colNo = 0
+    If stmtIdx >= 0 And stmtIdx < ps.ast.count Then
+        es.runtime.execException.lineNo = ps.ast.nodes(stmtIdx).lineNo
+        es.runtime.execException.colNo = ps.ast.nodes(stmtIdx).colNo
+    End If
+End Sub
+
+Private Sub ExecExceptionPublishCatchVars(ByRef es As ExecState, ByRef catchVarName As String)
+    If catchVarName <> "" Then ExecSetVar es, catchVarName, 1
+
+    ExecSetVar es, "__ERR_THROWN", IIf(es.runtime.execException.active <> 0, 1, 0)
+    ExecSetVar es, "__ERR_CODE", es.runtime.execException.code
+    ExecSetVar es, "__ERR_LINE", es.runtime.execException.lineNo
+    ExecSetVar es, "__ERR_COL", es.runtime.execException.colNo
+    ExecSetVar es, "__ERR_VALUE", ExecValueToInteger(es.runtime.execException.value)
+    ExecSetVar es, "__ERR_IS_STRING", IIf(es.runtime.execException.value.valueType = EXEC_VT_STRING, 1, 0)
+
+    Dim kindValue As ExecValue
+    ExecValueSetString kindValue, es.runtime.execException.kindText
+    ExecSetVarValue es, "__ERR_KIND", kindValue
+
+    Dim msgValue As ExecValue
+    ExecValueSetString msgValue, es.runtime.execException.messageText
+    ExecSetVarValue es, "__ERR_MESSAGE", msgValue
+
+    Dim routineValue As ExecValue
+    ExecValueSetString routineValue, es.runtime.execException.routineName
+    ExecSetVarValue es, "__ERR_ROUTINE", routineValue
+
+    Dim valueTypeValue As ExecValue
+    ExecValueSetString valueTypeValue, ExecValueTypeName(es.runtime.execException.value.valueType)
+    ExecSetVarValue es, "__ERR_VALUE_TYPE", valueTypeValue
+
+    Dim valueTextValue As ExecValue
+    Dim valueText As String
+    valueText = ExecValueToString(es.runtime.execException.value)
+    ExecValueSetString valueTextValue, valueText
+    ExecSetVarValue es, "__ERR_VALUE_TEXT", valueTextValue
+End Sub
+
+Private Function ExecSelectRelation(ByRef lhs As ExecValue, ByRef rhs As ExecValue, ByVal rel As String, ByRef errText As String) As Integer
+    Dim cmp As Integer = 0
+    ' S-760: a big-number selector or CASE value compares by value through the external-number runtime
+    ' (ExecValueToInteger of a big value is 0, so `SELECT CASE y : CASE 987654321` never matched).
+    ' -1 = error (errText set), the convention of ExecCaseExprMatches.
+    If lhs.valueType = EXEC_VT_EXTERNAL_BIG Or rhs.valueType = EXEC_VT_EXTERNAL_BIG Then
+        Dim bigTruth As ExecValue
+        If ExecBigEvalBinaryValues(lhs, rhs, rel, bigTruth, errText) <> 1 Then
+            If errText = "" Then errText = "exec: external-number comparison failed"
+            Return -1
+        End If
+        Return IIf(ExecValueToInteger(bigTruth) <> 0, 1, 0)
+    End If
+    If lhs.valueType = EXEC_VT_STRING Or rhs.valueType = EXEC_VT_STRING Then
+        Dim l As String = ExecValueToString(lhs), r As String = ExecValueToString(rhs)
+        If l < r Then cmp = -1
+        If l > r Then cmp = 1
+    ElseIf lhs.valueType = EXEC_VT_FLOAT Or rhs.valueType = EXEC_VT_FLOAT Then
+        Dim l As Double = ExecValueToFloat(lhs), r As Double = ExecValueToFloat(rhs)
+        Select Case rel
+        Case "=": Return IIf(l = r, 1, 0)
+        Case "<>": Return IIf(l <> r, 1, 0)
+        Case "<": Return IIf(l < r, 1, 0)
+        Case ">": Return IIf(l > r, 1, 0)
+        Case "<=": Return IIf(l <= r, 1, 0)
+        Case ">=": Return IIf(l >= r, 1, 0)
+        End Select
+    ElseIf lhs.valueType = EXEC_VT_U64_PTR Or rhs.valueType = EXEC_VT_U64_PTR Then
+        Dim l As ULongInt = ExecValueToU64(lhs), r As ULongInt = ExecValueToU64(rhs)
+        If l < r Then cmp = -1
+        If l > r Then cmp = 1
+    Else
+        Dim l As LongInt = ExecValueToInteger(lhs), r As LongInt = ExecValueToInteger(rhs)
+        If l < r Then cmp = -1
+        If l > r Then cmp = 1
+    End If
+    Select Case rel
+    Case "=": Return IIf(cmp = 0, 1, 0)
+    Case "<>": Return IIf(cmp <> 0, 1, 0)
+    Case "<": Return IIf(cmp < 0, 1, 0)
+    Case ">": Return IIf(cmp > 0, 1, 0)
+    Case "<=": Return IIf(cmp <= 0, 1, 0)
+    Case ">=": Return IIf(cmp >= 0, 1, 0)
+    End Select
+    Return 0
+End Function
+
+Private Function ExecCaseExprMatches(ByRef ps As ParseState, ByRef es As ExecState, ByVal caseExpr As Integer, ByRef selectorValue As ExecValue, ByRef errText As String) As Integer
+    Dim caseExprNode As ASTNode
+    caseExprNode = ps.ast.nodes(caseExpr)
+
+    If UCase(caseExprNode.kind) = "CASE_IS_VALUE" Then
+        If caseExprNode.left = -1 Then
+            errText = "exec: CASE IS expression missing"
+            Return -1
+        End If
+
+        Dim caseIsValue As ExecValue
+        If ExecEvalExpression(ps, caseExprNode.left, es, caseIsValue, errText) = 0 Then Return -1
+
+        Select Case caseExprNode.op
+        Case "="
+            Return ExecSelectRelation(selectorValue, caseIsValue, "=", errText)
+        Case "<>"
+            Return ExecSelectRelation(selectorValue, caseIsValue, "<>", errText)
+        Case "<"
+            Return ExecSelectRelation(selectorValue, caseIsValue, "<", errText)
+        Case ">"
+            Return ExecSelectRelation(selectorValue, caseIsValue, ">", errText)
+        Case "<="
+            Return ExecSelectRelation(selectorValue, caseIsValue, "<=", errText)
+        Case ">="
+            Return ExecSelectRelation(selectorValue, caseIsValue, ">=", errText)
+        Case Else
+            errText = "exec: CASE IS invalid operator " & caseExprNode.op
+            Return -1
+        End Select
+    End If
+
+    If UCase(caseExprNode.kind) = "CASE_RANGE_VALUE" Then
+        Dim rangeLo As ExecValue, rangeHi As ExecValue
+        If ExecEvalExpression(ps, caseExprNode.left, es, rangeLo, errText) = 0 Then Return -1
+        If ExecEvalExpression(ps, caseExprNode.right, es, rangeHi, errText) = 0 Then Return -1
+        Dim rangeLoOk As Integer = ExecSelectRelation(selectorValue, rangeLo, ">=", errText)
+        If rangeLoOk < 0 Then Return -1
+        Dim rangeHiOk As Integer = ExecSelectRelation(selectorValue, rangeHi, "<=", errText)
+        If rangeHiOk < 0 Then Return -1
+        Return IIf(rangeLoOk <> 0 And rangeHiOk <> 0, 1, 0)
+    End If
+    Dim caseValue As ExecValue
+    If ExecEvalExpression(ps, caseExpr, es, caseValue, errText) = 0 Then Return -1
+    Return ExecSelectRelation(selectorValue, caseValue, "=", errText)
+End Function
+
+Private Function ExecRunSelectCaseBody(ByRef ps As ParseState, ByRef es As ExecState, ByVal caseNode As Integer, ByVal bodyStart As Integer, ByVal caseChildCount As Integer, ByRef errText As String) As Integer
+    Dim caseBodyPos As Integer
+    For caseBodyPos = bodyStart To caseChildCount - 1
+        Dim caseBodyStmt As Integer
+        caseBodyStmt = ExecChildAt(ps, caseNode, caseBodyPos)
+        If caseBodyStmt = -1 Then
+            errText = "exec: CASE body statement missing"
+            Return 0
+        End If
+
+        If ExecRunStmt(ps, es, caseBodyStmt, errText) = 0 Then Return 0
+        If es.runtime.exitRequest <> "" Then Return 2
+    Next caseBodyPos
+
+    Return 1
+End Function
+
+Private Function ExecRunSelectElseBody(ByRef ps As ParseState, ByRef es As ExecState, ByVal elseCaseNode As Integer, ByRef errText As String) As Integer
+    Dim elseCaseCount As Integer
+    elseCaseCount = ExecChildCount(ps, elseCaseNode)
+
+    Dim elseCasePos As Integer
+    For elseCasePos = 0 To elseCaseCount - 1
+        Dim elseStmt As Integer
+        elseStmt = ExecChildAt(ps, elseCaseNode, elseCasePos)
+        If elseStmt = -1 Then
+            errText = "exec: CASE ELSE statement missing"
+            Return 0
+        End If
+
+        If ExecRunStmt(ps, es, elseStmt, errText) = 0 Then Return 0
+        If es.runtime.exitRequest <> "" Then Return 2
+    Next elseCasePos
+
+    Return 1
+End Function
+
+Private Function ExecRunIfStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef errText As String) As Integer
+    Dim ifCount As Integer
+    ifCount = ExecChildCount(ps, stmtIdx)
+    If ifCount < 1 Then
+        errText = "exec: IF condition missing"
+        Return 0
+    End If
+
+    Dim ifCondExpr As Integer
+    ifCondExpr = ExecChildAt(ps, stmtIdx, 0)
+    If ifCondExpr = -1 Then
+        errText = "exec: IF condition missing"
+        Return 0
+    End If
+
+    Dim ifCondValue As Integer
+    If ExecEvalCondition(ps, es, ifCondExpr, ifCondValue, errText) = 0 Then Return 0
+    If errText <> "" Then Return 0
+
+    If ifCondValue <> 0 Then
+        Dim ifThenPos As Integer
+        For ifThenPos = 1 To ifCount - 1
+            Dim ifThenChild As Integer
+            ifThenChild = ExecChildAt(ps, stmtIdx, ifThenPos)
+            If ifThenChild = -1 Then
+                errText = "exec: IF then-body statement missing"
+                Return 0
+            End If
+
+            Dim ifThenKind As String
+            ifThenKind = UCase(ps.ast.nodes(ifThenChild).kind)
+            If ifThenKind = "ELSEIF_PART" Or ifThenKind = "ELSE_PART" Then Exit For
+
+            If ExecRunStmt(ps, es, ifThenChild, errText) = 0 Then Return 0
+            If ExecHandleIfExitRequest(es) <> 0 Then Return 1
+        Next ifThenPos
+
+        Return 1
+    End If
+
+    Dim ifPartPos As Integer
+    For ifPartPos = 1 To ifCount - 1
+        Dim ifPartNode As Integer
+        ifPartNode = ExecChildAt(ps, stmtIdx, ifPartPos)
+        If ifPartNode = -1 Then
+            errText = "exec: IF branch part missing"
+            Return 0
+        End If
+
+        Dim ifPartKind As String
+        ifPartKind = UCase(ps.ast.nodes(ifPartNode).kind)
+
+        If ifPartKind = "ELSEIF_PART" Then
+            Dim elseifCount As Integer
+            elseifCount = ExecChildCount(ps, ifPartNode)
+            If elseifCount < 1 Then
+                errText = "exec: ELSEIF condition missing"
+                Return 0
+            End If
+
+            Dim elseifCondExpr As Integer
+            elseifCondExpr = ExecChildAt(ps, ifPartNode, 0)
+            If elseifCondExpr = -1 Then
+                errText = "exec: ELSEIF condition missing"
+                Return 0
+            End If
+
+            Dim elseifCondValue As Integer
+            If ExecEvalCondition(ps, es, elseifCondExpr, elseifCondValue, errText) = 0 Then Return 0
+            If errText <> "" Then Return 0
+
+            If elseifCondValue <> 0 Then
+                Dim elseifBodyPos As Integer
+                For elseifBodyPos = 1 To elseifCount - 1
+                    Dim elseifBodyStmt As Integer
+                    elseifBodyStmt = ExecChildAt(ps, ifPartNode, elseifBodyPos)
+                    If elseifBodyStmt = -1 Then
+                        errText = "exec: ELSEIF body statement missing"
+                        Return 0
+                    End If
+
+                    If ExecRunStmt(ps, es, elseifBodyStmt, errText) = 0 Then Return 0
+                    If ExecHandleIfExitRequest(es) <> 0 Then Return 1
+                Next elseifBodyPos
+
+                Return 1
+            End If
+
+        ElseIf ifPartKind = "ELSE_PART" Then
+            Dim elseCount As Integer
+            elseCount = ExecChildCount(ps, ifPartNode)
+
+            Dim elseBodyPos As Integer
+            For elseBodyPos = 0 To elseCount - 1
+                Dim elseBodyStmt As Integer
+                elseBodyStmt = ExecChildAt(ps, ifPartNode, elseBodyPos)
+                If elseBodyStmt = -1 Then
+                    errText = "exec: ELSE body statement missing"
+                    Return 0
+                End If
+
+                If ExecRunStmt(ps, es, elseBodyStmt, errText) = 0 Then Return 0
+                If ExecHandleIfExitRequest(es) <> 0 Then Return 1
+            Next elseBodyPos
+
+            Return 1
+        End If
+    Next ifPartPos
+
+    Return 1
+End Function
+
+Private Function ExecRunTryPart(ByRef ps As ParseState, ByRef es As ExecState, ByVal partNode As Integer, ByRef errText As String) As Integer
+    Dim partCount As Integer
+    partCount = ExecChildCount(ps, partNode)
+
+    Dim partPos As Integer
+    For partPos = 0 To partCount - 1
+        Dim partStmt As Integer
+        partStmt = ExecChildAt(ps, partNode, partPos)
+        If partStmt = -1 Then
+            errText = "exec: TRY part statement missing"
+            Return 0
+        End If
+
+        If ExecRunStmt(ps, es, partStmt, errText) = 0 Then Return 0
+        If es.runtime.exitRequest <> "" Then Exit For
+    Next partPos
+
+    Return 1
+End Function
+
+Private Function ExecRunTryStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef errText As String) As Integer
+    Dim tryCount As Integer
+    tryCount = ExecChildCount(ps, stmtIdx)
+    If tryCount < 1 Then
+        errText = "exec: TRY body missing"
+        Return 0
+    End If
+
+    Dim tryBodyNode As Integer
+    Dim catchNode As Integer
+    Dim finallyNode As Integer
+    Dim catchVarName As String
+    catchVarName = ""
+    tryBodyNode = -1
+    catchNode = -1
+    finallyNode = -1
+
+    Dim tryPos As Integer
+    For tryPos = 0 To tryCount - 1
+        Dim childNode As Integer
+        childNode = ExecChildAt(ps, stmtIdx, tryPos)
+        If childNode = -1 Then
+            errText = "exec: TRY child missing"
+            Return 0
+        End If
+
+        Dim childKind As String
+        childKind = UCase(ps.ast.nodes(childNode).kind)
+
+        If childKind = "TRY_BODY" Then
+            tryBodyNode = childNode
+        ElseIf childKind = "CATCH_PART" Then
+            If catchNode = -1 Then
+                catchNode = childNode
+                catchVarName = ps.ast.nodes(childNode).value
+            End If
+        ElseIf childKind = "FINALLY_PART" Then
+            finallyNode = childNode
+        Else
+            errText = "exec: TRY unexpected child node " & ps.ast.nodes(childNode).kind
+            Return 0
+        End If
+    Next tryPos
+
+    If tryBodyNode = -1 Then
+        errText = "exec: TRY body missing"
+        Return 0
+    End If
+
+    Dim capturedErr As String
+    capturedErr = ""
+    Dim hasError As Integer
+    hasError = 0
+
+    Dim savedException As ExecExceptionState
+    savedException = es.runtime.execException
+
+    If ExecRunTryPart(ps, es, tryBodyNode, errText) = 0 Then
+        ' S-146: olumcul kilit tanisi (SELF_DEADLOCK/LOCK_DEADLOCK) TRY ile yakalanmaz.
+        If ExecIsLockFatal(errText) <> 0 Then Return 0
+        hasError = 1
+        capturedErr = errText
+        errText = ""
+
+        If es.runtime.execException.active = 0 Then
+            Dim payload As ExecValue
+            ExecValueInit payload
+            ExecExceptionRaise ps, es, stmtIdx, "RUNTIME", EXEC_EXC_CODE_RUNTIME, capturedErr, payload
+        End If
+    End If
+
+    If hasError <> 0 And catchNode <> -1 Then
+        ExecExceptionPublishCatchVars es, catchVarName
+
+        hasError = 0
+        capturedErr = ""
+
+        If ExecRunTryPart(ps, es, catchNode, errText) = 0 Then
+            hasError = 1
+            capturedErr = errText
+            errText = ""
+        End If
+    End If
+
+    If finallyNode <> -1 Then
+        ' FINALLY runs all its statements even when a loop transfer is pending.
+        ' A new transfer from FINALLY replaces the pending one.
+        Dim pendingTransfer As String = es.runtime.exitRequest
+        es.runtime.exitRequest = ""
+        If ExecRunTryPart(ps, es, finallyNode, errText) = 0 Then
+            hasError = 1
+            capturedErr = errText
+            errText = ""
+            ' S-300: an exception thrown by the FINALLY replaces the pending RETURN/CONTINUE (the other engines drop it too);
+            ' restoring it let the enclosing CATCH handle the error and then still return from the routine.
+            pendingTransfer = ""
+        End If
+        If es.runtime.exitRequest = "" Then es.runtime.exitRequest = pendingTransfer
+    End If
+
+    If hasError <> 0 Then
+        If es.runtime.execException.active <> 0 Then
+            errText = ExecExceptionBuildMessage(es)
+        Else
+            errText = capturedErr
+            If errText = "" Then errText = "exec: TRY failed"
+        End If
+        Return 0
+    End If
+
+    es.runtime.execException = savedException
+
+    Return 1
+End Function
+
+Private Function ExecRunSelectStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef errText As String) As Integer
+    Dim selectCount As Integer
+    selectCount = ExecChildCount(ps, stmtIdx)
+    If selectCount < 1 Then
+        errText = "exec: SELECT selector missing"
+        Return 0
+    End If
+
+    Dim selectorExpr As Integer
+    selectorExpr = ExecChildAt(ps, stmtIdx, 0)
+    If selectorExpr = -1 Then
+        errText = "exec: SELECT selector missing"
+        Return 0
+    End If
+
+    Dim selectorValue As ExecValue
+    If ExecEvalExpression(ps, selectorExpr, es, selectorValue, errText) = 0 Then Return 0
+
+    Dim elseCaseNode As Integer
+    elseCaseNode = -1
+
+    Dim casePos As Integer
+    For casePos = 1 To selectCount - 1
+        Dim caseNode As Integer
+        caseNode = ExecChildAt(ps, stmtIdx, casePos)
+        If caseNode = -1 Then
+            errText = "exec: SELECT case node missing"
+            Return 0
+        End If
+
+        Dim caseKind As String
+        caseKind = UCase(ps.ast.nodes(caseNode).kind)
+
+        If caseKind = "CASE_ELSE" Then
+            elseCaseNode = caseNode
+            Continue For
+        End If
+
+        If caseKind <> "CASE_BLOCK" Then
+            errText = "exec: SELECT unexpected case node " & ps.ast.nodes(caseNode).kind
+            Return 0
+        End If
+
+        Dim caseChildCount As Integer
+        caseChildCount = ExecChildCount(ps, caseNode)
+
+        Dim bodyStart As Integer
+        bodyStart = caseChildCount
+
+        Dim caseChildPos As Integer
+        For caseChildPos = 0 To caseChildCount - 1
+            Dim caseChildNode As Integer
+            caseChildNode = ExecChildAt(ps, caseNode, caseChildPos)
+            If caseChildNode = -1 Then
+                errText = "exec: CASE child missing"
+                Return 0
+            End If
+
+            If ExecIsStmtNode(ps, caseChildNode) <> 0 Then
+                bodyStart = caseChildPos
+                Exit For
+            End If
+        Next caseChildPos
+
+        If bodyStart = 0 Then
+            errText = "exec: CASE values missing"
+            Return 0
+        End If
+
+        Dim matchedCase As Integer
+        matchedCase = 0
+
+        Dim caseValuePos As Integer
+        For caseValuePos = 0 To bodyStart - 1
+            Dim caseExpr As Integer
+            caseExpr = ExecChildAt(ps, caseNode, caseValuePos)
+            If caseExpr = -1 Then
+                errText = "exec: CASE value missing"
+                Return 0
+            End If
+
+            Dim caseMatchResult As Integer
+            caseMatchResult = ExecCaseExprMatches(ps, es, caseExpr, selectorValue, errText)
+            If caseMatchResult = -1 Then Return 0
+
+            If caseMatchResult <> 0 Then
+                matchedCase = 1
+                Exit For
+            End If
+        Next caseValuePos
+
+        If matchedCase <> 0 Then
+            Dim caseBodyResult As Integer
+            caseBodyResult = ExecRunSelectCaseBody(ps, es, caseNode, bodyStart, caseChildCount, errText)
+            If caseBodyResult = 0 Then Return 0
+            Return 1
+        End If
+    Next casePos
+
+    If elseCaseNode <> -1 Then
+        Dim elseBodyResult As Integer
+        elseBodyResult = ExecRunSelectElseBody(ps, es, elseCaseNode, errText)
+        If elseBodyResult = 0 Then Return 0
+    End If
+
+    Return 1
+End Function
+
+Private Function ExecRunForStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef st As ASTNode, ByRef errText As String) As Integer
+    Dim forCount As Integer
+    forCount = ExecChildCount(ps, stmtIdx)
+    If forCount < 3 Then
+        errText = "exec: FOR missing start/end/step"
+        Return 0
+    End If
+
+    Dim forStartExpr As Integer
+    Dim forEndExpr As Integer
+    Dim forStepExpr As Integer
+    forStartExpr = ExecChildAt(ps, stmtIdx, 0)
+    forEndExpr = ExecChildAt(ps, stmtIdx, 1)
+    forStepExpr = ExecChildAt(ps, stmtIdx, 2)
+    If forStartExpr = -1 Or forEndExpr = -1 Or forStepExpr = -1 Then
+        errText = "exec: FOR header missing"
+        Return 0
+    End If
+
+    Dim forStartValue As Integer
+    Dim forEndValue As Integer
+    Dim forStepValue As Integer
+    ' S-294: a counter declared F64/F32 runs on floating point values. The integer evaluator truncated STEP 0.25 to 0 ("FOR step
+    ' cannot be zero") and a float bound to an integer; MIR, x64, JS and WASM already count in floating point.
+    Dim forIsFloat As Integer = 0
+    Dim forStartF As Double
+    Dim forEndF As Double
+    Dim forStepF As Double
+    Dim forVarIdx As Integer = ExecFindVar(es, st.value)
+    If forVarIdx >= 0 Then
+        Dim forVarType As String = UCase(Trim(es.vars(forVarIdx).declType))
+        If forVarType = "F64" Or forVarType = "F32" Or forVarType = "DOUBLE" Or forVarType = "SINGLE" Or forVarType = "FLOAT" Then forIsFloat = 1
+    End If
+    If forIsFloat <> 0 Then
+        Dim forEv As ExecValue
+        If ExecEvalExpression(ps, forStartExpr, es, forEv, errText) = 0 Then Return 0
+        forStartF = ExecValueToFloat(forEv)
+        If ExecEvalExpression(ps, forEndExpr, es, forEv, errText) = 0 Then Return 0
+        forEndF = ExecValueToFloat(forEv)
+        If ExecEvalExpression(ps, forStepExpr, es, forEv, errText) = 0 Then Return 0
+        forStepF = ExecValueToFloat(forEv)
+        If forStepF = 0 Then
+            errText = "exec: FOR step cannot be zero"
+            Return 0
+        End If
+        ExecValueSetFloat forEv, forStartF
+        ExecSetVarValue es, st.value, forEv
+    Else
+        forStartValue = ExecEvalNode(ps, es, forStartExpr, errText)
+        If errText <> "" Then Return 0
+        forEndValue = ExecEvalNode(ps, es, forEndExpr, errText)
+        If errText <> "" Then Return 0
+        forStepValue = ExecEvalNode(ps, es, forStepExpr, errText)
+        If errText <> "" Then Return 0
+
+        If forStepValue = 0 Then
+            errText = "exec: FOR step cannot be zero"
+            Return 0
+        End If
+
+        ExecSetVar es, st.value, forStartValue
+    End If
+
+    Dim forIterGuard As Integer
+    Do
+        Dim forCur As Integer
+        If forIsFloat <> 0 Then
+            Dim forCurEv As ExecValue
+            ExecGetVarValue es, st.value, forCurEv
+            Dim forCurF As Double = ExecValueToFloat(forCurEv)
+            If forStepF > 0 Then
+                If forCurF > forEndF Then Exit Do
+            Else
+                If forCurF < forEndF Then Exit Do
+            End If
+        Else
+            forCur = ExecGetVar(es, st.value)
+
+            If forStepValue > 0 Then
+                If forCur > forEndValue Then Exit Do
+            Else
+                If forCur < forEndValue Then Exit Do
+            End If
+        End If
+
+        Dim forBreak As Integer
+        Dim forBodyPos As Integer
+        For forBodyPos = 3 To forCount - 1
+            Dim forBodyStmt As Integer
+            forBodyStmt = ExecChildAt(ps, stmtIdx, forBodyPos)
+            If forBodyStmt = -1 Then
+                errText = "exec: FOR body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, forBodyStmt, errText) = 0 Then Return 0
+
+            Dim forExitStatus As Integer
+            forExitStatus = ExecConsumeLoopExit(es, "FOR")
+            If forExitStatus = 1 Then
+                forBreak = 1
+                Exit For
+            ElseIf forExitStatus = 2 Then
+                Return 1
+            ElseIf forExitStatus = 3 Then
+                Exit For
+            End If
+        Next forBodyPos
+
+        If forBreak <> 0 Then Exit Do
+
+        If forIsFloat <> 0 Then
+            Dim forNextEv As ExecValue
+            ExecGetVarValue es, st.value, forNextEv
+            ExecValueSetFloat forNextEv, ExecValueToFloat(forNextEv) + forStepF
+            ExecSetVarValue es, st.value, forNextEv
+        Else
+            ExecSetVar es, st.value, ExecGetVar(es, st.value) + forStepValue
+        End If
+        ' S-110: no fixed 1,000,000-iteration cap (a valid longer loop failed here but ran on
+        ' every other engine); the optional run budget (--max-steps) is the only limit.
+        forIterGuard += 1
+        If UXBStepBudgetTick(errText) = 0 Then Return 0
+    Loop
+
+    Return 1
+End Function
+
+Private Function ExecRunDoStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef st As ASTNode, ByRef errText As String) As Integer
+    Dim doMode As String
+    doMode = UCase(st.op)
+
+    Dim doCount As Integer
+    doCount = ExecChildCount(ps, stmtIdx)
+
+    Dim hasPreCond As Integer
+    Dim hasPostCond As Integer
+    hasPreCond = (doMode = "DO_WHILE" Or doMode = "DO_UNTIL" Or doMode = "WHILE_WEND")
+    hasPostCond = (doMode = "LOOP_WHILE" Or doMode = "LOOP_UNTIL")
+
+    Dim preCondPos As Integer
+    Dim postCondPos As Integer
+    Dim bodyStartPos As Integer
+    Dim bodyEndPos As Integer
+    preCondPos = IIf(hasPreCond <> 0, 0, -1)
+    postCondPos = IIf(hasPostCond <> 0, doCount - 1, -1)
+    bodyStartPos = IIf(hasPreCond <> 0, 1, 0)
+    bodyEndPos = IIf(hasPostCond <> 0, doCount - 2, doCount - 1)
+
+    Dim doIterGuard As Integer
+    Do
+        If hasPreCond <> 0 Then
+            Dim preExpr As Integer
+            preExpr = ExecChildAt(ps, stmtIdx, preCondPos)
+            If preExpr = -1 Then
+                errText = "exec: DO pre-condition missing"
+                Return 0
+            End If
+
+            Dim preValue As Integer
+            If ExecEvalCondition(ps, es, preExpr, preValue, errText) = 0 Then Return 0
+            If errText <> "" Then Return 0
+
+            If doMode = "DO_WHILE" Or doMode = "WHILE_WEND" Then
+                If preValue = 0 Then Exit Do
+            ElseIf doMode = "DO_UNTIL" Then
+                If preValue <> 0 Then Exit Do
+            End If
+        End If
+
+        Dim doBreak As Integer
+        Dim doBodyPos As Integer
+        For doBodyPos = bodyStartPos To bodyEndPos
+            If doBodyPos < 0 Then Exit For
+
+            Dim doBodyStmt As Integer
+            doBodyStmt = ExecChildAt(ps, stmtIdx, doBodyPos)
+            If doBodyStmt = -1 Then
+                errText = "exec: DO body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, doBodyStmt, errText) = 0 Then Return 0
+
+            Dim doExitStatus As Integer
+            doExitStatus = ExecConsumeLoopExit(es, IIf(doMode = "WHILE_WEND", "WHILE", "DO"))
+            If doExitStatus = 1 Then
+                doBreak = 1
+                Exit For
+            ElseIf doExitStatus = 2 Then
+                Return 1
+            ElseIf doExitStatus = 3 Then
+                Exit For
+            End If
+        Next doBodyPos
+
+        If doBreak <> 0 Then Exit Do
+
+        If hasPostCond <> 0 Then
+            Dim postExpr As Integer
+            postExpr = ExecChildAt(ps, stmtIdx, postCondPos)
+            If postExpr = -1 Then
+                errText = "exec: LOOP post-condition missing"
+                Return 0
+            End If
+
+            Dim postValue As Integer
+            If ExecEvalCondition(ps, es, postExpr, postValue, errText) = 0 Then Return 0
+            If errText <> "" Then Return 0
+
+            If doMode = "LOOP_WHILE" Then
+                If postValue = 0 Then Exit Do
+            ElseIf doMode = "LOOP_UNTIL" Then
+                If postValue <> 0 Then Exit Do
+            End If
+        End If
+
+        doIterGuard += 1
+        If UXBStepBudgetTick(errText) = 0 Then Return 0
+    Loop
+
+    Return 1
+End Function
+
+' ADIM50 compatibility bridge:
+' WHILE ... WEND is canonically represented as DO_STMT op=WHILE_WEND.
+' Keep a named entrypoint so cross-layer contracts can reference ExecRunWhileStmt safely.
+Private Function ExecRunWhileStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef st As ASTNode, ByRef errText As String) As Integer
+    Return ExecRunDoStmt(ps, es, stmtIdx, st, errText)
+End Function
+
+' -1 when itemsNode is not a single plain-variable reference to a declared array
+' (the caller keeps its historical per-expression-list semantics in that case);
+' otherwise the array's es.vars() index. Mirrors MIREachSingleArrayInfo in
+' src/semantic/iterator_lowering.fbs (the MIR-side equivalent of this same check).
+Private Function ExecEachSingleArrayVarIdx(ByRef ps As ParseState, ByRef es As ExecState, ByVal itemsNode As Integer) As Integer
+    If ExecChildCount(ps, itemsNode) <> 1 Then Return -1
+    Dim firstChild As Integer
+    firstChild = ExecChildAt(ps, itemsNode, 0)
+    If firstChild = -1 Then Return -1
+    Dim k As String
+    k = UCase(Trim(ps.ast.nodes(firstChild).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return -1
+    Dim varIdx As Integer
+    varIdx = ExecFindVar(es, ps.ast.nodes(firstChild).value)
+    If varIdx < 0 Or varIdx >= es.count Then Return -1
+    If ExecVarAt(es, varIdx).isArray = 0 Then Return -1
+    Return varIdx
+End Function
+
+' Iterates a single array variable element-by-element (real values, not the
+' legacy "each IN-list item is its own loop pass" semantics). Runtime bounds
+' (es.vars(varIdx).arrayLower/arrayUpper) are read fresh, so this also works
+' correctly for a REDIM'd array -- unlike the MIR/x64 static backend, the AST
+' interpreter's arrays are already fully dynamic, so there is no need to reject
+' dynamic bounds the way iterator_lowering.fbs's MIR path must.
+Private Function ExecRunSingleArrayEachLoop(ByRef ps As ParseState, ByRef es As ExecState, ByVal varIdx As Integer, ByVal bodyNode As Integer, ByRef st As ASTNode, ByVal loopKind As String, ByRef errText As String) As Integer
+    If ExecVarAt(es, varIdx).arrayDims <> 1 Then
+        errText = "exec: FOR EACH/DO EACH multi-dimensional array target not yet supported: " & UCase(Trim(st.value))
+        Return 0
+    End If
+
+    Dim bodyCount As Integer
+    bodyCount = ExecChildCount(ps, bodyNode)
+
+    ' K-01: FOR EACH captures a shallow value snapshot before entering the body.
+    ' ExecValue assignment copies scalar/string payloads and preserves object
+    ' handles; it deliberately does not recursively clone referenced objects.
+    ' DO EACH keeps the live indexed-read path below.
+    Dim snapshotLower As Integer
+    Dim snapshotUpper As Integer
+    snapshotLower = ExecVarAt(es, varIdx).arrayLower
+    snapshotUpper = ExecVarAt(es, varIdx).arrayUpper
+    Dim snapshotCountWide As LongInt
+    snapshotCountWide = 0
+    If snapshotUpper >= snapshotLower Then snapshotCountWide = CLngInt(snapshotUpper) - CLngInt(snapshotLower) + 1
+    If snapshotCountWide > 2147483647 Then
+        errText = "exec: array snapshot exceeds interpreter index capacity for " & UCase(Trim(st.value))
+        Return 0
+    End If
+    Dim snapshotCount As Integer = CInt(snapshotCountWide)
+
+    Dim arraySnapshot() As ExecValue
+    If UCase(Trim(loopKind)) = "FOR" And (st.flags And AST_FLAG_EACH_STATIC) = 0 And snapshotCount > 0 Then
+        ReDim arraySnapshot(snapshotCount - 1)
+        Dim snapshotPos As Integer
+        For snapshotPos = 0 To snapshotCount - 1
+            Dim capturedValue As ExecValue
+            If ExecGetArrayElement(es, varIdx, snapshotPos, capturedValue) = 0 Then
+                errText = "exec: array snapshot read failed for " & UCase(Trim(st.value))
+                Return 0
+            End If
+            arraySnapshot(snapshotPos) = capturedValue
+        Next snapshotPos
+    End If
+
+    Dim rawIndex As Integer
+    For rawIndex = snapshotLower To snapshotUpper
+        Dim elemValue As ExecValue
+        If UCase(Trim(loopKind)) = "FOR" And (st.flags And AST_FLAG_EACH_STATIC) = 0 Then
+            elemValue = arraySnapshot(rawIndex - snapshotLower)
+        Else
+            If ExecGetArrayElement(es, varIdx, rawIndex - snapshotLower, elemValue) = 0 Then
+                errText = "exec: array element read failed for " & UCase(Trim(st.value))
+                Return 0
+            End If
+        End If
+        ExecSetVarValue es, st.value, elemValue
+
+        ' S-031/K9: TYPE array elements are laid out inline at the array
+        ' variable address; their ExecValue element cell is only a scalar
+        ' placeholder.  Bind the loop TYPE variable to the selected element
+        ' address so ITEM.FIELD resolves against the aggregate bytes instead
+        ' of the zero placeholder.  Scalar and class arrays keep their
+        ' established value/handle path.
+        Dim loopVarIdx As Integer = ExecFindVar(es, st.value)
+        If loopVarIdx >= 0 And loopVarIdx < es.count Then
+            Dim sourceDecl As String = UCase(Trim(ExecVarAt(es, varIdx).declType))
+            If ExecFindClassDeclNode(ps, sourceDecl) = -1 And sourceDecl <> "" And ExecDeclTypeIsNativeScalar(sourceDecl) = 0 Then
+                Dim aggregateSize As Integer = 0
+                Dim aggregateSizeErr As String = ""
+                If TypeLayoutSizeOf(ps, sourceDecl, aggregateSize, aggregateSizeErr) = 0 Then aggregateSize = 0
+                If aggregateSize > 0 Then
+                    ExecVarAt(es, loopVarIdx).addr = ExecVarAt(es, varIdx).addr + CUInt((rawIndex - snapshotLower) * aggregateSize)
+                    ExecVarAt(es, loopVarIdx).declType = sourceDecl
+                End If
+            End If
+        End If
+
+        If Trim(st.op) <> "" Then
+            Dim idxValue As ExecValue
+            idxValue.valueType = EXEC_VT_INTEGER
+            idxValue.intValue = rawIndex
+            ExecSetVarValue es, st.op, idxValue
+        End If
+
+        Dim bodyPos As Integer
+        Dim didBreak As Integer
+        For bodyPos = 0 To bodyCount - 1
+            Dim bodyStmt As Integer
+            bodyStmt = ExecChildAt(ps, bodyNode, bodyPos)
+            If bodyStmt = -1 Then
+                errText = "exec: EACH body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, bodyStmt, errText) = 0 Then Return 0
+
+            Dim exitStatus As Integer
+            exitStatus = ExecConsumeLoopExit(es, loopKind)
+            If exitStatus = 1 Then
+                didBreak = 1
+                Exit For
+            ElseIf exitStatus = 2 Then
+                Return 1
+            ElseIf exitStatus = 3 Then
+                Exit For
+            End If
+        Next bodyPos
+
+        If didBreak <> 0 Then Exit For
+    Next rawIndex
+
+    Return 1
+End Function
+
+' S-107 (Mete decision 2026-09-20): number of BYTES of the UTF-8 code point that starts at the
+' 1-based BYTE position `pos` of `s` (matching Mid/Len's own byte-based units). A stray continuation
+' byte or an unrecognized lead counts as 1 so a malformed/truncated tail never reads past the string.
+Private Function ExecUtf8CodePointByteWidth(ByRef s As String, ByVal bytePosArg As Integer) As Integer
+    If bytePosArg < 1 Or bytePosArg > Len(s) Then Return 1
+    Dim lead As Integer
+    lead = Asc(Mid(s, bytePosArg, 1))
+    If lead < 192 Then Return 1
+    If lead < 224 Then Return 2
+    If lead < 240 Then Return 3
+    Return 4
+End Function
+
+' Iterates a STRING (or WSTRING) by Unicode CODE POINT: the loop variable receives one code point as a
+' one-character string per pass, the optional second variable the 0-based CHARACTER (not byte) ordinal.
+' The source is read ONCE into sourceText up front -- a string is a value, so a later assignment to the
+' source variable inside the body does not change what this loop walks (matches the array/collection
+' EACH's snapshot discipline for FOR EACH; a plain value has no "live" reading to distinguish for DO EACH).
+Private Function ExecRunSingleStringEachLoop(ByRef ps As ParseState, ByRef es As ExecState, ByRef sourceText As String, ByVal bodyNode As Integer, ByRef st As ASTNode, ByVal loopKind As String, ByRef errText As String) As Integer
+    Dim bodyCount As Integer
+    bodyCount = ExecChildCount(ps, bodyNode)
+
+    Dim bytePos As Integer
+    Dim charOrdinal As Integer
+    bytePos = 1
+    charOrdinal = 0
+    Do While bytePos <= Len(sourceText)
+        Dim cpWidth As Integer
+        cpWidth = ExecUtf8CodePointByteWidth(sourceText, bytePos)
+
+        Dim cpValue As ExecValue
+        cpValue.valueType = EXEC_VT_STRING
+        cpValue.stringValue = Mid(sourceText, bytePos, cpWidth)
+        ExecSetVarValue es, st.value, cpValue
+
+        If Trim(st.op) <> "" Then
+            Dim ordValue As ExecValue
+            ordValue.valueType = EXEC_VT_INTEGER
+            ordValue.intValue = charOrdinal
+            ExecSetVarValue es, st.op, ordValue
+        End If
+
+        Dim bodyPos As Integer
+        Dim didBreak As Integer
+        For bodyPos = 0 To bodyCount - 1
+            Dim bodyStmt As Integer
+            bodyStmt = ExecChildAt(ps, bodyNode, bodyPos)
+            If bodyStmt = -1 Then
+                errText = "exec: EACH body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, bodyStmt, errText) = 0 Then Return 0
+
+            Dim exitStatus As Integer
+            exitStatus = ExecConsumeLoopExit(es, loopKind)
+            If exitStatus = 1 Then
+                didBreak = 1
+                Exit For
+            ElseIf exitStatus = 2 Then
+                Return 1
+            ElseIf exitStatus = 3 Then
+                Exit For
+            End If
+        Next bodyPos
+
+        If didBreak <> 0 Then Exit Do
+
+        bytePos += cpWidth
+        charOrdinal += 1
+    Loop
+
+    Return 1
+End Function
+
+' -1 when itemsNode is not a single expression whose static type is STRING/WSTRING; otherwise the
+' source string's CURRENT value (read once, before the loop starts -- see
+' ExecRunSingleStringEachLoop's header comment on why this is a value snapshot, not a live variable
+' reference the way the array/collection EACH cases resolve a variable index).
+Private Function ExecEachSingleStringValue(ByRef ps As ParseState, ByRef es As ExecState, ByVal itemsNode As Integer, ByRef textOut As String, ByRef errText As String) As Integer
+    textOut = ""
+    If ExecChildCount(ps, itemsNode) <> 1 Then Return -1
+    Dim firstChild As Integer
+    firstChild = ExecChildAt(ps, itemsNode, 0)
+    If firstChild = -1 Then Return -1
+    Dim k As String
+    k = UCase(Trim(ps.ast.nodes(firstChild).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return -1
+    Dim varIdx As Integer
+    varIdx = ExecFindVar(es, ps.ast.nodes(firstChild).value)
+    If varIdx < 0 Or varIdx >= es.count Then Return -1
+    ' An array OF STRING elements (`DIM a(1) AS STRING`) shares its element type "STRING" with declType
+    ' here too -- excluded so it falls through to ExecEachSingleArrayVarIdx (its real handler) instead
+    ' of being walked by code point as if it were one scalar string value.
+    If ExecVarAt(es, varIdx).isArray <> 0 Then Return -1
+    Dim declType As String
+    declType = UCase(Trim(ExecVarAt(es, varIdx).declType))
+    If declType <> "STRING" And declType <> "WSTRING" Then Return -1
+    Dim srcValue As ExecValue
+    If ExecGetVarValue(es, ps.ast.nodes(firstChild).value, srcValue) = 0 Then Return -1
+    ' A DIM'd-but-never-assigned string still carries ExecValueInit's own default tag ("INTEGER", 0 --
+    ' see its comment) rather than "STRING"; ExecValueToString of that would read as "0" (one code
+    ' point), not empty. Only a value that was actually assigned as a string converts through it.
+    If srcValue.valueType = EXEC_VT_STRING Then
+        textOut = ExecValueToString(srcValue)
+    Else
+        textOut = ""
+    End If
+    Return 1
+End Function
+
+' -1 when itemsNode is not a single plain-variable reference to a variable
+' DIM'd AS LIST/DICT/SET; otherwise the variable's es.vars() index, with
+' collectionKindOut set to "LIST"/"DICT"/"SET". Mirrors
+' ExecEachSingleArrayVarIdx above, for the collection case.
+Private Function ExecEachSingleCollectionVarIdx(ByRef ps As ParseState, ByRef es As ExecState, ByVal itemsNode As Integer, ByRef collectionKindOut As String) As Integer
+    collectionKindOut = ""
+    If ExecChildCount(ps, itemsNode) <> 1 Then Return -1
+    Dim firstChild As Integer
+    firstChild = ExecChildAt(ps, itemsNode, 0)
+    If firstChild = -1 Then Return -1
+    Dim k As String
+    k = UCase(Trim(ps.ast.nodes(firstChild).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return -1
+    Dim varIdx As Integer
+    varIdx = ExecFindVar(es, ps.ast.nodes(firstChild).value)
+    If varIdx < 0 Or varIdx >= es.count Then Return -1
+    Dim declType As String
+    declType = UCase(Trim(ExecVarAt(es, varIdx).declType))
+    If declType <> "LIST" And declType <> "DICT" And declType <> "SET" Then Return -1
+    collectionKindOut = declType
+    Return varIdx
+End Function
+
+' Iterates a single LIST/DICT/SET variable in insertion order. FOR EACH
+' snapshots every key/value up front (loopKind = "FOR"); DO EACH re-reads the
+' collection live at each iteration (loopKind = "DO") -- same discipline as
+' the scalar expression-list case in ExecRunForEachStmt/ExecRunDoEachStmt.
+' The loop's second variable (st.op) means different things by collection
+' kind, matching FOR EACH's existing array semantics (2nd var = ordinal
+' index, never a physical position) extended consistently to DICT (2nd var =
+' the value, since the natural pairing for a dict is key+value, not
+' item+ordinal): LIST/SET -> (item, ordinal index); DICT -> (key, value).
+' A single loop variable binds the LIST/SET item, or the DICT key.
+Private Function ExecRunSingleCollectionEachLoop(ByRef ps As ParseState, ByRef es As ExecState, ByVal varIdx As Integer, ByRef collectionKind As String, ByVal bodyNode As Integer, ByRef st As ASTNode, ByVal loopKind As String, ByRef errText As String) As Integer
+    Dim handleValue As Integer
+    handleValue = ExecVarAt(es, varIdx).value.intValue
+
+    Dim itemCount As Integer
+    Dim lenOk As Integer
+    Select Case collectionKind
+    Case "LIST": lenOk = ExecListLen(handleValue, itemCount, errText)
+    Case "DICT": lenOk = ExecDictLen(handleValue, itemCount, errText)
+    Case "SET": lenOk = ExecSetLen(handleValue, itemCount, errText)
+    End Select
+    If lenOk = 0 Then Return 0
+
+    Dim isForEach As Integer
+    isForEach = IIf(UCase(Trim(loopKind)) = "FOR" And (st.flags And AST_FLAG_EACH_STATIC) = 0, 1, 0)
+
+    ' FOR EACH snapshot: captured once, before any body statement runs, so a
+    ' mutation inside the body cannot change a key/value already visited or
+    ' about to be visited later in this same pass.
+    Dim snapValues(Any) As ExecValue
+    Dim snapKeys(Any) As String
+    If isForEach <> 0 And itemCount > 0 Then
+        ReDim snapValues(itemCount - 1)
+        ReDim snapKeys(itemCount - 1)
+        Dim snapPos As Integer
+        For snapPos = 0 To itemCount - 1
+            Select Case collectionKind
+            Case "LIST"
+                If ExecListGet(handleValue, snapPos, snapValues(snapPos), errText) = 0 Then Return 0
+            Case "DICT"
+                If ExecDictKeyAt(handleValue, snapPos, snapKeys(snapPos), errText) = 0 Then Return 0
+                If ExecDictValueAt(handleValue, snapPos, snapValues(snapPos), errText) = 0 Then Return 0
+            Case "SET"
+                If ExecSetMemberAt(handleValue, snapPos, snapKeys(snapPos), errText) = 0 Then Return 0
+            End Select
+        Next snapPos
+    End If
+
+    Dim bodyCount As Integer
+    bodyCount = ExecChildCount(ps, bodyNode)
+
+    Dim itemPos As Integer
+    For itemPos = 0 To itemCount - 1
+        Dim itemValue As ExecValue
+        Dim keyText As String
+        If isForEach <> 0 Then
+            itemValue = snapValues(itemPos)
+            keyText = snapKeys(itemPos)
+        Else
+            Select Case collectionKind
+            Case "LIST"
+                If ExecListGet(handleValue, itemPos, itemValue, errText) = 0 Then Return 0
+            Case "DICT"
+                If ExecDictKeyAt(handleValue, itemPos, keyText, errText) = 0 Then Return 0
+                If ExecDictValueAt(handleValue, itemPos, itemValue, errText) = 0 Then Return 0
+            Case "SET"
+                If ExecSetMemberAt(handleValue, itemPos, keyText, errText) = 0 Then Return 0
+            End Select
+        End If
+
+        Select Case collectionKind
+        Case "LIST"
+            ExecSetVarValue es, st.value, itemValue
+            If Trim(st.op) <> "" Then
+                Dim listIdxValue As ExecValue
+                listIdxValue.valueType = EXEC_VT_INTEGER
+                listIdxValue.intValue = itemPos
+                ExecSetVarValue es, st.op, listIdxValue
+            End If
+        Case "SET"
+            Dim setMemberValue As ExecValue
+            setMemberValue.valueType = EXEC_VT_STRING
+            setMemberValue.stringValue = keyText
+            ' A SET member is a STRING; bound to a NUMERIC loop variable it must be
+            ' converted (the variable stayed a string here, so `x + 1` with x = 7 printed
+            ' 71). The MIR lowering makes the same conversion explicit (VAL/CLNG).
+            Dim setLoopVarIdx As Integer
+            setLoopVarIdx = ExecFindVar(es, st.value)
+            If setLoopVarIdx >= 0 Then
+                Select Case UCase(Trim(ExecVarAt(es, setLoopVarIdx).declType))
+                Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "INTEGER", "LONG", "LONGINT", "SHORT", "BYTE", "UBYTE", "USHORT", "UINTEGER", "ULONG", "ULONGINT", "SBYTE", "INT", "UINT"
+                    setMemberValue.valueType = EXEC_VT_INTEGER
+                    setMemberValue.intValue = ValInt(keyText)
+                Case "F32", "F64", "SINGLE", "DOUBLE"
+                    setMemberValue.valueType = EXEC_VT_FLOAT
+                    setMemberValue.floatValue = Val(keyText)
+                End Select
+            End If
+            ExecSetVarValue es, st.value, setMemberValue
+            If Trim(st.op) <> "" Then
+                Dim setIdxValue As ExecValue
+                setIdxValue.valueType = EXEC_VT_INTEGER
+                setIdxValue.intValue = itemPos
+                ExecSetVarValue es, st.op, setIdxValue
+            End If
+        Case "DICT"
+            Dim dictKeyValue As ExecValue
+            dictKeyValue.valueType = EXEC_VT_STRING
+            dictKeyValue.stringValue = keyText
+            ExecSetVarValue es, st.value, dictKeyValue
+            If Trim(st.op) <> "" Then ExecSetVarValue es, st.op, itemValue
+        End Select
+
+        Dim bodyPos As Integer
+        Dim didBreak As Integer
+        For bodyPos = 0 To bodyCount - 1
+            Dim bodyStmt As Integer
+            bodyStmt = ExecChildAt(ps, bodyNode, bodyPos)
+            If bodyStmt = -1 Then
+                errText = "exec: EACH body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, bodyStmt, errText) = 0 Then Return 0
+
+            Dim exitStatus As Integer
+            exitStatus = ExecConsumeLoopExit(es, loopKind)
+            If exitStatus = 1 Then
+                didBreak = 1
+                Exit For
+            ElseIf exitStatus = 2 Then
+                Return 1
+            ElseIf exitStatus = 3 Then
+                Exit For
+            End If
+        Next bodyPos
+
+        If didBreak <> 0 Then Exit For
+    Next itemPos
+
+    Return 1
+End Function
+
+' Bind a scalar expression-list item without narrowing it through the legacy
+' Integer-only ExecSetVar path. The declared type conversion is shared with
+' normal typed storage; this also makes a storage/conversion failure visible
+' to the caller instead of silently continuing the loop.
+Private Function ExecSetEachScalarBinding(ByRef es As ExecState, ByRef nameText As String, ByRef sourceValue As ExecValue, ByRef errText As String) As Integer
+    Dim varIdx As Integer
+    varIdx = ExecEnsureVar(es, nameText)
+    If varIdx < 0 Or varIdx >= es.count Then
+        errText = es.variableStorageError
+        If errText = "" Then errText = "exec: scalar EACH binding failed for " & nameText
+        Return 0
+    End If
+
+    Dim declaredValue As ExecValue
+    If ExecApplyDeclaredType(sourceValue, es.vars(varIdx).declType, declaredValue, errText) = 0 Then Return 0
+
+    ExecSetVarValue es, nameText, declaredValue
+    Return 1
+End Function
+
+' R2/C-029: the current ZIP representation is LIST-of-LIST pairs. Bind the
+' first pair element to the first EACH name and the second to the optional
+' second name; this path is intentionally limited to AST until the canonical
+' tuple TypeRef/MIR ABI is available.
+Private Function ExecRunZipEachLoop(ByRef ps As ParseState, ByRef es As ExecState, ByVal sourceNode As Integer, ByVal bodyNode As Integer, ByRef st As ASTNode, ByVal loopKind As String, ByRef errText As String) As Integer
+    Dim zipValue As ExecValue
+    If ExecEvalExpression(ps, sourceNode, es, zipValue, errText) = 0 Then Return 0
+    Dim zipHandle As Integer = ExecValueToInteger(zipValue)
+    Dim zipCount As Integer
+    If ExecListLen(zipHandle, zipCount, errText) = 0 Then Return 0
+    If Trim(st.op) = "" Then
+        errText = "exec: ZIP EACH requires two binding variables"
+        Return 0
+    End If
+    Dim bodyCount As Integer = ExecChildCount(ps, bodyNode)
+    Dim zipPos As Integer
+    For zipPos = 0 To zipCount - 1
+        Dim pairValue As ExecValue
+        If ExecListGet(zipHandle, zipPos, pairValue, errText) = 0 Then Return 0
+        Dim pairHandle As Integer = ExecValueToInteger(pairValue)
+        Dim pairLen As Integer
+        If ExecListLen(pairHandle, pairLen, errText) = 0 Then Return 0
+        If pairLen < 2 Then errText = "exec: ZIP pair has fewer than two values": Return 0
+        Dim firstValue As ExecValue
+        Dim secondValue As ExecValue
+        If ExecListGet(pairHandle, 0, firstValue, errText) = 0 Then Return 0
+        If ExecListGet(pairHandle, 1, secondValue, errText) = 0 Then Return 0
+        If ExecSetEachScalarBinding(es, st.value, firstValue, errText) = 0 Then Return 0
+        If ExecSetEachScalarBinding(es, st.op, secondValue, errText) = 0 Then Return 0
+        Dim bodyPos As Integer
+        Dim didBreak As Integer
+        For bodyPos = 0 To bodyCount - 1
+            Dim bodyStmt As Integer = ExecChildAt(ps, bodyNode, bodyPos)
+            If bodyStmt = -1 Then errText = "exec: ZIP EACH body statement missing": Return 0
+            If ExecRunStmt(ps, es, bodyStmt, errText) = 0 Then Return 0
+            Dim exitStatus As Integer = ExecConsumeLoopExit(es, loopKind)
+            If exitStatus = 1 Then didBreak = 1: Exit For
+            If exitStatus = 2 Then Return 1
+            If exitStatus = 3 Then Exit For
+        Next bodyPos
+        If didBreak <> 0 Then Exit For
+    Next zipPos
+    Return 1
+End Function
+
+Private Function ExecRunForEachStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef st As ASTNode, ByRef errText As String) As Integer
+    Dim feItemsNode As Integer
+    Dim feBodyNode As Integer
+    feItemsNode = ExecChildAt(ps, stmtIdx, 0)
+    feBodyNode = ExecChildAt(ps, stmtIdx, 1)
+    If feItemsNode = -1 Or feBodyNode = -1 Then
+        errText = "exec: FOR EACH items/body missing"
+        Return 0
+    End If
+
+    If ExecChildCount(ps, feItemsNode) = 1 Then
+        Dim feZipNode As Integer = ExecChildAt(ps, feItemsNode, 0)
+        If feZipNode <> -1 AndAlso UCase(Trim(ps.ast.nodes(feZipNode).kind)) = "CALL_EXPR" AndAlso UCase(Trim(ps.ast.nodes(feZipNode).value)) = "ZIP" Then
+            Return ExecRunZipEachLoop(ps, es, feZipNode, feBodyNode, st, "FOR", errText)
+        End If
+    End If
+
+    ' S-107: a single string/wstring-typed source iterates by Unicode code point (checked before array)
+    Dim feStringText As String
+    Dim feStringDetect As Integer
+    feStringDetect = ExecEachSingleStringValue(ps, es, feItemsNode, feStringText, errText)
+    If feStringDetect > 0 Then
+        Return ExecRunSingleStringEachLoop(ps, es, feStringText, feBodyNode, st, "FOR", errText)
+    End If
+
+    Dim feArrayVarIdx As Integer
+    feArrayVarIdx = ExecEachSingleArrayVarIdx(ps, es, feItemsNode)
+    If feArrayVarIdx >= 0 Then
+        Return ExecRunSingleArrayEachLoop(ps, es, feArrayVarIdx, feBodyNode, st, "FOR", errText)
+    End If
+
+    Dim feCollKind As String
+    Dim feCollVarIdx As Integer
+    feCollVarIdx = ExecEachSingleCollectionVarIdx(ps, es, feItemsNode, feCollKind)
+    If feCollVarIdx >= 0 Then
+        Return ExecRunSingleCollectionEachLoop(ps, es, feCollVarIdx, feCollKind, feBodyNode, st, "FOR", errText)
+    End If
+
+    Dim feItemsCount As Integer
+    feItemsCount = ExecChildCount(ps, feItemsNode)
+    If feItemsCount < 0 Then feItemsCount = 0
+
+    Dim feValues(Any) As ExecValue
+    If feItemsCount > 0 Then ReDim feValues(feItemsCount - 1)
+
+    Dim feIdx As Integer
+    For feIdx = 0 To feItemsCount - 1
+        Dim feItemExpr As Integer
+        feItemExpr = ExecChildAt(ps, feItemsNode, feIdx)
+        If feItemExpr = -1 Then
+            errText = "exec: FOR EACH item missing"
+            Return 0
+        End If
+
+        If ExecEvalExpression(ps, feItemExpr, es, feValues(feIdx), errText) = 0 Then Return 0
+    Next feIdx
+
+    Dim feBodyCount As Integer
+    feBodyCount = ExecChildCount(ps, feBodyNode)
+
+    For feIdx = 0 To feItemsCount - 1
+        If ExecSetEachScalarBinding(es, st.value, feValues(feIdx), errText) = 0 Then Return 0
+        If st.op <> "" Then
+            Dim feOrdinal As ExecValue
+            ExecValueSetInteger feOrdinal, feIdx
+            If ExecSetEachScalarBinding(es, st.op, feOrdinal, errText) = 0 Then Return 0
+        End If
+
+        Dim feBodyPos As Integer
+        Dim feBreak As Integer
+        For feBodyPos = 0 To feBodyCount - 1
+            Dim feBodyStmt As Integer
+            feBodyStmt = ExecChildAt(ps, feBodyNode, feBodyPos)
+            If feBodyStmt = -1 Then
+                errText = "exec: FOR EACH body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, feBodyStmt, errText) = 0 Then Return 0
+
+            Dim feExitStatus As Integer
+            feExitStatus = ExecConsumeLoopExit(es, "FOR")
+            If feExitStatus = 1 Then
+                feBreak = 1
+                Exit For
+            ElseIf feExitStatus = 2 Then
+                Return 1
+            ElseIf feExitStatus = 3 Then
+                Exit For
+            End If
+        Next feBodyPos
+
+        If feBreak <> 0 Then Exit For
+    Next feIdx
+
+    Return 1
+End Function
+
+Private Function ExecRunDoEachStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef st As ASTNode, ByRef errText As String) As Integer
+    Dim deItemsNode As Integer
+    Dim deBodyNode As Integer
+    deItemsNode = ExecChildAt(ps, stmtIdx, 0)
+    deBodyNode = ExecChildAt(ps, stmtIdx, 1)
+    If deItemsNode = -1 Or deBodyNode = -1 Then
+        errText = "exec: DO EACH items/body missing"
+        Return 0
+    End If
+
+    If ExecChildCount(ps, deItemsNode) = 1 Then
+        Dim deZipNode As Integer = ExecChildAt(ps, deItemsNode, 0)
+        If deZipNode <> -1 AndAlso UCase(Trim(ps.ast.nodes(deZipNode).kind)) = "CALL_EXPR" AndAlso UCase(Trim(ps.ast.nodes(deZipNode).value)) = "ZIP" Then
+            Return ExecRunZipEachLoop(ps, es, deZipNode, deBodyNode, st, "DO", errText)
+        End If
+    End If
+
+    ' S-107: a single string/wstring-typed source iterates by Unicode code point (checked before array)
+    Dim deStringText As String
+    Dim deStringDetect As Integer
+    deStringDetect = ExecEachSingleStringValue(ps, es, deItemsNode, deStringText, errText)
+    If deStringDetect > 0 Then
+        Return ExecRunSingleStringEachLoop(ps, es, deStringText, deBodyNode, st, "DO", errText)
+    End If
+
+    Dim deArrayVarIdx As Integer
+    deArrayVarIdx = ExecEachSingleArrayVarIdx(ps, es, deItemsNode)
+    If deArrayVarIdx >= 0 Then
+        Return ExecRunSingleArrayEachLoop(ps, es, deArrayVarIdx, deBodyNode, st, "DO", errText)
+    End If
+
+    Dim deCollKind As String
+    Dim deCollVarIdx As Integer
+    deCollVarIdx = ExecEachSingleCollectionVarIdx(ps, es, deItemsNode, deCollKind)
+    If deCollVarIdx >= 0 Then
+        Return ExecRunSingleCollectionEachLoop(ps, es, deCollVarIdx, deCollKind, deBodyNode, st, "DO", errText)
+    End If
+
+    Dim deItemsCount As Integer
+    deItemsCount = ExecChildCount(ps, deItemsNode)
+    Dim deBodyCount As Integer
+    deBodyCount = ExecChildCount(ps, deBodyNode)
+
+    Dim deIdx As Integer
+    For deIdx = 0 To deItemsCount - 1
+        Dim deItemExpr As Integer
+        deItemExpr = ExecChildAt(ps, deItemsNode, deIdx)
+        If deItemExpr = -1 Then
+            errText = "exec: DO EACH item missing"
+            Return 0
+        End If
+
+        ' DO EACH intentionally evaluates each typed item just-in-time.
+        Dim deValue As ExecValue
+        If ExecEvalExpression(ps, deItemExpr, es, deValue, errText) = 0 Then Return 0
+
+        If ExecSetEachScalarBinding(es, st.value, deValue, errText) = 0 Then Return 0
+        If st.op <> "" Then
+            Dim deOrdinal As ExecValue
+            ExecValueSetInteger deOrdinal, deIdx
+            If ExecSetEachScalarBinding(es, st.op, deOrdinal, errText) = 0 Then Return 0
+        End If
+
+        Dim deBodyPos As Integer
+        Dim deBreak As Integer
+        For deBodyPos = 0 To deBodyCount - 1
+            Dim deBodyStmt As Integer
+            deBodyStmt = ExecChildAt(ps, deBodyNode, deBodyPos)
+            If deBodyStmt = -1 Then
+                errText = "exec: DO EACH body statement missing"
+                Return 0
+            End If
+
+            If ExecRunStmt(ps, es, deBodyStmt, errText) = 0 Then Return 0
+
+            Dim deExitStatus As Integer
+            deExitStatus = ExecConsumeLoopExit(es, "DO")
+            If deExitStatus = 1 Then
+                deBreak = 1
+                Exit For
+            ElseIf deExitStatus = 2 Then
+                Return 1
+            ElseIf deExitStatus = 3 Then
+                Exit For
+            End If
+        Next deBodyPos
+
+        If deBreak <> 0 Then Exit For
+    Next deIdx
+
+    Return 1
+End Function
+
+Private Function ExecRunThrowStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef errText As String) As Integer
+    Dim throwExpr As Integer
+    throwExpr = ExecChildAt(ps, stmtIdx, 0)
+    If throwExpr = -1 AndAlso UCase(Trim(ps.ast.nodes(stmtIdx).value)) = "RETHROW" Then
+        ' TIP-P4 yeniden firlatma: execException CATCH boyunca yakalanan istisnayi tutar.
+        es.runtime.execException.active = 1
+        errText = ExecExceptionBuildMessage(es)
+        Return 0
+    End If
+    If throwExpr = -1 Then
+        errText = "exec: THROW expression missing"
+        Return 0
+    End If
+
+    Dim throwValue As ExecValue
+    If ExecEvalExpression(ps, throwExpr, es, throwValue, errText) = 0 Then Return 0
+
+    Dim throwMsg As String
+    throwMsg = "THROW " & ExecValueToString(throwValue)
+
+    Dim throwCode As Integer
+    throwCode = EXEC_EXC_CODE_THROW
+    If throwValue.valueType = EXEC_VT_INTEGER Then
+        throwCode = throwValue.intValue
+    ElseIf throwValue.valueType = EXEC_VT_FLOAT Then
+        throwCode = CInt(throwValue.floatValue)
+    End If
+
+    ExecExceptionRaise ps, es, stmtIdx, "THROW", throwCode, throwMsg, throwValue
+    errText = ExecExceptionBuildMessage(es)
+    Return 0
+End Function
+
+Private Function ExecRunAssertStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef errText As String) As Integer
+    Dim assertCondExpr As Integer
+    assertCondExpr = ExecChildAt(ps, stmtIdx, 0)
+    If assertCondExpr = -1 Then
+        errText = "exec: ASSERT condition missing"
+        Return 0
+    End If
+
+    ' ABI10_ASSERT_TYPED_EXPR_FIX_20260706:
+    ' Use typed expression evaluation for ASSERT conditions.  The old
+    ' integer-only ExecEvalNode path converts 0.0001 to 0, so expressions
+    ' such as ASSERT ABS(mixed - 38.0) < 0.0001 fail even when mixed=38.0.
+    Dim condEval As ExecValue
+    If ExecEvalExpression(ps, assertCondExpr, es, condEval, errText) = 0 Then Return 0
+
+    Dim condValue As Integer
+    condValue = ExecValueToInteger(condEval)
+    If condValue <> 0 Then Return 1
+
+    Dim payload As ExecValue
+    payload = condEval
+
+    Dim assertMsgExpr As Integer
+    assertMsgExpr = ExecChildAt(ps, stmtIdx, 1)
+    If assertMsgExpr = -1 Then
+        ExecExceptionRaise ps, es, stmtIdx, "ASSERT", EXEC_EXC_CODE_ASSERT, "ASSERT failed", payload
+        errText = ExecExceptionBuildMessage(es)
+        Return 0
+    End If
+
+    Dim assertMsg As String
+    If ExecEvalNodeAsText(ps, es, assertMsgExpr, assertMsg, errText) = 0 Then Return 0
+    ExecExceptionRaise ps, es, stmtIdx, "ASSERT", EXEC_EXC_CODE_ASSERT, "ASSERT failed: " & assertMsg, payload
+    errText = ExecExceptionBuildMessage(es)
+    Return 0
+End Function
+
+Private Function ExecRunFlowStmt(ByRef ps As ParseState, ByRef es As ExecState, ByVal stmtIdx As Integer, ByRef st As ASTNode, ByRef errText As String) As Integer
+    Select Case UCase(st.kind)
+    Case "IF_STMT"
+        Return ExecRunIfStmt(ps, es, stmtIdx, errText)
+
+    Case "SELECT_STMT"
+        Return ExecRunSelectStmt(ps, es, stmtIdx, errText)
+
+    Case "FOR_STMT"
+        Return ExecRunForStmt(ps, es, stmtIdx, st, errText)
+
+    Case "DO_STMT"
+        Return ExecRunDoStmt(ps, es, stmtIdx, st, errText)
+
+    Case "FOR_EACH_STMT"
+        Return ExecRunForEachStmt(ps, es, stmtIdx, st, errText)
+
+    Case "DO_EACH_STMT"
+        Return ExecRunDoEachStmt(ps, es, stmtIdx, st, errText)
+
+    Case "TRY_STMT"
+        Return ExecRunTryStmt(ps, es, stmtIdx, errText)
+
+    Case "THROW_STMT"
+        Return ExecRunThrowStmt(ps, es, stmtIdx, errText)
+
+    Case "ASSERT_STMT"
+        Return ExecRunAssertStmt(ps, es, stmtIdx, errText)
+
+    Case "LOCK_STMT"
+        Return ExecRunLockStmt(ps, es, stmtIdx, errText)
+
+    Case "UNSAFE_STMT"
+        Return ExecRunUnsafeStmt(ps, es, stmtIdx, errText)
+    End Select
+
+    Return -2
+End Function

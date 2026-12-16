@@ -1,0 +1,183 @@
+#include once "../../common/source_origin_map.fbs"
+
+Type LexerState
+    sourceText As String
+    sourceFile As String
+    preprocessFailed As Integer
+    preprocessError As String
+    cursor As Integer
+    lineNo As Integer
+    colNo As Integer
+    tokens As TokenList
+    diagnostics As LexerDiagnosticList
+    origins As UXBSourceOriginMap Ptr
+End Type
+
+Private Function IsAlpha(ByVal ch As String) As Integer
+    If ch = "" Then Return 0
+    Dim code As Integer
+    code = Asc(ch)
+    Return (code >= Asc("A") And code <= Asc("Z")) Or (code >= Asc("a") And code <= Asc("z"))
+End Function
+
+Private Function IsDigit(ByVal ch As String) As Integer
+    If ch = "" Then Return 0
+    Dim code As Integer
+    code = Asc(ch)
+    Return code >= Asc("0") And code <= Asc("9")
+End Function
+
+Private Function IsHexDigit(ByVal ch As String) As Integer
+    If IsDigit(ch) <> 0 Then Return 1
+    If ch = "" Then Return 0
+    Dim code As Integer
+    code = Asc(UCase(ch))
+    Return code >= Asc("A") And code <= Asc("F")
+End Function
+
+Private Function IsBinDigit(ByVal ch As String) As Integer
+    Return ch = "0" Or ch = "1"
+End Function
+
+Private Function IsOctDigit(ByVal ch As String) As Integer
+    If ch = "" Then Return 0
+    Dim code As Integer
+    code = Asc(ch)
+    Return code >= Asc("0") And code <= Asc("7")
+End Function
+
+Private Function IsIdentStart(ByVal ch As String) As Integer
+    ' S-579: a byte >= &h80 belongs to a UTF-8 letter of a name. Which letters are allowed is decided once the whole word is read
+    ' (ReadIdentifier / LexerBadIdentChar: ç ğ ı ö ş ü and their capitals); everything else gets a diagnostic that names the character.
+    If ch <> "" Then
+        If Asc(ch) >= 128 Then Return 1
+    End If
+    Return IsAlpha(ch) Or ch = "_"
+End Function
+
+Private Function IsIdentPart(ByVal ch As String) As Integer
+    Return IsIdentStart(ch) Or IsDigit(ch)
+End Function
+
+Private Function IsHorizontalWs(ByVal ch As String) As Integer
+    Return ch = " " Or ch = Chr(9) Or ch = Chr(13)
+End Function
+
+Private Function AtEnd(ByRef st As LexerState) As Integer
+    Return st.cursor > Len(st.sourceText)
+End Function
+
+Private Function PeekChEx(ByRef st As LexerState, ByVal look As Integer) As String
+    Dim p As Integer
+    p = st.cursor + look
+    If p < 1 Or p > Len(st.sourceText) Then Return ""
+    Return Mid(st.sourceText, p, 1)
+End Function
+
+Private Function PeekCh(ByRef st As LexerState) As String
+    Return PeekChEx(st, 0)
+End Function
+
+Declare Sub AdvanceCh(ByRef st As LexerState, ByRef outCh As String)
+
+Private Function TryConsumeLineContinuation(ByRef st As LexerState) As Integer
+    If PeekCh(st) <> "_" Then Return 0
+
+    Dim p As Integer
+    p = st.cursor + 1
+
+    Do While p <= Len(st.sourceText)
+        Dim ch As String
+        ch = Mid(st.sourceText, p, 1)
+        If IsHorizontalWs(ch) = 0 Then Exit Do
+        p += 1
+    Loop
+
+    If p <= Len(st.sourceText) Then
+        Dim ch As String
+        ch = Mid(st.sourceText, p, 1)
+
+        If ch = "'" Then
+            Do While p <= Len(st.sourceText)
+                ch = Mid(st.sourceText, p, 1)
+                If ch = Chr(10) Then Exit Do
+                p += 1
+            Loop
+        End If
+    End If
+
+    If p > Len(st.sourceText) Then Return 0
+    If Mid(st.sourceText, p, 1) <> Chr(10) Then Return 0
+
+    Dim tmp As String
+    Do While st.cursor <= p
+        AdvanceCh st, tmp
+    Loop
+
+    Return 1
+End Function
+
+Private Sub AdvanceCh(ByRef st As LexerState, ByRef outCh As String)
+    outCh = PeekCh(st)
+    If outCh = "" Then Exit Sub
+
+    st.cursor += 1
+    If outCh = Chr(10) Then
+        st.lineNo += 1
+        st.colNo = 1
+    Else
+        st.colNo += 1
+    End If
+End Sub
+
+Private Sub LexerAddDiagnostic(ByRef st As LexerState, ByRef codeText As String, ByRef msgText As String, ByVal ln As Integer, ByVal cn As Integer)
+    Dim fileText As String = st.sourceFile
+    If st.origins <> 0 Then
+        Dim offValue As Integer = 1
+        For physicalLine As Integer = 1 To ln - 1
+            Dim nextLf As Integer = InStr(offValue, st.sourceText, Chr(10))
+            If nextLf = 0 Then Exit For
+            offValue = nextLf + 1
+        Next physicalLine
+        offValue += cn - 1
+        Dim origin As UXBSourceOrigin
+        If UXBOriginResolve(*st.origins, offValue, origin) <> 0 Then
+            fileText = origin.sourceFile
+            ln = origin.sourceLine
+            cn = origin.sourceColumn
+        End If
+    End If
+    LexerDiagnosticAdd st.diagnostics, codeText, msgText, fileText, ln, cn
+End Sub
+
+Private Sub LexerResolveTokenOrigin(ByRef st As LexerState, ByRef offValue As Integer, ByRef ln As Integer, ByRef cn As Integer, ByRef fileText As String)
+    fileText = st.sourceFile
+    If st.origins = 0 Then Exit Sub
+    Dim origin As UXBSourceOrigin
+    If UXBOriginResolve(*st.origins, offValue, origin) = 0 Then Exit Sub
+    fileText = origin.sourceFile
+    ln = origin.sourceLine
+    cn = origin.sourceColumn
+    offValue = origin.sourceOffset
+End Sub
+
+Private Sub PushTok(ByRef st As LexerState, ByVal kind As String, ByVal lx As String, ByVal ln As Integer, ByVal cn As Integer)
+    Dim offValue As Integer
+    offValue = st.cursor - Len(lx)
+    If offValue < 1 Then offValue = st.cursor
+    Dim fileText As String
+    LexerResolveTokenOrigin st, offValue, ln, cn, fileText
+    TokenListPushEx st.tokens, kind, lx, lx, ln, cn, fileText, offValue, Len(lx)
+End Sub
+
+Private Sub PushTokRaw(ByRef st As LexerState, ByVal kind As String, ByVal rawText As String, ByVal canonicalText As String, ByVal ln As Integer, ByVal cn As Integer, ByVal offValue As Integer)
+    Dim fileText As String
+    LexerResolveTokenOrigin st, offValue, ln, cn, fileText
+    TokenListPushEx st.tokens, kind, rawText, canonicalText, ln, cn, fileText, offValue, Len(rawText)
+End Sub
+
+Private Sub PushNumberTokRaw(ByRef st As LexerState, ByVal rawText As String, ByVal canonicalText As String, ByVal ln As Integer, ByVal cn As Integer, ByVal offValue As Integer, ByVal baseText As String, ByVal suffixText As String)
+    Dim fileText As String
+    LexerResolveTokenOrigin st, offValue, ln, cn, fileText
+    TokenListPushEx st.tokens, "NUMBER", rawText, canonicalText, ln, cn, fileText, offValue, Len(rawText), baseText, suffixText
+End Sub

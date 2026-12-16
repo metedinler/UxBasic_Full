@@ -1,0 +1,1034 @@
+#ifndef UXB_MIR_X64_ARRAYS_FBS
+#define UXB_MIR_X64_ARRAYS_FBS
+
+' S-064's float array element load/store needs MIRX64LoadFloatOperandToXmm /
+' MIRX64StoreXmmToVar (mir_x64_fp64.fbs, included after this file) -- already
+' forward-declared earlier in the chain by mir_x64_builtins.fbs, so no new
+' declare needed here (adding one collided: "Duplicated definition").
+
+' MIR x64 static array backend.
+' Supported form: DIM arr(lower, upper) with compile-time integer bounds.
+' MIR lowering commonly emits bound temporaries. If bounds are not direct integer
+' literals yet, this backend produces a precise diagnostic instead of faking it.
+
+Function MIRX64ArrayLabel(ByRef nameText As String) As String
+    Return "__uxb_arr_" & MIRX64NormalizeVarName(nameText)
+End Function
+
+Private Function MIRX64FrameArraySlotName(ByRef nameText As String, ByVal part As String) As String
+    Return "_UXB_ARRAY_DESC_" & MIRX64NormalizeVarName(nameText) & "_" & part
+End Function
+
+Private Function MIRX64IsFrameArray(ByRef cg As MIRX64Context, ByRef nameText As String) As Integer
+    If cg.modulePtr = 0 Then Return 0
+    If cg.currentFunctionIndex < 0 Or cg.currentFunctionIndex >= cg.modulePtr->functionCount Then Return 0
+    Dim fn As MIRFunction Ptr = @cg.modulePtr->functions(cg.currentFunctionIndex)
+    For i As Integer = 0 To fn->localVarCount - 1
+        If UCase(fn->localVars(i)) = UCase(nameText) And UCase(fn->localVarTypes(i)) = "ARRAY" Then Return 1
+    Next i
+    Return 0
+End Function
+
+' REF TO TYPE aggregate roots are lowered as a REF local in canonical MIR, while
+' native x64 still addresses the owning static array descriptor. Resolve the
+' latest plain LOAD_LOCAL feeding a STORE_LOCAL of the REF name. This keeps the
+' x64 symbol table honest without changing MIR (and therefore preserves stale
+' generation checks in the interpreter/JS/WASM paths).
+Private Function MIRX64ResolveRefArrayAlias(ByRef cg As MIRX64Context, ByRef nameText As String, ByRef sourceOut As String) As Integer
+    sourceOut = ""
+    If cg.modulePtr = 0 OrElse cg.currentFunctionIndex < 0 OrElse cg.currentFunctionIndex >= cg.modulePtr->functionCount Then Return 0
+    ' S-766: the answer is always an entry of the static array table, so an empty
+    ' table can never resolve (the scan below would find nothing). Callers ask for
+    ' every name that is not an array -- i.e. for every scalar operand -- and the
+    ' scan used to COPY each instruction of the function (UDT copy = every string
+    ' re-allocated): 1300 scalars x 4000 instructions kept `bld` busy for minutes.
+    If cg.arrayCount <= 0 Then Return 0
+    Dim fn As MIRFunction Ptr = @cg.modulePtr->functions(cg.currentFunctionIndex)
+    Dim wanted As String = UCase(Trim(nameText))
+    Dim b As Integer, i As Integer, j As Integer
+    For b = 0 To fn->blockCount - 1
+        For i = 0 To fn->blocks(b).instructionCount - 1
+            Dim st As MIRIRInstruction Ptr = @fn->blocks(b).instructions(i)
+            If st->operandCount < 1 Then Continue For
+            Dim storeOpcode As String = UCase(Trim(st->opcode))
+            If storeOpcode <> "MIR_STORE_LOCAL" AndAlso storeOpcode <> "STORE_LOCAL" AndAlso storeOpcode <> "STORE_VAR" Then Continue For
+            If UCase(Trim(st->result)) <> wanted Then Continue For
+            Dim tempName As String = UCase(Trim(st->operands(0)))
+            For j = i - 1 To 0 Step -1
+                Dim ld As MIRIRInstruction Ptr = @fn->blocks(b).instructions(j)
+                Dim loadOpcode As String = UCase(Trim(ld->opcode))
+                If (loadOpcode = "MIR_LOAD_LOCAL" OrElse loadOpcode = "LOAD_LOCAL" OrElse loadOpcode = "LOAD_VAR") AndAlso ld->operandCount >= 1 AndAlso UCase(Trim(ld->result)) = tempName Then
+                    Dim candidate As String = Trim(ld->operands(0))
+                    Dim ai As Integer
+                    For ai = 0 To cg.arrayCount - 1
+                        If MIRX64NormalizeVarName(cg.arrays(ai).nameText) = MIRX64NormalizeVarName(candidate) Then sourceOut = candidate: Return 1
+                    Next ai
+                End If
+            Next j
+        Next i
+    Next b
+    Return 0
+End Function
+
+Function MIRX64FindArrayIndex(ByRef cg As MIRX64Context, ByRef nameText As String, ByRef indexOut As Integer) As Integer
+    Dim target As String
+    target = MIRX64NormalizeVarName(nameText)
+
+    ' S-068: an array parameter of the function being emitted shadows a DIM'd array
+    ' of the same name, so parameters are looked up first.
+    Dim i As Integer
+    For i = 0 To cg.arrayCount - 1
+        If cg.arrays(i).isParam <> 0 Then
+            If MIRX64NormalizeVarName(cg.arrays(i).nameText) = target Then
+                indexOut = i
+                Return 1
+            End If
+        End If
+    Next i
+    For i = 0 To cg.arrayCount - 1
+        If cg.arrays(i).isParam = 0 Then
+            If MIRX64NormalizeVarName(cg.arrays(i).nameText) = target Then
+                indexOut = i
+                Return 1
+            End If
+        End If
+    Next i
+    Dim aliasName As String
+    If MIRX64ResolveRefArrayAlias(cg, nameText, aliasName) <> 0 Then
+        For i = 0 To cg.arrayCount - 1
+            If MIRX64NormalizeVarName(cg.arrays(i).nameText) = MIRX64NormalizeVarName(aliasName) Then indexOut = i: Return 1
+        Next i
+    End If
+    Return 0
+End Function
+
+Private Function MIRX64ArrayElementBytes(ByRef typeNameRaw As String) As Integer
+    ' S-079/S-103: scalar ABI and inline TYPE stride share the layout owner.
+    Dim abiStride As Integer
+    Dim storageType As String = UXBStep3StorageType(typeNameRaw)
+    If TypeLayoutStrideOfGlobal(storageType, abiStride) = 0 Then Return 0
+    Return abiStride
+End Function
+
+Private Function MIRX64ArrayTypeForName(ByRef cg As MIRX64Context, ByRef nameText As String) As String
+    If cg.modulePtr = 0 Then Return "I64"
+    Dim i As Integer
+    For i = 0 To cg.modulePtr->globalVarCount - 1
+        If UCase(Trim(cg.modulePtr->globalVars(i))) = UCase(Trim(nameText)) And cg.modulePtr->globalVarIsArray(i) <> 0 Then
+            Return UCase(Trim(cg.modulePtr->globalVarTypes(i)))
+        End If
+    Next i
+    Return "I64"
+End Function
+
+' S-035: an array's .bss label used to hold the array's own raw element
+' bytes directly (a fixed-size "resb N" buffer, address baked into every
+' access as a compile-time `lea reg, [rel label]`). That made REDIM
+' impossible to support for real: there is no way to grow/shrink a buffer
+' whose address every prior instruction already assumes is permanent.
+' Now the label holds an 8-byte POINTER to a heap block allocated with
+' calloc() (zero-initialized, matching DIM's existing zero-init semantics);
+' REDIM (MIRX64EmitRedimArray, below) resizes by allocating a NEW block,
+' copying the preserved range, freeing the old block, and republishing the
+' pointer -- the label's address itself never has to change, so no
+' existing caller of the label needs to change other than to load through
+' the pointer instead of taking the label's own address (see
+' MIRX64EmitArrayAddressToReg / MIRX64EmitArrayMemoryRef below).
+Private Function MIRX64EmitArrayAllocErrorExit(ByRef cg As MIRX64Context, ByRef message As String, ByRef errText As String) As Integer
+    Dim litLabel As String
+    If MIRX64EnsureStringLiteralLabel(cg, Chr(34) & message & Chr(34), litLabel) = 0 Then
+        errText = "MIR x64 arrays: alloc error-message label creation failed"
+        Return 0
+    End If
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_runtime_error_exit"
+    MIRX64Emit cg, "    lea rcx, [rel " & litLabel & "]"
+    MIRX64Emit cg, "    sub rsp, 32"
+    MIRX64Emit cg, "    call __uxb_rt_runtime_error_exit"
+    MIRX64Emit cg, "    add rsp, 32"
+    Return 1
+End Function
+
+' Allocates a fresh zero-initialized heap block of byteLength bytes and
+' publishes its address into [rel ptrLabel]. Used both by a fresh DIM and
+' by REDIM (which first allocates the new block, then copies/frees).
+Private Function MIRX64EmitArrayAlloc(ByRef cg As MIRX64Context, ByRef ptrLabel As String, ByVal byteLength As LongInt, ByRef errText As String) As Integer
+    If byteLength <= 0 Or byteLength > &H7FFFFFFF Then
+        errText = "MIR x64 arrays: array byte length out of range: " & MIRX64ToStr(CInt(byteLength))
+        Return 0
+    End If
+    MIRX64EmitRuntimeExtern cg, "calloc"
+    MIRX64Emit cg, "    mov rcx, 1"
+    MIRX64Emit cg, "    mov rdx, " & MIRX64ToStr(CInt(byteLength))
+    MIRX64Emit cg, "    sub rsp, 32"
+    MIRX64Emit cg, "    call calloc"
+    MIRX64Emit cg, "    add rsp, 32"
+    Dim allocOk As String
+    allocOk = MIRX64NextLabel(cg, "arr_alloc_ok")
+    MIRX64Emit cg, "    test rax, rax"
+    MIRX64Emit cg, "    jnz " & allocOk
+    If MIRX64EmitArrayAllocErrorExit(cg, "Dizi bellek ayirma basarisiz / array memory allocation failed: " & ptrLabel, errText) = 0 Then Return 0
+    MIRX64Emit cg, allocOk & ":"
+    MIRX64Emit cg, "    mov qword [rel " & ptrLabel & "], rax"
+    ' S-056 MemoryRef: publish the new backing store as a region so NATIVE access
+    ' through a pointer into it is bounds/lifetime checked (see __uxb_memref_*).
+    MIRX64EnsureMemoryModeHelpers cg
+    MIRX64Emit cg, "    mov rcx, rax"
+    MIRX64Emit cg, "    mov rdx, " & MIRX64ToStr(CInt(byteLength))
+    MIRX64Emit cg, "    call __uxb_memref_register"
+    MIRX64Emit cg, "    mov rax, qword [rel " & ptrLabel & "]"
+    Return 1
+End Function
+
+' REDIM needs to hold both the OLD and NEW heap pointers live across a
+' calloc()/memcpy()/free() sequence. Rather than juggle callee-saved
+' registers (whose preservation contract with this hand-written codegen's
+' surrounding function body is not something to gamble on), stash them in
+' two dedicated global scratch slots -- reserved once, lazily, on first use.
+' Not reentrant across two threads REDIMing at the exact same instant, the
+' same pragmatic tradeoff the memory subsystem's own sticky global
+' __uxb_mem_error flag already makes; REDIM is not in any hot/parallel path.
+Private Sub MIRX64EnsureRedimScratch(ByRef cg As MIRX64Context)
+    If InStr(cg.bssText, "__uxb_redim_scratch_old") = 0 Then
+        MIRX64EmitBss cg, "__uxb_redim_scratch_old: resq 1"
+        MIRX64EmitBss cg, "__uxb_redim_scratch_new: resq 1"
+    End If
+End Sub
+
+Private Sub MIRX64EnsureRefStaleScratch(ByRef cg As MIRX64Context)
+    If InStr(cg.bssText, "__uxb_ref_stale_ptr") = 0 Then MIRX64EmitBss cg, "__uxb_ref_stale_ptr: resq 1"
+End Sub
+
+' S-068: every DIM'd array owns a three-qword DESCRIPTOR at its .bss label:
+'   +0  heap pointer to the element block   (what every pre-S-068 access already read)
+'   +8  lower bound
+'   +16 upper bound
+' Passing an array to an `arr AS T[]` parameter passes the descriptor's ADDRESS, so
+' the callee indexes with the array's REAL bounds (arr(1) of `DIM r(1 TO 3)` is the
+' first element) and can refuse an out-of-range index exactly like the interpreters.
+Private Sub MIRX64EmitArrayDescriptorBounds(ByRef cg As MIRX64Context, ByRef ptrLabel As String, ByVal lowerBound As Integer, ByVal upperBound As Integer)
+    MIRX64Emit cg, "    mov qword [rel " & ptrLabel & " + 8], " & MIRX64ToStr(lowerBound)
+    MIRX64Emit cg, "    mov qword [rel " & ptrLabel & " + 16], " & MIRX64ToStr(upperBound)
+End Sub
+
+' Registers the function's `arr AS T[]` parameters as (per-function) array entries.
+' Called after the parameter slots exist. Only builtin scalar element types have a
+' known cell width here; a TYPE element needs its layout (see MIRX64EmitArrayFieldLoad).
+Function MIRX64RegisterParamArrays(ByRef cg As MIRX64Context, ByRef fn As MIRFunction, ByRef errText As String) As Integer
+    errText = ""
+    Dim pi As Integer
+    For pi = 0 To fn.paramVarCount - 1
+        Dim ptype As String
+        ptype = UCase(Trim(fn.paramVarTypes(pi)))
+        If Right(ptype, 2) <> "[]" Then Continue For
+        Dim elemType As String
+        elemType = Trim(Left(ptype, Len(ptype) - 2))
+        Dim idx As Integer
+        idx = cg.arrayCount
+        If cg.arrayCount = 0 Then
+            ReDim cg.arrays(0)
+        Else
+            ReDim Preserve cg.arrays(cg.arrayCount)
+        End If
+        cg.arrayCount += 1
+        cg.arrays(idx).nameText = MIRX64NormalizeVarName(fn.paramVars(pi))
+        cg.arrays(idx).labelText = ""
+        cg.arrays(idx).lowerBound = 0
+        cg.arrays(idx).upperBound = 0
+        cg.arrays(idx).elementCount = 0
+        cg.arrays(idx).elementType = UXBStep3StorageType(elemType)
+        cg.arrays(idx).elementBytes = MIRX64ArrayElementBytes(elemType)
+        cg.arrays(idx).byteLength = 0
+        cg.arrays(idx).isParam = 1
+        cg.arrays(idx).descLocalName = MIRX64NormalizeVarName(fn.paramVars(pi))
+        If cg.arrays(idx).elementBytes <= 0 And cg.modulePtr <> 0 Then
+            For classIndex As Integer = 0 To cg.modulePtr->vtableClassCount - 1
+                If UCase(cg.modulePtr->vtableClassNames(classIndex)) = UCase(elemType) Then
+                    cg.arrays(idx).elementBytes = 8
+                    cg.arrays(idx).elementType = UCase(elemType)
+                    Exit For
+                End If
+            Next classIndex
+        End If
+        If cg.arrays(idx).elementBytes <= 0 Then
+            errText = "MIR x64 arrays: array parameter " & fn.paramVars(pi) & " has unsupported element type " & elemType
+            Return 0
+        End If
+    Next pi
+    Return 1
+End Function
+
+' Loads the ADDRESS OF THE ARRAY'S DESCRIPTOR into regName -- the value an
+' `arr AS T[]` parameter receives. A DIM'd array is its .bss label; an array
+' parameter being forwarded already holds that address in its slot.
+Function MIRX64EmitArrayDescriptorAddrToReg(ByRef cg As MIRX64Context, ByRef arrayName As String, ByRef regName As String, ByRef errText As String) As Integer
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, arrayName, arrIdx) = 0 Then
+        errText = "MIR x64 arrays: argument is not a declared array: " & arrayName
+        Return 0
+    End If
+    If cg.arrays(arrIdx).isParam <> 0 Then
+        Dim descOff As Integer
+        If MIRX64FindLocalOffset(cg, cg.arrays(arrIdx).descLocalName, descOff) = 0 Then
+            errText = "MIR x64 arrays: array parameter slot missing: " & arrayName
+            Return 0
+        End If
+        MIRX64Emit cg, "    mov " & regName & ", qword " & MIRX64RbpRef(descOff)
+    Else
+        MIRX64Emit cg, "    lea " & regName & ", [rel " & cg.arrays(arrIdx).labelText & "]"
+    End If
+    Return 1
+End Function
+
+' Loads the array's element-block base pointer into regName (VARPTR(arr), MEMORY_REF).
+Function MIRX64EmitArrayBasePtrToReg(ByRef cg As MIRX64Context, ByVal arrIdx As Integer, ByRef regName As String, ByRef errText As String) As Integer
+    If cg.arrays(arrIdx).isParam <> 0 Then
+        Dim descOff As Integer
+        If MIRX64FindLocalOffset(cg, cg.arrays(arrIdx).descLocalName, descOff) = 0 Then
+            errText = "MIR x64 arrays: array parameter slot missing: " & cg.arrays(arrIdx).nameText
+            Return 0
+        End If
+        MIRX64Emit cg, "    mov " & regName & ", qword " & MIRX64RbpRef(descOff)
+        MIRX64Emit cg, "    mov " & regName & ", qword [" & regName & "]"
+    Else
+        MIRX64Emit cg, "    mov " & regName & ", qword [rel " & cg.arrays(arrIdx).labelText & "]"
+    End If
+    Return 1
+End Function
+
+Function MIRX64EnsureArraySlot(ByRef cg As MIRX64Context, ByRef nameText As String, ByVal lowerBound As Integer, ByVal upperBound As Integer, ByRef indexOut As Integer, ByRef errText As String, ByVal elementBytesOverride As Integer = 0, ByRef elementTypeOverride As String = "", ByVal deferAllocation As Integer = 0) As Integer
+    errText = ""
+    If Trim(nameText) = "" Then
+        errText = "MIR x64 arrays: array name is empty"
+        Return 0
+    End If
+
+    If upperBound < lowerBound Then
+        errText = "MIR x64 arrays: upper bound is smaller than lower bound for " & nameText
+        Return 0
+    End If
+
+    If MIRX64FindArrayIndex(cg, nameText, indexOut) <> 0 Then Return 1
+
+    Dim idx As Integer
+    idx = cg.arrayCount
+    If cg.arrayCount = 0 Then
+        ReDim cg.arrays(0)
+    Else
+        ReDim Preserve cg.arrays(cg.arrayCount)
+    End If
+
+    cg.arrayCount += 1
+    cg.arrays(idx).nameText = MIRX64NormalizeVarName(nameText)
+    cg.arrays(idx).labelText = MIRX64ArrayLabel(nameText)
+    cg.arrays(idx).lowerBound = lowerBound
+    cg.arrays(idx).upperBound = upperBound
+    cg.arrays(idx).elementCount = upperBound - lowerBound + 1
+    cg.arrays(idx).elementType = MIRX64ArrayTypeForName(cg, nameText)
+    If Trim(elementTypeOverride) <> "" Then cg.arrays(idx).elementType = UCase(Trim(UXBStep3StorageType(elementTypeOverride)))
+    cg.arrays(idx).elementBytes = MIRX64ArrayElementBytes(cg.arrays(idx).elementType)
+    If elementBytesOverride > 0 Then cg.arrays(idx).elementBytes = elementBytesOverride
+    If cg.arrays(idx).elementBytes <= 0 Then
+        errText = "MIR x64 arrays: unsupported array element type " & cg.arrays(idx).elementType
+        Return 0
+    End If
+    cg.arrays(idx).byteLength = CLngInt(cg.arrays(idx).elementCount) * CLngInt(cg.arrays(idx).elementBytes)
+    cg.arrays(idx).isParam = 0
+    cg.arrays(idx).descLocalName = ""
+
+    If MIRX64IsFrameArray(cg, nameText) <> 0 Then
+        ' Descriptor belongs to this invocation's frame, with the same
+        ' pointer/lower/upper ABI used by array parameters. Recursive calls
+        ' cannot replace their caller's descriptor or element block.
+        Dim descOff As Integer, dataOff As Integer
+        Dim dataSlot As String = MIRX64FrameArraySlotName(nameText, "DATA")
+        If MIRX64FindLocalOffset(cg, nameText, descOff) = 0 Or MIRX64FindLocalOffset(cg, dataSlot, dataOff) = 0 Then
+            errText = "MIR x64 arrays: frame descriptor slot missing: " & nameText: Return 0
+        End If
+        If cg.arrays(idx).byteLength <= 0 Or cg.arrays(idx).byteLength > &H7FFFFFFF Then
+            errText = "MIR x64 arrays: local array byte length out of range: " & nameText: Return 0
+        End If
+        cg.arrays(idx).isParam = 1
+        cg.arrays(idx).descLocalName = MIRX64NormalizeVarName(nameText)
+        If deferAllocation <> 0 Then
+            MIRX64Emit cg, "    lea rax, " & MIRX64RbpRef(dataOff)
+            MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(descOff) & ", rax"
+            indexOut = idx
+            Return 1
+        End If
+        MIRX64EmitRuntimeExtern cg, "calloc"
+        MIRX64Emit cg, "    mov rcx, 1"
+        MIRX64Emit cg, "    mov rdx, " & MIRX64ToStr(CInt(cg.arrays(idx).byteLength))
+        MIRX64Emit cg, "    sub rsp, 32"
+        MIRX64Emit cg, "    call calloc"
+        MIRX64Emit cg, "    add rsp, 32"
+        Dim localAllocOk As String = MIRX64NextLabel(cg, "local_arr_alloc_ok")
+        MIRX64Emit cg, "    test rax, rax"
+        MIRX64Emit cg, "    jnz " & localAllocOk
+        If MIRX64EmitArrayAllocErrorExit(cg, "array memory allocation failed: " & nameText, errText) = 0 Then Return 0
+        MIRX64Emit cg, localAllocOk & ":"
+        MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(dataOff) & ", rax"
+        MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(dataOff + 8) & ", " & MIRX64ToStr(lowerBound)
+        MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(dataOff + 16) & ", " & MIRX64ToStr(upperBound)
+        MIRX64Emit cg, "    lea rax, " & MIRX64RbpRef(dataOff)
+        MIRX64Emit cg, "    mov qword " & MIRX64RbpRef(descOff) & ", rax"
+        MIRX64EnsureMemoryModeHelpers cg
+        MIRX64Emit cg, "    mov rcx, qword " & MIRX64RbpRef(dataOff)
+        MIRX64Emit cg, "    mov rdx, " & MIRX64ToStr(CInt(cg.arrays(idx).byteLength))
+        MIRX64Emit cg, "    call __uxb_memref_register"
+        indexOut = idx
+        Return 1
+    End If
+
+    MIRX64EmitBss cg, cg.arrays(idx).labelText & ": resq 3"
+    If deferAllocation = 0 Then
+        If MIRX64EmitArrayAlloc(cg, cg.arrays(idx).labelText, cg.arrays(idx).byteLength, errText) = 0 Then Return 0
+        MIRX64EmitArrayDescriptorBounds cg, cg.arrays(idx).labelText, lowerBound, upperBound
+    End If
+
+    indexOut = idx
+    Return 1
+End Function
+
+' S-068 / S-097: every element access refuses an out-of-range index with the same
+' error the interpreters raise ("array index out of bounds"); before this the native
+' backend silently read/wrote memory next to the array. The bounds are compile-time
+' constants for a DIM'd array and come from the runtime descriptor for an array
+' parameter. idxReg holds the (not yet rebased) index; rdx is left holding the
+' descriptor address on the parameter path.
+Private Function MIRX64EmitArrayBoundsCheck(ByRef cg As MIRX64Context, ByVal arrIdx As Integer, ByRef idxReg As String, ByRef errText As String) As Integer
+    Dim badLabel As String
+    Dim okLabel As String
+    badLabel = MIRX64NextLabel(cg, "arr_oob")
+    okLabel = MIRX64NextLabel(cg, "arr_ok")
+    If cg.arrays(arrIdx).isParam <> 0 Then
+        Dim descOff As Integer
+        If MIRX64FindLocalOffset(cg, cg.arrays(arrIdx).descLocalName, descOff) = 0 Then
+            errText = "MIR x64 arrays: array parameter slot missing: " & cg.arrays(arrIdx).nameText
+            Return 0
+        End If
+        MIRX64Emit cg, "    mov rdx, qword " & MIRX64RbpRef(descOff)
+        MIRX64Emit cg, "    cmp " & idxReg & ", qword [rdx + 8]"
+        MIRX64Emit cg, "    jl " & badLabel
+        MIRX64Emit cg, "    cmp " & idxReg & ", qword [rdx + 16]"
+        MIRX64Emit cg, "    jle " & okLabel
+    Else
+        MIRX64Emit cg, "    cmp " & idxReg & ", qword [rel " & cg.arrays(arrIdx).labelText & " + 8]"
+        MIRX64Emit cg, "    jl " & badLabel
+        MIRX64Emit cg, "    cmp " & idxReg & ", qword [rel " & cg.arrays(arrIdx).labelText & " + 16]"
+        MIRX64Emit cg, "    jle " & okLabel
+    End If
+    MIRX64Emit cg, badLabel & ":"
+    If MIRX64EmitArrayAllocErrorExit(cg, "array index out of bounds " & cg.arrays(arrIdx).nameText, errText) = 0 Then Return 0
+    MIRX64Emit cg, okLabel & ":"
+    Return 1
+End Function
+
+' S-777 (2026-12-12): element address through a REF alias (r11 = the REF value = element block of the backing
+' array, element at its LOWER bound). Before this the index went in unchecked and unrebased: `r(2).X` on a
+' `DIM a(1 TO 2) AS P` read/wrote one element past the right one, an index outside the array wrote over
+' neighbouring memory, and a write after ERASE(a) went into released storage silently (AST/MIR/JS/WASM all
+' refuse it). The backing array's live descriptor gives the bounds: same storage while the REF is not stale
+' (REDIM with live REFs swaps storage and is caught by the stale check before this), upper = lower - 1 after
+' ERASE -> "array index out of bounds <backing>".
+Private Function MIRX64EmitRefAliasElementAddress(ByRef cg As MIRX64Context, ByVal arrIdx As Integer, ByRef indexOperand As String, ByRef regName As String, ByRef errText As String) As Integer
+    If MIRX64LoadOperandToReg(cg, indexOperand, "rax", errText) = 0 Then Return 0
+    If MIRX64EmitArrayBoundsCheck(cg, arrIdx, "rax", errText) = 0 Then Return 0
+    If cg.arrays(arrIdx).isParam <> 0 Then
+        ' rdx = descriptor address (set by the bounds check)
+        MIRX64Emit cg, "    sub rax, qword [rdx + 8]"
+    Else
+        MIRX64Emit cg, "    sub rax, qword [rel " & cg.arrays(arrIdx).labelText & " + 8]"
+    End If
+    MIRX64Emit cg, "    imul rax, " & MIRX64ToStr(cg.arrays(arrIdx).elementBytes)
+    MIRX64Emit cg, "    add r11, rax"
+    MIRX64Emit cg, "    mov " & regName & ", r11"
+    Return 1
+End Function
+
+Function MIRX64EmitArrayAddressToReg(ByRef cg As MIRX64Context, ByRef arrayName As String, ByRef indexOperand As String, ByRef regName As String, ByRef errText As String) As Integer
+    Dim arrIdx As Integer
+    Dim refAliasName As String
+    Dim isRefAlias As Integer = MIRX64ResolveRefArrayAlias(cg, arrayName, refAliasName)
+    If isRefAlias <> 0 And UCase(Trim(refAliasName)) <> UCase(Trim(arrayName)) Then
+        If MIRX64FindArrayIndex(cg, refAliasName, arrIdx) = 0 Then errText = "MIR x64 arrays: REF backing array not declared: " & refAliasName: Return 0
+        MIRX64EnsureRefStaleScratch cg
+        If MIRX64LoadOperandToReg(cg, arrayName, "r11", errText) = 0 Then Return 0
+        Dim staleOkAlias As String = MIRX64NextLabel(cg, "ref_not_stale")
+        MIRX64Emit cg, "    cmp r11, qword [rel __uxb_ref_stale_ptr]"
+        MIRX64Emit cg, "    jne " & staleOkAlias
+        If MIRX64EmitArrayAllocErrorExit(cg, "stale REF after REDIM", errText) = 0 Then Return 0
+        MIRX64Emit cg, staleOkAlias & ":"
+        Return MIRX64EmitRefAliasElementAddress(cg, arrIdx, indexOperand, regName, errText)
+    End If
+    If MIRX64FindArrayIndex(cg, arrayName, arrIdx) = 0 Then
+        Dim aliasName As String
+        If MIRX64ResolveRefArrayAlias(cg, arrayName, aliasName) = 0 Or MIRX64FindArrayIndex(cg, aliasName, arrIdx) = 0 Then
+            errText = "MIR x64 arrays: array not declared in MIR x64 static array table: " & arrayName
+            Return 0
+        End If
+        MIRX64EnsureRefStaleScratch cg
+        If MIRX64LoadOperandToReg(cg, arrayName, "r11", errText) = 0 Then Return 0
+        Dim staleOk As String = MIRX64NextLabel(cg, "ref_not_stale")
+        MIRX64Emit cg, "    cmp r11, qword [rel __uxb_ref_stale_ptr]"
+        MIRX64Emit cg, "    jne " & staleOk
+        If MIRX64EmitArrayAllocErrorExit(cg, "stale REF after REDIM", errText) = 0 Then Return 0
+        MIRX64Emit cg, staleOk & ":"
+        Return MIRX64EmitRefAliasElementAddress(cg, arrIdx, indexOperand, regName, errText)
+    End If
+
+    If MIRX64LoadOperandToReg(cg, indexOperand, regName, errText) = 0 Then Return 0
+    If MIRX64EmitArrayBoundsCheck(cg, arrIdx, regName, errText) = 0 Then Return 0
+
+    If cg.arrays(arrIdx).isParam <> 0 Then
+        ' rdx = descriptor address (set by the bounds check)
+        MIRX64Emit cg, "    sub " & regName & ", qword [rdx + 8]"
+        MIRX64Emit cg, "    imul " & regName & ", " & MIRX64ToStr(cg.arrays(arrIdx).elementBytes)
+        MIRX64Emit cg, "    add " & regName & ", qword [rdx]"
+        Return 1
+    End If
+
+    MIRX64Emit cg, "    sub " & regName & ", qword [rel " & cg.arrays(arrIdx).labelText & " + 8]"
+    MIRX64Emit cg, "    imul " & regName & ", " & MIRX64ToStr(cg.arrays(arrIdx).elementBytes)
+    MIRX64Emit cg, "    mov rdx, qword [rel " & cg.arrays(arrIdx).labelText & "]"
+    MIRX64Emit cg, "    add " & regName & ", rdx"
+    Return 1
+End Function
+
+Function MIRX64EmitArrayMemoryRef(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount <> 4 Or Trim(ins.result) = "" Then
+        errText = "MIR x64 arrays: MEMORY_REF requires kind,name,elementBytes,byteLength and result"
+        Return 0
+    End If
+    If UCase(Trim(ins.operands(0))) <> "ARRAY" Then
+        errText = "MIR x64 arrays: unsupported MemoryRef kind " & ins.operands(0)
+        Return 0
+    End If
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(1), arrIdx) = 0 Then
+        errText = "MIR x64 arrays: array MemoryRef target not declared: " & ins.operands(1)
+        Return 0
+    End If
+    If MIRX64EmitArrayBasePtrToReg(cg, arrIdx, "rax", errText) = 0 Then Return 0
+    Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
+Function MIRX64EmitArraySizeOf(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount <> 3 Or Trim(ins.result) = "" Then
+        errText = "MIR x64 arrays: ARRAY_SIZEOF requires name,elementBytes,elementCount and result"
+        Return 0
+    End If
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then
+        errText = "MIR x64 arrays: ARRAY_SIZEOF target not declared: " & ins.operands(0)
+        Return 0
+    End If
+    Dim totalBytes As LongInt
+    totalBytes = CLngInt(ValInt(ins.operands(1))) * CLngInt(ValInt(ins.operands(2)))
+    If totalBytes < 0 Or totalBytes > &H7FFFFFFF Then errText = "MIR x64 arrays: ARRAY_SIZEOF exceeds supported immediate range": Return 0
+    Return MIRX64StoreImmediateToVar(cg, ins.result, LTrim(Str(CInt(totalBytes))), errText)
+End Function
+
+' S-101: LBOUND / UBOUND of a 1-D array whose bounds exist only at run time (REDIM'd array, an
+' `arr AS T[]` parameter). Every array owns a descriptor (+8 lower, +16 upper - see the S-068 note
+' above; REDIM republishes both), so the bound is read from it: through the parameter slot for an
+' array parameter, from the array's .bss label otherwise. Operands: array name, dimension (1).
+Function MIRX64EmitArrayBound(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByVal wantUpper As Integer, ByRef errText As String) As Integer
+    Dim boundLabel As String
+    boundLabel = IIf(wantUpper <> 0, "UBOUND", "LBOUND")
+    If ins.operandCount <> 2 Or Trim(ins.result) = "" Then
+        errText = "MIR x64 arrays: " & boundLabel & " requires name,dimension and result"
+        Return 0
+    End If
+    If MIRX64IsIntegerLiteral(ins.operands(1)) = 0 Or ValInt(ins.operands(1)) <> 1 Then
+        errText = "MIR x64 arrays: " & boundLabel & " dimension must be 1 for array " & ins.operands(0)
+        Return 0
+    End If
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then
+        errText = "MIR x64 arrays: " & boundLabel & " target not declared: " & ins.operands(0)
+        Return 0
+    End If
+    Dim boundOffset As Integer
+    boundOffset = IIf(wantUpper <> 0, 16, 8)
+    If cg.arrays(arrIdx).isParam <> 0 Then
+        Dim descOff As Integer
+        If MIRX64FindLocalOffset(cg, cg.arrays(arrIdx).descLocalName, descOff) = 0 Then
+            errText = "MIR x64 arrays: array parameter slot missing: " & ins.operands(0)
+            Return 0
+        End If
+        MIRX64Emit cg, "    mov rdx, qword " & MIRX64RbpRef(descOff)
+        MIRX64Emit cg, "    mov rax, qword [rdx + " & MIRX64ToStr(boundOffset) & "]"
+    Else
+        MIRX64Emit cg, "    mov rax, qword [rel " & cg.arrays(arrIdx).labelText & " + " & MIRX64ToStr(boundOffset) & "]"
+    End If
+    Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
+Private Function MIRX64EmitLiveResize(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByVal arrIdx As Integer, ByVal preserveFlag As Integer, ByRef errText As String) As Integer
+    ' All source expressions have already been evaluated into MIR operands.
+    ' Release the old MemoryRef registration and register the actual new block.
+    MIRX64EnsureMemoryModeHelpers cg
+    MIRX64EnsureRefStaleScratch cg
+    If MIRX64EmitArrayBasePtrToReg(cg, arrIdx, "rcx", errText) = 0 Then Return 0
+    MIRX64Emit cg, "    mov qword [rel __uxb_ref_stale_ptr], rcx"
+    MIRX64Emit cg, "    call __uxb_memref_release"
+    If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "rcx", errText) = 0 Then Return 0
+    If MIRX64LoadOperandToReg(cg, ins.operands(1), "rdx", errText) = 0 Then Return 0
+    If MIRX64LoadOperandToReg(cg, ins.operands(2), "r8", errText) = 0 Then Return 0
+    Dim flags As ULongInt = CULngInt(cg.arrays(arrIdx).elementBytes)
+    If preserveFlag <> 0 Then flags Or= 4294967296ULL
+    MIRX64Emit cg, "    mov r9, " & LTrim(Str(flags))
+    MIRX64EmitRuntimeExtern cg, "__uxb_rt_array_resize"
+    MIRX64Emit cg, "    sub rsp, 32"
+    MIRX64Emit cg, "    call __uxb_rt_array_resize"
+    MIRX64Emit cg, "    add rsp, 32"
+    If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "r10", errText) = 0 Then Return 0
+    MIRX64Emit cg, "    mov rcx, [r10]"
+    MIRX64Emit cg, "    mov rdx, [r10 + 16]"
+    MIRX64Emit cg, "    sub rdx, [r10 + 8]"
+    MIRX64Emit cg, "    inc rdx"
+    MIRX64Emit cg, "    imul rdx, " & LTrim(Str(cg.arrays(arrIdx).elementBytes))
+    MIRX64Emit cg, "    call __uxb_memref_register"
+    Return 1
+End Function
+
+Function MIRX64EmitDimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 3 Then
+        errText = "MIR x64 arrays: DIM array requires var, lower, upper operands"
+        Return 0
+    End If
+
+    Dim arrIdx As Integer
+    Dim overrideType As String = ""
+    Dim overrideBytes As Integer = 0
+    If ins.operandCount > 3 Then overrideBytes = ValInt(ins.operands(3))
+    If ins.operandCount > 4 Then overrideType = ins.operands(4)
+    If ins.operandCount >= 6 AndAlso ins.operands(5) = "UNALLOCATED" Then
+        If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
+        MIRX64EnsureMemoryModeHelpers cg
+        If MIRX64EmitArrayBasePtrToReg(cg, arrIdx, "rcx", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    call __uxb_memref_release"
+        If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "rcx", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    xor edx, edx"
+        MIRX64Emit cg, "    mov r8, -1"
+        Dim resetFlags As ULongInt = 13835058055282163712ULL Or CULngInt(cg.arrays(arrIdx).elementBytes)
+        MIRX64Emit cg, "    mov r9, " & LTrim(Str(resetFlags))
+        MIRX64EmitRuntimeExtern cg, "__uxb_rt_array_resize"
+        MIRX64Emit cg, "    sub rsp, 32"
+        MIRX64Emit cg, "    call __uxb_rt_array_resize"
+        MIRX64Emit cg, "    add rsp, 32"
+        Return 1
+    End If
+    If MIRX64IsFrameArray(cg, ins.operands(0)) <> 0 Then
+        ' A lexical DIM can run again in the same invocation. Reuse the
+        ' existing resize path so the previous block/STRING owners retire.
+        If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
+        Return MIRX64EmitLiveResize(ins, cg, arrIdx, 0, errText)
+    End If
+    If (ins.operandCount > 5 AndAlso ins.operands(5) = "LIVE_DESCRIPTOR") Or MIRX64IsIntegerLiteral(ins.operands(1)) = 0 Or MIRX64IsIntegerLiteral(ins.operands(2)) = 0 Then
+        If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
+        Return MIRX64EmitLiveResize(ins, cg, arrIdx, 0, errText)
+    End If
+    Return MIRX64EnsureArraySlot(cg, ins.operands(0), ValInt(ins.operands(1)), ValInt(ins.operands(2)), arrIdx, errText, overrideBytes, overrideType)
+End Function
+
+' S-035: real REDIM / REDIM PRESERVE for native x64. Operand shape
+' (mir_lower_stmt_core_split.fbs, MIR_OP_REDIM): name, lowerBound,
+' upperBound, preserveFlag. The array MUST already exist (created by a
+' prior DIM -- REDIM never creates a fresh array, matching AST/canonical-
+' MIR's contract). Bounds must be compile-time integer literals: the same
+' restriction MIRX64EmitDimArray already imposes on DIM in this backend,
+' not a new gap introduced here. Resizes by calloc'ing a new block sized
+' to the new bounds, copying the overlapping element range from the old
+' block when PRESERVE is set, freeing the old block, and republishing the
+' array's pointer -- see MIRX64EmitArrayAlloc's comment for why the label
+' can stay fixed while the underlying storage moves.
+Function MIRX64EmitRedimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 4 Then
+        errText = "MIR x64 arrays: REDIM requires name,lower,upper,preserve"
+        Return 0
+    End If
+
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then
+        errText = "MIR x64 arrays: REDIM target array not declared: " & ins.operands(0)
+        Return 0
+    End If
+
+    Return MIRX64EmitLiveResize(ins, cg, arrIdx, ValInt(ins.operands(3)), errText)
+End Function
+
+' S-064: this used to always load into an integer register regardless of the
+' array's element type. `ins.resultType` is "missing" for LOAD_INDEXED at the
+' MIR level (verified via --mir-full-json-out on a real F64 array repro) --
+' AST and canonical-MIR both already print the correct float value, so they
+' must derive the type some other way; only this x64 emitter defaulted to
+' integer formatting. The array's OWN declared element type
+' (cg.arrays(arrIdx).elementType, already tracked for MIRX64ArrayElementBytes)
+' is the authoritative, always-populated source of truth, so route through it
+' directly instead of depending on the IR's resultType. F32/F64 elements now
+' load/store through xmm with the SAME cvtss2sd widening / cvtsd2ss narrowing
+' convention already used for scalar float locals/globals elsewhere in this
+' file (MIRX64LoadFloatOperandToXmm / MIRX64StoreXmmToVar, mir_x64_fp64.fbs)
+' -- this is a bit-preserving load/store of already-correct IEEE-754 bytes,
+' never a numeric int<->float conversion.
+' MIRX64StoreXmmToVar auto-creates a fresh local slot for a not-yet-seen
+' result temp via MIRX64EnsureLocalSlot, which unconditionally defaults
+' typeName to "I64" (mir_x64_emit_helpers.fbs) -- correct for the SLOT'S
+' width but wrong for its FORMAT: PRINT and every other later consumer that
+' cares whether an operand is a float ask MIRX64OperandIsFloat, which reads
+' this same locals() registry, not the bits. Arithmetic float ops
+' (MIRX64EmitFloatOp) never hit this gap because their own instruction's
+' resultType is already correctly "F64"/"F32" from lowering; LOAD_INDEXED's
+' resultType is "missing" (see comment above), so without this the value
+' loads/stores correctly but PRINT still treats the temp as an integer and
+' prints the raw IEEE-754 bit pattern. Force the registry entry to match
+' what was actually just stored. (Named generically: also (ab)used below for
+' the STRING-element case, which has the identical registry gap.)
+Private Sub MIRX64MarkOperandTypeName(ByRef cg As MIRX64Context, ByRef varName As String, ByRef typeNameToSet As String)
+    Dim idx As Integer
+    If MIRX64FindLocalIndex(cg, varName, idx) <> 0 Then
+        cg.locals(idx).typeName = typeNameToSet
+    End If
+End Sub
+
+Function MIRX64EmitLoadIndexed(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 2 Or Trim(ins.result) = "" Then
+        errText = "MIR x64 arrays: LOAD_INDEXED requires array, index, result"
+        Return 0
+    End If
+
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then errText = "MIR x64 arrays: LOAD_INDEXED array not declared: " & ins.operands(0): Return 0
+    If MIRX64EmitArrayAddressToReg(cg, ins.operands(0), ins.operands(1), "rcx", errText) = 0 Then Return 0
+
+    Dim elemType As String
+    elemType = UCase(Trim(cg.arrays(arrIdx).elementType))
+    If elemType = "F64" Or elemType = "DOUBLE" Then
+        ' S-503: MIRX64StoreXmmToVar allocates unseen temporaries as I64.
+        ' Register the widened float slot before emitting the store so the
+        ' helper writes the same 8-byte representation that later consumers
+        ' load and classify as F64.
+        Dim floatTempOffset As Integer
+        If MIRX64EnsureLocalSlot(cg, ins.result, floatTempOffset) = 0 Then
+            errText = "MIR x64 arrays: cannot allocate F64 indexed-load result"
+            Return 0
+        End If
+        MIRX64SetLocalType cg, ins.result, "F64"
+        MIRX64Emit cg, "    movsd xmm0, qword [rcx]"
+        If MIRX64StoreXmmToVar(cg, "xmm0", ins.result, errText) = 0 Then Return 0
+        MIRX64MarkOperandTypeName cg, ins.result, "F64"
+        Return 1
+    ElseIf elemType = "F32" Or elemType = "SINGLE" Then
+        ' F32 array cells are widened to the canonical 8-byte XMM slot, but
+        ' retain F32 type/format semantics for PRINT, STR and later operators.
+        Dim f32TempOffset As Integer
+        If MIRX64EnsureLocalSlot(cg, ins.result, f32TempOffset) = 0 Then
+            errText = "MIR x64 arrays: cannot allocate F32 indexed-load result"
+            Return 0
+        End If
+        Dim f32TempIndex As Integer
+        If MIRX64FindLocalIndex(cg, ins.result, f32TempIndex) = 0 Then
+            errText = "MIR x64 arrays: cannot find F32 indexed-load result"
+            Return 0
+        End If
+        cg.locals(f32TempIndex).isFloatWide = 1
+        MIRX64SetLocalType cg, ins.result, "F32"
+        MIRX64Emit cg, "    movss xmm0, dword [rcx]"
+        MIRX64Emit cg, "    cvtss2sd xmm0, xmm0"
+        If MIRX64StoreXmmToVar(cg, "xmm0", ins.result, errText) = 0 Then Return 0
+        MIRX64MarkOperandTypeName cg, ins.result, "F32"
+        Return 1
+    ElseIf elemType = "F80" Or elemType = "EXTENDED" Or elemType = "EXT" Then
+        ' S-079: the element cell is 16 bytes whose first 10 are the x87 extended
+        ' payload. Read it with a real `fld tword`, narrow to the 8-byte float slot.
+        Dim f80TempOffset As Integer
+        If MIRX64EnsureLocalSlot(cg, ins.result, f80TempOffset) = 0 Then
+            errText = "MIR x64 arrays: cannot allocate F80 indexed-load result"
+            Return 0
+        End If
+        MIRX64SetLocalType cg, ins.result, "F64"
+        MIRX64Emit cg, "    fld tword [rcx]"
+        MIRX64Emit cg, "    sub rsp, 16"
+        MIRX64Emit cg, "    fstp qword [rsp]"
+        MIRX64Emit cg, "    movsd xmm0, qword [rsp]"
+        MIRX64Emit cg, "    add rsp, 16"
+        If MIRX64StoreXmmToVar(cg, "xmm0", ins.result, errText) = 0 Then Return 0
+        MIRX64MarkOperandTypeName cg, ins.result, "F64"
+        Return 1
+    End If
+
+    ' The element's SIGNEDNESS decides how a narrow cell widens into the 64-bit register:
+    ' a signed I8/I16/I32 element must be sign-extended (I32 -5 is -5, not 4294967291),
+    ' an unsigned one zero-extended. This used to zero-extend every element.
+    Dim elemSigned As Integer
+    Select Case UXBStep3TypeCanonical(elemType)
+    Case TYPE_I8, TYPE_I16, TYPE_I32: elemSigned = 1
+    Case Else: elemSigned = 0
+    End Select
+    Select Case cg.arrays(arrIdx).elementBytes
+    Case 1: MIRX64Emit cg, IIf(elemSigned <> 0, "    movsx rax, byte [rcx]", "    movzx rax, byte [rcx]")
+    Case 2: MIRX64Emit cg, IIf(elemSigned <> 0, "    movsx rax, word [rcx]", "    movzx rax, word [rcx]")
+    Case 4: MIRX64Emit cg, IIf(elemSigned <> 0, "    movsxd rax, dword [rcx]", "    mov eax, dword [rcx]")
+    Case 8: MIRX64Emit cg, "    mov rax, qword [rcx]"
+    Case Else: errText = "MIR x64 arrays: LOAD_INDEXED element width unsupported: " & MIRX64ToStr(cg.arrays(arrIdx).elementBytes): Return 0
+    End Select
+    ' A loaded integer element keeps its underlying width and unsignedness.
+    ' Temporary slots otherwise default to I64, losing U64 display/order metadata.
+    Dim loadedType As String
+    If UXBStep3TypeIsInteger(elemType) <> 0 Then
+        loadedType = UXBStep3TypeLegacyName(UXBStep3StorageType(elemType))
+        Dim integerTempOffset As Integer
+        If MIRX64EnsureLocalSlot(cg, ins.result, integerTempOffset) = 0 Then
+            errText = "MIR x64 arrays: cannot allocate integer indexed-load result"
+            Return 0
+        End If
+        MIRX64SetLocalType cg, ins.result, loadedType
+        MIRX64MarkOperandTypeName cg, ins.result, loadedType
+    End If
+    If MIRX64StoreRegToVar(cg, "rax", ins.result, errText) = 0 Then Return 0
+    ' Same registry gap as the float case above, and it turned out to be the
+    ' WHOLE bug for STRING arrays too: PRINT/etc. check MIRX64OperandIsString
+    ' against cg.locals().typeName, not the bits. The 8-byte value
+    ' STORE_INDEXED already writes for a STRING element already IS the same
+    ' handle representation a scalar STRING variable uses (elementBytes=8 via
+    ' the STRPTR case in MIRX64ArrayElementBytes) -- an auto-created temp just
+    ' defaulted to "I64" and PRINT read the handle as a raw integer address
+    ' instead of dereferencing it as a string. Verified with a real
+    ' `DIM s(0 TO 2) AS STRING` + PRINT round trip: native x64 now matches AST
+    ' exactly ("aa"/"bb"/"cc"), not a pointer value.
+    If elemType = "STRING" Or elemType = "STRPTR" Or elemType = "WSTRPTR" Then
+        MIRX64MarkOperandTypeName cg, ins.result, "STRING"
+    End If
+    Return 1
+End Function
+
+Function MIRX64EmitStoreIndexed(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 3 Then
+        errText = "MIR x64 arrays: STORE_INDEXED requires array, index, value"
+        Return 0
+    End If
+
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then errText = "MIR x64 arrays: STORE_INDEXED array not declared: " & ins.operands(0): Return 0
+    If MIRX64EmitArrayAddressToReg(cg, ins.operands(0), ins.operands(1), "rcx", errText) = 0 Then Return 0
+
+    Dim elemType As String
+    elemType = UCase(Trim(cg.arrays(arrIdx).elementType))
+    If elemType = "F64" Or elemType = "DOUBLE" Then
+        If MIRX64LoadFloatOperandToXmm(cg, ins.operands(2), "xmm0", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    movsd qword [rcx], xmm0"
+        Return 1
+    ElseIf elemType = "F32" Or elemType = "SINGLE" Then
+        If MIRX64LoadFloatOperandToXmm(cg, ins.operands(2), "xmm0", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    cvtsd2ss xmm0, xmm0"
+        MIRX64Emit cg, "    movss dword [rcx], xmm0"
+        Return 1
+    ElseIf elemType = "F80" Or elemType = "EXTENDED" Or elemType = "EXT" Then
+        ' S-079: widen the double into the x87 stack and store the 10-byte extended
+        ' payload into the first 10 bytes of the 16-byte cell (rcx is untouched by
+        ' the float operand load).
+        If MIRX64LoadFloatOperandToXmm(cg, ins.operands(2), "xmm0", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    sub rsp, 16"
+        MIRX64Emit cg, "    movsd qword [rsp], xmm0"
+        MIRX64Emit cg, "    fld qword [rsp]"
+        MIRX64Emit cg, "    add rsp, 16"
+        MIRX64Emit cg, "    fstp tword [rcx]"
+        Return 1
+    End If
+
+    If MIRX64LoadOperandToReg(cg, ins.operands(2), "rax", errText) = 0 Then Return 0
+    If elemType = "STRING" Then
+        ' S-157: eleman metni sahipli kopya olarak saklanir (yuva adresi rcx'te).
+        MIRX64EmitOwnedStringStore cg, "    ; S-157 dizi elemani yuvasi rcx'te", "rax"
+        Return 1
+    End If
+    Select Case cg.arrays(arrIdx).elementBytes
+    Case 1: MIRX64Emit cg, "    mov byte [rcx], al"
+    Case 2: MIRX64Emit cg, "    mov word [rcx], ax"
+    Case 4: MIRX64Emit cg, "    mov dword [rcx], eax"
+    Case 8: MIRX64Emit cg, "    mov qword [rcx], rax"
+    Case Else: errText = "MIR x64 arrays: STORE_INDEXED element width unsupported: " & MIRX64ToStr(cg.arrays(arrIdx).elementBytes): Return 0
+    End Select
+    Return 1
+End Function
+
+Function MIRX64EmitArrayFieldLoad(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 6 Or Trim(ins.result) = "" Then errText = "MIR x64 arrays: ARRAY_FIELD_LOAD requires array,index,field,type,offset,size,result": Return 0
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then errText = "MIR x64 arrays: struct array not declared: " & ins.operands(0): Return 0
+    If MIRX64EmitArrayAddressToReg(cg, ins.operands(0), ins.operands(1), "rcx", errText) = 0 Then Return 0
+    Dim off As Integer = ValInt(ins.operands(4))
+    Dim fieldWidthLoad As Integer = ValInt(ins.operands(5))
+    Dim loadType As String = MIRCanonicalTypeName(ins.resultType)
+    If loadType = "STRING" Then MIRX64MarkOperandTypeName cg, ins.result, "STRING"
+    If loadType = "F32" Or loadType = "F64" Then
+        Dim suffix As String = IIf(off = 0, "", " + " & MIRX64ToStr(off))
+        If loadType = "F32" Then
+            MIRX64Emit cg, "    cvtss2sd xmm0, dword [rcx" & suffix & "]"
+        Else
+            MIRX64Emit cg, "    movsd xmm0, qword [rcx" & suffix & "]"
+        End If
+        MIRX64SetLocalType cg, ins.result, loadType
+        Return MIRX64StoreXmmToVar(cg, "xmm0", ins.result, errText)
+    End If
+    If off = 0 Then
+        Select Case fieldWidthLoad
+        Case 1: MIRX64Emit cg, "    movzx rax, byte [rcx]"
+        Case 2: MIRX64Emit cg, "    movzx rax, word [rcx]"
+        Case 4: MIRX64Emit cg, "    mov eax, dword [rcx]"
+        Case 8: MIRX64Emit cg, "    mov rax, qword [rcx]"
+        Case Else: errText = "MIR x64 arrays: struct field width unsupported": Return 0
+        End Select
+    Else
+        Select Case fieldWidthLoad
+        Case 1: MIRX64Emit cg, "    movzx rax, byte [rcx + " & MIRX64ToStr(off) & "]"
+        Case 2: MIRX64Emit cg, "    movzx rax, word [rcx + " & MIRX64ToStr(off) & "]"
+        Case 4: MIRX64Emit cg, "    mov eax, dword [rcx + " & MIRX64ToStr(off) & "]"
+        Case 8: MIRX64Emit cg, "    mov rax, qword [rcx + " & MIRX64ToStr(off) & "]"
+        Case Else: errText = "MIR x64 arrays: struct field width unsupported": Return 0
+        End Select
+    End If
+    Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
+Function MIRX64EmitArrayFieldStore(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 7 Then errText = "MIR x64 arrays: ARRAY_FIELD_STORE requires array,index,field,value,type,offset,size": Return 0
+    Dim arrIdx As Integer
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then errText = "MIR x64 arrays: struct array not declared: " & ins.operands(0): Return 0
+    If MIRX64EmitArrayAddressToReg(cg, ins.operands(0), ins.operands(1), "rcx", errText) = 0 Then Return 0
+    Dim off As Integer = ValInt(ins.operands(5))
+    Dim fieldWidthStore As Integer = ValInt(ins.operands(6))
+    Dim suffix As String = IIf(off = 0, "", " + " & MIRX64ToStr(off))
+    Dim storeType As String = MIRCanonicalTypeName(ins.resultType)
+    If storeType = "F32" Or storeType = "F64" Then
+        If MIRX64LoadFloatOperandToXmm(cg, ins.operands(3), "xmm0", errText) = 0 Then Return 0
+        If storeType = "F32" Then
+            MIRX64Emit cg, "    cvtsd2ss xmm4, xmm0"
+            MIRX64Emit cg, "    movss dword [rcx" & suffix & "], xmm4"
+        Else
+            MIRX64Emit cg, "    movsd qword [rcx" & suffix & "], xmm0"
+        End If
+        Return 1
+    End If
+    If MIRX64LoadOperandToReg(cg, ins.operands(3), "rax", errText) = 0 Then Return 0
+    If storeType = "STRING" Then
+        MIRX64EmitOwnedStringStore cg, "    lea rcx, [rcx" & suffix & "]", "rax"   ' S-157
+        Return 1
+    End If
+    Select Case fieldWidthStore
+    Case 1: MIRX64Emit cg, "    mov byte [rcx" & suffix & "], al"
+    Case 2: MIRX64Emit cg, "    mov word [rcx" & suffix & "], ax"
+    Case 4: MIRX64Emit cg, "    mov dword [rcx" & suffix & "], eax"
+    Case 8: MIRX64Emit cg, "    mov qword [rcx" & suffix & "], rax"
+    Case Else: errText = "MIR x64 arrays: struct field width unsupported": Return 0
+    End Select
+    Return 1
+End Function
+
+' R2/S-113: inline array fields inside a scalar TYPE record. The root local is
+' laid out as the TYPE value; address = root + fieldOffset + (index-lower)*stride.
+Function MIRX64EmitInlineFieldArrayAddress(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef addrReg As String, ByRef errText As String) As Integer
+    If ins.operandCount < 8 Then errText = "MIR x64 arrays: inline field address requires root,index,field,type,offset,stride,lower,count": Return 0
+    Dim offsetIndex As Integer = 4, strideIndex As Integer = 5, lowerIndex As Integer = 6, countIndex As Integer = 7
+    If UCase(Trim(ins.opcode)) = "MIR_INLINE_FIELD_ARRAY_STORE" Then offsetIndex = 5: strideIndex = 6: lowerIndex = 7: countIndex = 8
+    Dim lowerValue As LongInt = ValInt(ins.operands(lowerIndex))
+    Dim countValue As LongInt = ValInt(ins.operands(countIndex))
+    Dim strideValue As LongInt = ValInt(ins.operands(strideIndex))
+    If countValue <= 0 Or strideValue <= 0 Then errText = "MIR x64 arrays: inline field bounds/stride invalid": Return 0
+    Dim inlineLabel As String = "__uxb_inline_" & MIRX64NormalizeVarName(ins.operands(0)) & "_" & MIRX64NormalizeVarName(ins.operands(2))
+    If InStr(cg.bssText, inlineLabel & ":") = 0 Then MIRX64EmitBss cg, inlineLabel & ": resb " & LTrim(Str(countValue * strideValue))
+    If MIRX64LoadOperandToReg(cg, ins.operands(1), "rax", errText) = 0 Then Return 0
+    Dim upperValue As LongInt = lowerValue + countValue - 1
+    Dim badLabel As String = MIRX64NextLabel(cg, "inline_field_oob")
+    Dim okLabel As String = MIRX64NextLabel(cg, "inline_field_ok")
+    MIRX64Emit cg, "    cmp rax, " & LTrim(Str(lowerValue))
+    MIRX64Emit cg, "    jl " & badLabel
+    MIRX64Emit cg, "    cmp rax, " & LTrim(Str(upperValue))
+    MIRX64Emit cg, "    jle " & okLabel
+    MIRX64Emit cg, badLabel & ":"
+    If MIRX64EmitArrayAllocErrorExit(cg, "array index out of bounds " & ins.operands(2), errText) = 0 Then Return 0
+    MIRX64Emit cg, okLabel & ":"
+    If lowerValue <> 0 Then MIRX64Emit cg, "    sub rax, " & LTrim(Str(lowerValue))
+    If strideValue <> 1 Then MIRX64Emit cg, "    imul rax, " & LTrim(Str(strideValue))
+    MIRX64Emit cg, "    lea r10, [rel " & inlineLabel & "]"
+    MIRX64Emit cg, "    add r10, rax"
+    MIRX64Emit cg, "    mov " & addrReg & ", r10"
+    Return 1
+End Function
+
+Function MIRX64EmitInlineFieldArrayLoad(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 8 Or Trim(ins.result) = "" Then errText = "MIR x64 arrays: inline field load operands invalid": Return 0
+    If MIRX64EmitInlineFieldArrayAddress(ins, cg, "rcx", errText) = 0 Then Return 0
+    Dim elemType As String = MIRCanonicalTypeName(ins.operands(3))
+    Dim widthValue As Integer = ValInt(ins.operands(5))
+    If elemType = "STRING" Then
+        MIRX64Emit cg, "    mov rax, qword [rcx]"
+        MIRX64MarkOperandTypeName cg, ins.result, "STRING"
+        Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+    End If
+    If elemType = "F64" Then
+        MIRX64SetLocalType cg, ins.result, "F64"
+        MIRX64Emit cg, "    movsd xmm0, qword [rcx]"
+        Return MIRX64StoreXmmToVar(cg, "xmm0", ins.result, errText)
+    ElseIf elemType = "F32" Then
+        MIRX64SetLocalType cg, ins.result, "F32"
+        MIRX64Emit cg, "    movss xmm0, dword [rcx]"
+        MIRX64Emit cg, "    cvtss2sd xmm0, xmm0"
+        Return MIRX64StoreXmmToVar(cg, "xmm0", ins.result, errText)
+    End If
+    Select Case widthValue
+    Case 1: MIRX64Emit cg, "    movzx rax, byte [rcx]"
+    Case 2: MIRX64Emit cg, "    movzx rax, word [rcx]"
+    Case 4: MIRX64Emit cg, "    mov eax, dword [rcx]"
+    Case 8: MIRX64Emit cg, "    mov rax, qword [rcx]"
+    Case Else: errText = "MIR x64 arrays: inline field load width unsupported": Return 0
+    End Select
+    Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
+Function MIRX64EmitInlineFieldArrayStore(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 9 Then errText = "MIR x64 arrays: inline field store operands invalid": Return 0
+    If MIRX64EmitInlineFieldArrayAddress(ins, cg, "rcx", errText) = 0 Then Return 0
+    Dim elemType As String = MIRCanonicalTypeName(ins.operands(4))
+    Dim widthValue As Integer = ValInt(ins.operands(6))
+    If elemType = "STRING" Then
+        If MIRX64LoadOperandToReg(cg, ins.operands(3), "rax", errText) = 0 Then Return 0
+        MIRX64EmitOwnedStringStore cg, "    ; R2 inline TYPE STRING field", "rax"
+        Return 1
+    End If
+    If elemType = "F64" Or elemType = "F32" Then
+        If MIRX64LoadFloatOperandToXmm(cg, ins.operands(3), "xmm0", errText) = 0 Then Return 0
+        If elemType = "F32" Then
+            MIRX64Emit cg, "    cvtsd2ss xmm0, xmm0"
+            MIRX64Emit cg, "    movss dword [rcx], xmm0"
+        Else
+            MIRX64Emit cg, "    movsd qword [rcx], xmm0"
+        End If
+        Return 1
+    End If
+    If MIRX64LoadOperandToReg(cg, ins.operands(3), "rax", errText) = 0 Then Return 0
+    Select Case widthValue
+    Case 1: MIRX64Emit cg, "    mov byte [rcx], al"
+    Case 2: MIRX64Emit cg, "    mov word [rcx], ax"
+    Case 4: MIRX64Emit cg, "    mov dword [rcx], eax"
+    Case 8: MIRX64Emit cg, "    mov qword [rcx], rax"
+    Case Else: errText = "MIR x64 arrays: inline field store width unsupported": Return 0
+    End Select
+    Return 1
+End Function
+
+Function MIRX64EmitInlineFieldArrayRef(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If ins.operandCount < 7 Or Trim(ins.result) = "" Then errText = "MIR x64 arrays: inline field REF operands invalid": Return 0
+    Dim strideValue As LongInt = ValInt(ins.operands(4))
+    Dim lowerValue As LongInt = ValInt(ins.operands(5))
+    Dim countValue As LongInt = ValInt(ins.operands(6))
+    If strideValue <= 0 Or countValue <= 0 Then errText = "MIR x64 arrays: inline field REF bounds/stride invalid": Return 0
+    Dim inlineLabel As String = "__uxb_inline_" & MIRX64NormalizeVarName(ins.operands(0)) & "_" & MIRX64NormalizeVarName(ins.operands(1))
+    If InStr(cg.bssText, inlineLabel & ":") = 0 Then MIRX64EmitBss cg, inlineLabel & ": resb " & LTrim(Str(countValue * strideValue))
+    MIRX64Emit cg, "    lea rax, [rel " & inlineLabel & "]"
+    If lowerValue <> 0 Then MIRX64Emit cg, "    add rax, " & LTrim(Str(lowerValue * strideValue))
+    Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
+#endif

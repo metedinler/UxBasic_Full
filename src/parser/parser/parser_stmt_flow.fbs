@@ -1,0 +1,887 @@
+Function ParseIfStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim ifNode As Integer
+    ifNode = MakeNodeFromToken(ps, "IF_STMT", "", "", firstTok)
+
+    Dim condExpr As Integer
+    condExpr = ParseExpression(ps)
+    If condExpr = -1 Then Return -1
+    ASTAddChild ps.ast, ifNode, condExpr
+
+    If MatchKeyword(ps, "THEN") = 0 Then
+        ps.lastError = "missing THEN"
+        Return -1
+    End If
+
+    ' Support single-line IF ... THEN <stmt> form.
+    Dim afterThen As Token
+    afterThen = CurToken(ps)
+    If afterThen.kind <> "EOL" And afterThen.kind <> "EOF" And (afterThen.kind <> "OP" Or afterThen.lexeme <> ":") Then
+        Dim inlineStmt As Integer
+        inlineStmt = ParseSimpleStatement(ps)
+        If inlineStmt = -1 Then Return -1
+        ASTAddChild ps.ast, ifNode, inlineStmt
+
+        ' S-083: single-line ELSE belongs to this IF (was parsed as a standalone statement).
+        If IsKw(ps, "ELSE") Then
+            Dim inlineElseTok As Token
+            inlineElseTok = CurToken(ps)
+            AdvanceTok ps
+
+            Dim inlineElseNode As Integer
+            inlineElseNode = MakeNodeFromToken(ps, "ELSE_PART", "", "", inlineElseTok)
+
+            Dim afterElse As Token
+            afterElse = CurToken(ps)
+            If afterElse.kind = "EOL" Or afterElse.kind = "EOF" Or (afterElse.kind = "OP" And afterElse.lexeme = ":") Then
+                ps.lastError = "single-line IF: statement expected after ELSE"
+                Return -1
+            End If
+
+            Dim inlineElseStmt As Integer
+            inlineElseStmt = ParseSimpleStatement(ps)
+            If inlineElseStmt = -1 Then Return -1
+            ASTAddChild ps.ast, inlineElseNode, inlineElseStmt
+            ASTAddChild ps.ast, ifNode, inlineElseNode
+        End If
+
+        Return ifNode
+    End If
+
+    SkipSeparators ps
+
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "ELSEIF") Or IsKw(ps, "ELSE") Or IsEndIfStart(ps) Then Exit Do
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, ifNode, st
+        SkipSeparators ps
+    Loop
+
+    Do While IsKw(ps, "ELSEIF")
+        Dim partTok As Token
+        partTok = CurToken(ps)
+        AdvanceTok ps
+
+        Dim elseIfNode As Integer
+        elseIfNode = MakeNodeFromToken(ps, "ELSEIF_PART", "", "", partTok)
+
+        Dim elseIfCond As Integer
+        elseIfCond = ParseExpression(ps)
+        If elseIfCond = -1 Then Return -1
+        ASTAddChild ps.ast, elseIfNode, elseIfCond
+
+        If MatchKeyword(ps, "THEN") = 0 Then
+            ps.lastError = "missing THEN in ELSEIF"
+            Return -1
+        End If
+
+        SkipSeparators ps
+        Do While CurToken(ps).kind <> "EOF"
+            If IsKw(ps, "ELSEIF") Or IsKw(ps, "ELSE") Or IsEndIfStart(ps) Then Exit Do
+            Dim st2 As Integer
+            st2 = ParseSimpleStatement(ps)
+            If st2 = -1 Then Return -1
+            ASTAddChild ps.ast, elseIfNode, st2
+            SkipSeparators ps
+        Loop
+
+        ASTAddChild ps.ast, ifNode, elseIfNode
+    Loop
+
+    If IsKw(ps, "ELSE") Then
+        Dim elseTok As Token
+        elseTok = CurToken(ps)
+        AdvanceTok ps
+
+        Dim elseNode As Integer
+        elseNode = MakeNodeFromToken(ps, "ELSE_PART", "", "", elseTok)
+
+        SkipSeparators ps
+        Do While CurToken(ps).kind <> "EOF"
+            If IsEndIfStart(ps) Then Exit Do
+            Dim st3 As Integer
+            st3 = ParseSimpleStatement(ps)
+            If st3 = -1 Then Return -1
+            ASTAddChild ps.ast, elseNode, st3
+            SkipSeparators ps
+        Loop
+
+        ASTAddChild ps.ast, ifNode, elseNode
+    End If
+
+    If IsEndIfStart(ps) = 0 Then
+        ps.lastError = "missing END IF"
+        Return -1
+    End If
+    AdvanceTok ps
+    AdvanceTok ps
+
+    Return ifNode
+End Function
+
+Private Function IsCaseIsRelOp(ByRef tk As Token) As Integer
+    If tk.kind <> "OP" Then Return 0
+
+    Select Case tk.lexeme
+    Case "=", "<>", "<", ">", "<=", ">="
+        Return 1
+    End Select
+
+    Return 0
+End Function
+
+Function ParseSelectStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim selNode As Integer
+    selNode = MakeNodeFromToken(ps, "SELECT_STMT", "", "", firstTok)
+
+    If MatchKeyword(ps, "CASE") = 0 Then
+        ps.lastError = "missing CASE after SELECT"
+        Return -1
+    End If
+
+    Dim selector As Integer
+    selector = ParseExpression(ps)
+    If selector = -1 Then Return -1
+    ASTAddChild ps.ast, selNode, selector
+
+    SkipSeparators ps
+
+    Do While CurToken(ps).kind <> "EOF"
+        If IsEndSelectStart(ps) Then
+            AdvanceTok ps
+            AdvanceTok ps
+            Return selNode
+        End If
+
+        Dim caseTok As Token
+        caseTok = CurToken(ps)
+        If MatchKeyword(ps, "CASE") = 0 Then
+            ps.lastError = "missing CASE block"
+            Return -1
+        End If
+
+        Dim caseNode As Integer
+        If MatchKeyword(ps, "ELSE") Then
+            caseNode = MakeNodeFromToken(ps, "CASE_ELSE", "", "", caseTok)
+        Else
+            caseNode = MakeNodeFromToken(ps, "CASE_BLOCK", "", "", caseTok)
+
+            If MatchKeyword(ps, "IS") Then
+                Do
+                    Dim relTok As Token
+                    relTok = CurToken(ps)
+                    If IsCaseIsRelOp(relTok) = 0 Then
+                        ps.lastError = "CASE IS: relational operator expected"
+                        Return -1
+                    End If
+                    AdvanceTok ps
+
+                    Dim caseIsExpr As Integer
+                    caseIsExpr = ParseExpression(ps)
+                    If caseIsExpr = -1 Then
+                        ps.lastError = "CASE IS: expression expected"
+                        Return -1
+                    End If
+
+                    Dim caseIsNode As Integer
+                    caseIsNode = MakeNodeFromToken(ps, "CASE_IS_VALUE", "", relTok.lexeme, relTok)
+                    ps.ast.nodes(caseIsNode).left = caseIsExpr
+                    ASTAddChild ps.ast, caseNode, caseIsNode
+
+                    If MatchOp(ps, ",") = 0 Then Exit Do
+                    If IsKw(ps, "IS") Then AdvanceTok ps
+                Loop
+            Else
+                Do
+                    Dim caseExpr As Integer
+                    caseExpr = ParseExpression(ps)
+                    If caseExpr = -1 Then Return -1
+                    If MatchKeyword(ps, "TO") <> 0 Then
+                        Dim caseUpper As Integer = ParseExpression(ps)
+                        If caseUpper = -1 Then
+                            ps.lastError = "CASE TO: upper bound expected"
+                            Return -1
+                        End If
+                        Dim caseRange As Integer = MakeNodeFromToken(ps, "CASE_RANGE_VALUE", "", "TO", caseTok)
+                        ps.ast.nodes(caseRange).left = caseExpr
+                        ps.ast.nodes(caseRange).right = caseUpper
+                        caseExpr = caseRange
+                    End If
+                    ASTAddChild ps.ast, caseNode, caseExpr
+                    If MatchOp(ps, ",") = 0 Then Exit Do
+                Loop
+            End If
+        End If
+
+        SkipSeparators ps
+
+        Do While CurToken(ps).kind <> "EOF"
+            If IsKw(ps, "CASE") Or IsEndSelectStart(ps) Then Exit Do
+            Dim st As Integer
+            st = ParseSimpleStatement(ps)
+            If st = -1 Then Return -1
+            ASTAddChild ps.ast, caseNode, st
+            SkipSeparators ps
+        Loop
+
+        ASTAddChild ps.ast, selNode, caseNode
+    Loop
+
+    ps.lastError = "missing END SELECT"
+    Return -1
+End Function
+
+Function ParseForStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim nameTok As Token
+    nameTok = CurToken(ps)
+    If ParserTokenIsReservedName(nameTok) <> 0 Then
+        ParserSetReservedNameError ps, nameTok, "FOR", "loop variable"
+        Return -1
+    End If
+    If nameTok.kind <> "IDENT" Then
+        ps.lastError = "FOR variable expected"
+        Return -1
+    End If
+    AdvanceTok ps
+
+    If MatchOp(ps, "=") = 0 Then
+        ps.lastError = "missing = in FOR"
+        Return -1
+    End If
+
+    Dim startExpr As Integer
+    startExpr = ParseExpression(ps)
+    If startExpr = -1 Then Return -1
+
+    If MatchKeyword(ps, "TO") = 0 Then
+        ps.lastError = "missing TO in FOR"
+        Return -1
+    End If
+
+    Dim endExpr As Integer
+    endExpr = ParseExpression(ps)
+    If endExpr = -1 Then Return -1
+
+    Dim stepExpr As Integer
+    If MatchKeyword(ps, "STEP") Then
+        stepExpr = ParseExpression(ps)
+        If stepExpr = -1 Then Return -1
+    Else
+        stepExpr = MakeSyntheticNumber(ps, "1")
+    End If
+
+    Dim forNode As Integer
+    forNode = MakeNodeFromToken(ps, "FOR_STMT", nameTok.lexeme, "", firstTok)
+    ASTAddChild ps.ast, forNode, startExpr
+    ASTAddChild ps.ast, forNode, endExpr
+    ASTAddChild ps.ast, forNode, stepExpr
+
+    SkipSeparators ps
+
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "NEXT") Then Exit Do
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, forNode, st
+        SkipSeparators ps
+    Loop
+
+    If MatchKeyword(ps, "NEXT") = 0 Then
+        ps.lastError = "missing NEXT"
+        Return -1
+    End If
+
+    If CurToken(ps).kind = "IDENT" Then
+        If UCase(CurToken(ps).lexeme) <> UCase(nameTok.lexeme) Then
+            ps.lastError = "NEXT " & CurToken(ps).lexeme & " does not match FOR variable " & nameTok.lexeme
+            Return -1
+        End If
+        AdvanceTok ps
+    End If
+
+    Return forNode
+End Function
+
+Function ParseWhileStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim whileNode As Integer
+    whileNode = MakeNodeFromToken(ps, "DO_STMT", "", "WHILE_WEND", firstTok)
+
+    Dim condExpr As Integer
+    condExpr = ParseExpression(ps)
+    If condExpr = -1 Then Return -1
+    ASTAddChild ps.ast, whileNode, condExpr
+
+    SkipSeparators ps
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "WEND") Then Exit Do
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, whileNode, st
+        SkipSeparators ps
+    Loop
+
+    If MatchKeyword(ps, "WEND") = 0 Then
+        ps.lastError = "missing WEND"
+        Return -1
+    End If
+
+    Return whileNode
+End Function
+
+Function ParseForEachStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim eachStatic As Integer
+    eachStatic = 0
+    If MatchKeyword(ps, "STATIC") <> 0 Then eachStatic = 1
+
+    Dim itemTok As Token
+    itemTok = CurToken(ps)
+    If ParserTokenIsReservedName(itemTok) <> 0 Then
+        ParserSetReservedNameError ps, itemTok, "FOR EACH", "loop variable"
+        Return -1
+    End If
+    If itemTok.kind <> "IDENT" Then
+        ps.lastError = "FOR EACH item expected"
+        Return -1
+    End If
+    AdvanceTok ps
+
+    Dim indexName As String
+    indexName = ""
+    If MatchOp(ps, ",") Then
+        Dim idxTok As Token
+        idxTok = CurToken(ps)
+        If ParserTokenIsReservedName(idxTok) <> 0 Then
+            ParserSetReservedNameError ps, idxTok, "FOR EACH", "loop variable"
+            Return -1
+        End If
+        If idxTok.kind <> "IDENT" Then
+            ps.lastError = "FOR EACH index variable expected"
+            Return -1
+        End If
+        indexName = idxTok.lexeme
+        AdvanceTok ps
+    End If
+
+    If MatchKeyword(ps, "IN") = 0 Then
+        ps.lastError = "missing IN in FOR EACH"
+        Return -1
+    End If
+
+    Dim forEachNode As Integer
+    forEachNode = MakeNodeFromToken(ps, "FOR_EACH_STMT", itemTok.lexeme, indexName, firstTok)
+    If eachStatic <> 0 Then ps.ast.nodes(forEachNode).flags = ps.ast.nodes(forEachNode).flags Or AST_FLAG_EACH_STATIC
+
+    Dim itemsNode As Integer
+    itemsNode = MakeNodeFromToken(ps, "EACH_ITEMS", "", "", firstTok)
+
+    Do
+        Dim itemExpr As Integer
+        itemExpr = ParseExpression(ps)
+        If itemExpr = -1 Then
+            ps.lastError = "FOR EACH: item expression expected"
+            Return -1
+        End If
+        ASTAddChild ps.ast, itemsNode, itemExpr
+
+        If MatchOp(ps, ",") = 0 Then Exit Do
+    Loop
+
+    ASTAddChild ps.ast, forEachNode, itemsNode
+
+    Dim bodyNode As Integer
+    bodyNode = MakeNodeFromToken(ps, "EACH_BODY", "", "", firstTok)
+
+    SkipSeparators ps
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "NEXT") Then Exit Do
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, bodyNode, st
+        SkipSeparators ps
+    Loop
+
+    If MatchKeyword(ps, "NEXT") = 0 Then
+        ps.lastError = "missing NEXT in FOR EACH"
+        Return -1
+    End If
+
+    If CurToken(ps).kind = "IDENT" Then
+        If UCase(CurToken(ps).lexeme) <> UCase(itemTok.lexeme) Then
+            ps.lastError = "NEXT " & CurToken(ps).lexeme & " does not match FOR EACH item variable " & itemTok.lexeme
+            Return -1
+        End If
+        AdvanceTok ps
+    End If
+
+    ASTAddChild ps.ast, forEachNode, bodyNode
+    Return forEachNode
+End Function
+
+Function ParseDoStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim doMode As String
+    doMode = "DO"
+
+    Dim condStart As Integer
+    condStart = -1
+
+    If MatchKeyword(ps, "WHILE") Then
+        doMode = "DO_WHILE"
+        condStart = ParseExpression(ps)
+        If condStart = -1 Then Return -1
+    ElseIf MatchKeyword(ps, "UNTIL") Then
+        doMode = "DO_UNTIL"
+        condStart = ParseExpression(ps)
+        If condStart = -1 Then Return -1
+    End If
+
+    Dim doNode As Integer
+    doNode = MakeNodeFromToken(ps, "DO_STMT", "", doMode, firstTok)
+    If condStart <> -1 Then ASTAddChild ps.ast, doNode, condStart
+
+    SkipSeparators ps
+
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "LOOP") Then Exit Do
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, doNode, st
+        SkipSeparators ps
+    Loop
+
+    If MatchKeyword(ps, "LOOP") = 0 Then
+        ps.lastError = "missing LOOP"
+        Return -1
+    End If
+
+    If MatchKeyword(ps, "WHILE") Then
+        doMode = "LOOP_WHILE"
+        Dim condTail1 As Integer
+        condTail1 = ParseExpression(ps)
+        If condTail1 = -1 Then Return -1
+        ASTAddChild ps.ast, doNode, condTail1
+    ElseIf MatchKeyword(ps, "UNTIL") Then
+        doMode = "LOOP_UNTIL"
+        Dim condTail2 As Integer
+        condTail2 = ParseExpression(ps)
+        If condTail2 = -1 Then Return -1
+        ASTAddChild ps.ast, doNode, condTail2
+    End If
+
+    ps.ast.nodes(doNode).op = doMode
+    Return doNode
+End Function
+
+Function ParseDoEachStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim itemTok As Token
+    itemTok = CurToken(ps)
+    If itemTok.kind <> "IDENT" Then
+        ps.lastError = "DO EACH item expected"
+        Return -1
+    End If
+    AdvanceTok ps
+
+    ' Second (index/value) variable, symmetric with FOR EACH's optional
+    ' "item, index" form. For a LIST/SET target this is the 0-based iteration
+    ' ordinal (never a physical array position -- see ExecRunSingleArrayEachLoop
+    ' and ExecRunSingleCollectionEachLoop); for a DICT target it is the value
+    ' paired with the first variable's key.
+    Dim doEachIndexName As String
+    doEachIndexName = ""
+    If MatchOp(ps, ",") Then
+        Dim doEachIdxTok As Token
+        doEachIdxTok = CurToken(ps)
+        If doEachIdxTok.kind <> "IDENT" Then
+            ps.lastError = "DO EACH index variable expected"
+            Return -1
+        End If
+        doEachIndexName = doEachIdxTok.lexeme
+        AdvanceTok ps
+    End If
+
+    If MatchKeyword(ps, "IN") = 0 Then
+        ps.lastError = "missing IN in DO EACH"
+        Return -1
+    End If
+
+    Dim doEachNode As Integer
+    doEachNode = MakeNodeFromToken(ps, "DO_EACH_STMT", itemTok.lexeme, doEachIndexName, firstTok)
+
+    Dim itemsNode As Integer
+    itemsNode = MakeNodeFromToken(ps, "EACH_ITEMS", "", "", firstTok)
+
+    Do
+        Dim itemExpr As Integer
+        itemExpr = ParseExpression(ps)
+        If itemExpr = -1 Then
+            ps.lastError = "DO EACH: item expression expected"
+            Return -1
+        End If
+        ASTAddChild ps.ast, itemsNode, itemExpr
+
+        If MatchOp(ps, ",") = 0 Then Exit Do
+    Loop
+
+    ASTAddChild ps.ast, doEachNode, itemsNode
+
+    Dim bodyNode As Integer
+    bodyNode = MakeNodeFromToken(ps, "EACH_BODY", "", "", firstTok)
+
+    SkipSeparators ps
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "LOOP") Then Exit Do
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, bodyNode, st
+        SkipSeparators ps
+    Loop
+
+    If MatchKeyword(ps, "LOOP") = 0 Then
+        ps.lastError = "missing LOOP in DO EACH"
+        Return -1
+    End If
+
+    ASTAddChild ps.ast, doEachNode, bodyNode
+    Return doEachNode
+End Function
+
+Private Function IsFlowStmtTerminator(ByRef tk As Token) As Integer
+    If tk.kind = "EOF" Or tk.kind = "EOL" Then Return 1
+    If tk.kind = "OP" And tk.lexeme = ":" Then Return 1
+    Return 0
+End Function
+
+Private Function IsEndTryStart(ByRef ps As ParseState) As Integer
+    Return IsKw(ps, "END") And (LookToken(ps, 1).kind = "KEYWORD") And (UCase(LookToken(ps, 1).lexeme) = "TRY")
+End Function
+
+Function ParseGotoStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim targetTok As Token
+    targetTok = CurToken(ps)
+
+    If targetTok.kind <> "IDENT" And targetTok.kind <> "NUMBER" Then
+        ps.lastError = "GOTO: label expected"
+        Return -1
+    End If
+
+    AdvanceTok ps
+
+    Dim gotoNode As Integer
+    gotoNode = MakeNodeFromToken(ps, "GOTO_STMT", targetTok.lexeme, "", firstTok)
+    Return gotoNode
+End Function
+
+Function ParseGosubStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim targetTok As Token
+    targetTok = CurToken(ps)
+
+    If targetTok.kind <> "IDENT" And targetTok.kind <> "NUMBER" Then
+        ps.lastError = "GOSUB: label expected"
+        Return -1
+    End If
+
+    AdvanceTok ps
+
+    Dim gosubNode As Integer
+    gosubNode = MakeNodeFromToken(ps, "GOSUB_STMT", targetTok.lexeme, "", firstTok)
+    Return gosubNode
+End Function
+
+Function ParseReturnStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim retNode As Integer
+    retNode = MakeNodeFromToken(ps, "RETURN_STMT", "", "", firstTok)
+
+    Dim tk As Token
+    tk = CurToken(ps)
+    If IsFlowStmtTerminator(tk) Then Return retNode
+
+    Dim valueExpr As Integer
+    valueExpr = ParseExpression(ps)
+    If valueExpr = -1 Then
+        ps.lastError = "RETURN: expression parse failed"
+        Return -1
+    End If
+
+    ASTAddChild ps.ast, retNode, valueExpr
+    Return retNode
+End Function
+
+Function ParseExitStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim exitNode As Integer
+    Dim isContinue As Integer = IIf(UCase(firstTok.lexeme) = "CONTINUE", 1, 0)
+    Dim flowWord As String = IIf(isContinue <> 0, "CONTINUE", "EXIT")
+    exitNode = MakeNodeFromToken(ps, IIf(isContinue <> 0, "CONTINUE_STMT", "EXIT_STMT"), "", "", firstTok)
+
+    Dim tk As Token
+    tk = CurToken(ps)
+    If IsFlowStmtTerminator(tk) Then Return exitNode
+
+    If tk.kind = "KEYWORD" Then
+        Dim modeText As String
+        modeText = UCase(tk.lexeme)
+        If (modeText = "SUB" Or modeText = "FUNCTION") And isContinue = 0 Then
+            AdvanceTok ps
+            If IsFlowStmtTerminator(CurToken(ps)) = 0 Then
+                ps.lastError = "EXIT: unexpected token after EXIT " & modeText
+                Return -1
+            End If
+            ' S-710: one routine-return representation. All engines reuse
+            ' RETURN's FINALLY, lock unwind and managed-return lifetime path.
+            ps.ast.nodes(exitNode).kind = "RETURN_STMT"
+            ps.ast.nodes(exitNode).op = modeText
+            Return exitNode
+        End If
+        If modeText = "FOR" Or modeText = "DO" Or modeText = "WHILE" Or (modeText = "IF" And isContinue = 0) Then
+            ps.ast.nodes(exitNode).op = modeText
+            AdvanceTok ps
+
+            If IsFlowStmtTerminator(CurToken(ps)) = 0 Then
+                ps.lastError = flowWord & ": unexpected token after " & flowWord & " " & modeText
+                Return -1
+            End If
+
+            Return exitNode
+        End If
+    End If
+
+    ps.lastError = flowWord & ": expected FOR, DO, WHILE, " & IIf(isContinue <> 0, "", "IF, SUB, FUNCTION, ") & "or statement end"
+    Return -1
+End Function
+
+Function ParseEndStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim endNode As Integer
+    endNode = MakeNodeFromToken(ps, "END_STMT", "", "", firstTok)
+
+    Dim tk As Token
+    tk = CurToken(ps)
+    If IsFlowStmtTerminator(tk) = 0 Then
+        ps.lastError = "END: unexpected arguments"
+        Return -1
+    End If
+
+    Return endNode
+End Function
+
+Function ParseTryStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim tryNode As Integer
+    tryNode = MakeNodeFromToken(ps, "TRY_STMT", "", "", firstTok)
+
+    Dim tryBodyNode As Integer
+    tryBodyNode = MakeNodeFromToken(ps, "TRY_BODY", "", "", firstTok)
+
+    SkipSeparators ps
+
+    Do While CurToken(ps).kind <> "EOF"
+        If IsKw(ps, "CATCH") Or IsKw(ps, "FINALLY") Or IsEndTryStart(ps) Then Exit Do
+
+        Dim st As Integer
+        st = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, tryBodyNode, st
+        SkipSeparators ps
+    Loop
+
+    ASTAddChild ps.ast, tryNode, tryBodyNode
+
+    Do While IsKw(ps, "CATCH")
+        Dim catchTok As Token
+        catchTok = CurToken(ps)
+        AdvanceTok ps
+
+        Dim catchNode As Integer
+        catchNode = MakeNodeFromToken(ps, "CATCH_PART", "", "", catchTok)
+
+        If CurToken(ps).kind = "IDENT" Then
+            ps.ast.nodes(catchNode).value = CurToken(ps).lexeme
+            AdvanceTok ps
+        End If
+
+        ' TIP-P4: CATCH [ad] AS ERROR [(kod | alt TO ust {, ...})]. typeName = "ERROR"; kod listesi
+        ' catch dugumunun left alaninda deger-yalniz CASE_BLOCK olarak durur (govde cocuklarina karismaz;
+        ' yeni AST turu yok: MakeNodeFromToken sozlesmede olmayan turu -1 ile reddeder).
+        ' semantic_error_object.fbs bunu motorlardan once tek CATCH + SELECT CASE __ERR_CODE'a indirger.
+        If IsKw(ps, "AS") Then
+            AdvanceTok ps
+            If UCase(CurToken(ps).lexeme) <> "ERROR" Then
+                ps.lastError = "CATCH AS: only ERROR is supported (CATCH e AS ERROR [(code | lo TO hi, ...)])"
+                Return -1
+            End If
+            AdvanceTok ps
+            ps.ast.nodes(catchNode).typeName = "ERROR"
+            If MatchOp(ps, "(") Then
+                Dim filterNode As Integer
+                filterNode = MakeNodeFromToken(ps, "CASE_BLOCK", "", "", catchTok)
+                If filterNode = -1 Then Return -1
+                Do
+                    Dim codeExpr As Integer
+                    codeExpr = ParseExpression(ps)
+                    If codeExpr = -1 Then
+                        ps.lastError = "CATCH AS ERROR: error code expected"
+                        Return -1
+                    End If
+                    If MatchKeyword(ps, "TO") <> 0 Then
+                        Dim codeUpper As Integer = ParseExpression(ps)
+                        If codeUpper = -1 Then
+                            ps.lastError = "CATCH AS ERROR: upper code expected after TO"
+                            Return -1
+                        End If
+                        Dim codeRange As Integer = MakeNodeFromToken(ps, "CASE_RANGE_VALUE", "", "TO", catchTok)
+                        ps.ast.nodes(codeRange).left = codeExpr
+                        ps.ast.nodes(codeRange).right = codeUpper
+                        codeExpr = codeRange
+                    End If
+                    ASTAddChild ps.ast, filterNode, codeExpr
+                    If MatchOp(ps, ",") = 0 Then Exit Do
+                Loop
+                If MatchOp(ps, ")") = 0 Then
+                    ps.lastError = "CATCH AS ERROR: missing )"
+                    Return -1
+                End If
+                ASTSetLeft ps.ast, catchNode, filterNode
+            End If
+        End If
+
+        SkipSeparators ps
+
+        Do While CurToken(ps).kind <> "EOF"
+            If IsKw(ps, "CATCH") Or IsKw(ps, "FINALLY") Or IsEndTryStart(ps) Then Exit Do
+
+            Dim st2 As Integer
+            st2 = ParseSimpleStatement(ps)
+            If st2 = -1 Then Return -1
+            ASTAddChild ps.ast, catchNode, st2
+            SkipSeparators ps
+        Loop
+
+        ASTAddChild ps.ast, tryNode, catchNode
+    Loop
+
+    If IsKw(ps, "FINALLY") Then
+        Dim finallyTok As Token
+        finallyTok = CurToken(ps)
+        AdvanceTok ps
+
+        Dim finallyNode As Integer
+        finallyNode = MakeNodeFromToken(ps, "FINALLY_PART", "", "", finallyTok)
+
+        SkipSeparators ps
+
+        Do While CurToken(ps).kind <> "EOF"
+            If IsEndTryStart(ps) Then Exit Do
+
+            Dim st3 As Integer
+            st3 = ParseSimpleStatement(ps)
+            If st3 = -1 Then Return -1
+            ASTAddChild ps.ast, finallyNode, st3
+            SkipSeparators ps
+        Loop
+
+        ASTAddChild ps.ast, tryNode, finallyNode
+    End If
+
+    Dim tryChildCount As Integer
+    tryChildCount = ASTChildCount(ps, tryNode)
+    If tryChildCount < 2 Then
+        ps.lastError = "TRY: CATCH or FINALLY is required"
+        Return -1
+    End If
+
+    If IsEndTryStart(ps) = 0 Then
+        ps.lastError = "missing END TRY"
+        Return -1
+    End If
+
+    AdvanceTok ps
+    AdvanceTok ps
+
+    Return tryNode
+End Function
+
+' TIP-P5: CHECK ... END CHECK. CHECK baglamsal ad (anahtar sozcuk degil): satir basinda tek basina.
+' Govde BLOCK(value=CHECK) altinda toplanir; semantic_check_block.fbs tasma denetimli yardimcilara indirger
+' ve blogu ust deyim listesine acar (motorlar BLOCK gormez).
+Private Function IsEndCheckStart(ByRef ps As ParseState) As Integer
+    If IsKw(ps, "END") = 0 Then Return 0
+    Dim nx As Token = LookToken(ps, 1)
+    Return IIf(UCase(nx.lexeme) = "CHECK" AndAlso (nx.kind = "IDENT" Or nx.kind = "KEYWORD"), 1, 0)
+End Function
+
+Function ParseCheckBlock(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    AdvanceTok ps
+    Dim blockNode As Integer = MakeNodeFromToken(ps, "BLOCK", "CHECK", "", firstTok)
+    If blockNode = -1 Then Return -1
+    SkipSeparators ps
+    Do While CurToken(ps).kind <> "EOF"
+        If IsEndCheckStart(ps) <> 0 Then
+            AdvanceTok ps
+            AdvanceTok ps
+            Return blockNode
+        End If
+        Dim st As Integer = ParseSimpleStatement(ps)
+        If st = -1 Then Return -1
+        ASTAddChild ps.ast, blockNode, st
+        SkipSeparators ps
+    Loop
+    ps.lastError = "missing END CHECK"
+    Return -1
+End Function
+
+Function ParseThrowStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim throwNode As Integer
+    throwNode = MakeNodeFromToken(ps, "THROW_STMT", "", "", firstTok)
+
+    Dim tk As Token
+    tk = CurToken(ps)
+    If IsFlowStmtTerminator(tk) Then
+        ps.lastError = "THROW: expression expected"
+        Return -1
+    End If
+
+    Dim exprNode As Integer
+    exprNode = ParseExpression(ps)
+    If exprNode = -1 Then
+        ps.lastError = "THROW: expression expected"
+        Return -1
+    End If
+
+    ASTAddChild ps.ast, throwNode, exprNode
+    Return throwNode
+End Function
+
+Function ParseAssertStmt(ByRef ps As ParseState, ByRef firstTok As Token) As Integer
+    Dim assertNode As Integer
+    assertNode = MakeNodeFromToken(ps, "ASSERT_STMT", "", "", firstTok)
+
+    Dim tk As Token
+    tk = CurToken(ps)
+    If IsFlowStmtTerminator(tk) Then
+        ps.lastError = "ASSERT: condition expression expected"
+        Return -1
+    End If
+
+    Dim condExpr As Integer
+    condExpr = ParseExpression(ps)
+    If condExpr = -1 Then
+        ps.lastError = "ASSERT: condition expression expected"
+        Return -1
+    End If
+
+    ASTAddChild ps.ast, assertNode, condExpr
+
+    If MatchOp(ps, ",") Then
+        Dim msgExpr As Integer
+        msgExpr = ParseExpression(ps)
+        If msgExpr = -1 Then
+            ps.lastError = "ASSERT: message expression expected"
+            Return -1
+        End If
+        ASTAddChild ps.ast, assertNode, msgExpr
+    End If
+
+    Return assertNode
+End Function

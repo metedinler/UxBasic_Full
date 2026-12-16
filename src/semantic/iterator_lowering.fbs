@@ -1,0 +1,1309 @@
+#ifndef UXB_SEMANTIC_ITERATOR_LOWERING_FBS
+#define UXB_SEMANTIC_ITERATOR_LOWERING_FBS
+
+#include once "../common/array_memory_ref.fbs"
+#include once "../common/iterator_contract.fbs"
+
+' Returns 1 when a single EACH expression is a statically-known array.
+' The caller keeps the historical expression-list semantics for every other case.
+Function MIREachSingleArrayInfo(ByRef ps As ParseState, ByVal itemsNode As Integer, ByRef info As UXBArrayMemoryInfo, ByRef errText As String) As Integer
+    UXBArrayMemoryInfoReset info
+    errText = ""
+    If itemsNode < 0 Or itemsNode >= ps.ast.count Then Return 0
+    Dim first As Integer = ps.ast.nodes(itemsNode).firstChild
+    If first = -1 OrElse ps.ast.nodes(first).nextSibling <> -1 Then Return 0
+    Dim k As String = UCase(Trim(ps.ast.nodes(first).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return 0
+    Dim resolvedDecl As Integer = UXBStep3FindVisibleEachSourceDecl(ps, first)
+    Dim declaredType As String = ""
+    If resolvedDecl <> -1 Then
+        Dim resolvedKind As String = UCase(Trim(ps.ast.nodes(resolvedDecl).kind))
+        If resolvedKind = "DIM_DECL" Or resolvedKind = "REDIM_DECL" Then
+            Dim boundsNode As Integer = -1
+            Dim child As Integer = ps.ast.nodes(resolvedDecl).firstChild
+            Do While child <> -1
+                If UCase(Trim(ps.ast.nodes(child).kind)) = "DIM_BOUNDS" Then boundsNode = child: Exit Do
+                child = ps.ast.nodes(child).nextSibling
+            Loop
+            If boundsNode <> -1 Then
+                If UXBArrayMemoryInfoForDecl(ps, resolvedDecl, info, errText) = 0 Then Return -1
+                If info.found <> 0 Then
+                    Return 1
+                End If
+            End If
+        End If
+        UXBArrayMemoryDeclaredTypeForDecl ps, resolvedDecl, declaredType
+    Else
+        ' Direct MIR entrypoints may run without a populated semantic symbol table.
+        ' Preserve the historic global-name fallback only when no lexical source
+        ' declaration was resolved at all.
+        If UXBFindArrayMemoryInfo(ps, ps.ast.nodes(first).value, info, errText) = 0 Then Return -1
+        If info.found <> 0 Then
+            Return 1
+        End If
+        UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(first).value, declaredType)
+    End If
+
+    If declaredType <> "" Then
+        Select Case UCase(Trim(declaredType))
+        ' LIST/DICT/SET all have real collection-iterator lowerings now
+        ' (MIRLowerListEachLoop/MIRLowerDictEachLoop/MIRLowerSetEachLoop, below)
+        ' -- excluded here so MIRLowerArrayEachLoop cleanly falls through
+        ' (detect=0) to them instead of hard-failing. CLASS/INTERFACE/STRING/
+        ' WSTRING still have no MIR-level iterator lowering and must keep
+        ' failing closed here rather than being silently mishandled as a
+        ' one-item sequence.
+        ' (STRING/WSTRING: iterated by Unicode code point, S-107 - MIRLowerStringEachLoop, tried first.)
+        Case "CLASS", "INTERFACE"
+            errText = "mir: FOR EACH/DO EACH source type " & declaredType & " requires a concrete iterator contract; it cannot fall back to legacy one-item sequence semantics"
+            Return -1
+        End Select
+    End If
+    Return 0
+End Function
+
+' R2/C-028: CHAIN(a,b,...) concatenates LIST sources in source order into a
+' fresh LIST, reusing the canonical LISTLEN/LISTGET/LISTADD ABI.
+Function MIRLowerChainExpr(ByRef ps As ParseState, ByVal callNodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef valueNameOut As String, ByRef errText As String) As Integer
+    Dim argc As Integer = MIRChildCount(ps, callNodeIdx)
+    If argc < 1 Then errText = "mir: CHAIN expects at least one LIST source": Return 0
+    Dim chainHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, chainHandle, 1, "LIST_NEW"
+    Dim argPos As Integer
+    For argPos = 0 To argc - 1
+        Dim sourceNode As Integer = MIRChildAt(ps, callNodeIdx, argPos)
+        Dim sourceType As String
+        If MIRTryInferExprTypeName(ps, sourceNode, sourceType) = 0 Then errText = "mir: CHAIN source type could not be inferred": Return 0
+        sourceType = UCase(Trim(sourceType))
+        If Left(sourceType, 5) = "TYPE_" Then sourceType = Mid(sourceType, 6)
+        If sourceType <> "LIST" Then errText = "mir: CHAIN currently requires LIST sources; got " & sourceType: Return 0
+        Dim sourceHandle As String
+        If MIRLowerExprNode(ps, sourceNode, module, fnIdx, blkIdx, tempSeed, sourceHandle, errText) = 0 Then Return 0
+        Dim sourceLen As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, sourceLen, 2, "LISTLEN", sourceHandle
+        Dim sourceIndex As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, sourceIndex, 1, "0"
+        Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim doneBlock As Integer = MIRAllocBlock(module, fnIdx)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+        blkIdx = checkBlock
+        Dim cmp As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, cmp, 2, sourceIndex, sourceLen
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, cmp, LTrim(Str(doneBlock))
+        Dim item As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, item, 3, "LISTGET", sourceHandle, sourceIndex
+        Dim addResult As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, addResult, 3, "LISTADD", chainHandle, item
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+        blkIdx = bodyBlock
+        Dim one As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, one, 1, "1"
+        Dim inc As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, inc, 2, sourceIndex, one
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, sourceIndex, 1, inc
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+        blkIdx = doneBlock
+    Next argPos
+    valueNameOut = chainHandle
+    Return 1
+End Function
+
+' R2/C-029: ZIP(LIST,LIST,...) materializes a LIST of two-or-more-element
+' LIST pairs. The first implementation deliberately exposes pairs as ordinary
+' LIST values until the common tuple TypeRef/dual-binding ABI is available.
+Function MIRLowerZipExpr(ByRef ps As ParseState, ByVal callNodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef valueNameOut As String, ByRef errText As String) As Integer
+    Dim argc As Integer = MIRChildCount(ps, callNodeIdx)
+    If argc < 2 Then errText = "mir: ZIP expects at least two LIST sources": Return 0
+    Dim strictMarker As Integer = 0
+    Dim lastNode As Integer = MIRChildAt(ps, callNodeIdx, argc - 1)
+    If lastNode <> -1 AndAlso UCase(Trim(ps.ast.nodes(lastNode).value)) = "STRICT" Then strictMarker = 1
+    Dim sourceCount As Integer = argc - strictMarker
+    If sourceCount < 2 Then errText = "mir: ZIP expects at least two LIST sources": Return 0
+    Dim outerHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, outerHandle, 1, "LIST_NEW"
+    Dim handles(Any) As String
+    Dim lengths(Any) As String
+    ReDim handles(sourceCount - 1)
+    ReDim lengths(sourceCount - 1)
+    Dim argPos As Integer
+    For argPos = 0 To sourceCount - 1
+        Dim sourceNode As Integer = MIRChildAt(ps, callNodeIdx, argPos)
+        Dim sourceType As String
+        If MIRTryInferExprTypeName(ps, sourceNode, sourceType) = 0 Then errText = "mir: ZIP source type could not be inferred": Return 0
+        sourceType = UCase(Trim(sourceType))
+        If Left(sourceType, 5) = "TYPE_" Then sourceType = Mid(sourceType, 6)
+        If sourceType <> "LIST" Then errText = "mir: ZIP currently requires LIST sources; got " & sourceType: Return 0
+        Dim sourceHandle As String
+        If MIRLowerExprNode(ps, sourceNode, module, fnIdx, blkIdx, tempSeed, sourceHandle, errText) = 0 Then Return 0
+        handles(argPos) = sourceHandle
+        lengths(argPos) = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, lengths(argPos), 2, "LISTLEN", handles(argPos)
+    Next argPos
+    Dim minLen As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, minLen, 1, lengths(0)
+    If strictMarker <> 0 Then
+        Dim strictFail As Integer = MIRAllocBlock(module, fnIdx)
+        Dim strictOk As Integer = MIRAllocBlock(module, fnIdx)
+        For argPos = 1 To sourceCount - 1
+            Dim sameLen As String = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_EQ, sameLen, 2, lengths(argPos), lengths(0)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, sameLen, LTrim(Str(strictFail))
+        Next argPos
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(strictOk))
+        blkIdx = strictFail
+        Dim strictMsg As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, strictMsg, 1, Chr(34) & "ZIP STRICT length mismatch" & Chr(34)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, "__mir_exc_value", 1, strictMsg
+        MIRMarkExceptionActive module, fnIdx, blkIdx, tempSeed
+        Dim strictTarget As Integer
+        If MIRCurrentTryTarget(strictTarget) <> 0 Then
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(strictTarget))
+        Else
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_RET, "", 1, "__result__"
+        End If
+        blkIdx = strictOk
+    End If
+    For argPos = 1 To sourceCount - 1
+        Dim cmpBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(cmpBlock))
+        blkIdx = cmpBlock
+        Dim shorter As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, shorter, 2, lengths(argPos), minLen
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, shorter, LTrim(Str(nextBlock))
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, minLen, 1, lengths(argPos)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+        blkIdx = nextBlock
+    Next argPos
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim doneBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim zipIndex As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, zipIndex, 1, "0"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    Dim active As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, active, 2, zipIndex, minLen
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, active, LTrim(Str(doneBlock))
+    Dim pairHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, pairHandle, 1, "LIST_NEW"
+    For argPos = 0 To sourceCount - 1
+        Dim item As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, item, 3, "LISTGET", handles(argPos), zipIndex
+        Dim pairAdd As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, pairAdd, 3, "LISTADD", pairHandle, item
+    Next argPos
+    Dim outerAdd As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, outerAdd, 3, "LISTADD", outerHandle, pairHandle
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    Dim one As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, one, 1, "1"
+    Dim nextIndex As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, nextIndex, 2, zipIndex, one
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, zipIndex, 1, nextIndex
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = doneBlock
+    valueNameOut = outerHandle
+    Return 1
+End Function
+
+' Lowers `FOR/DO EACH x, y IN ZIP(...)` for the current LIST-pair ABI. The
+' tuple TypeRef path will supersede this adapter; keeping it here makes the
+' canonical MIR engine observe the same pair binding as the AST engine.
+Function MIRLowerZipEachLoop(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    If MIRChildCount(ps, itemsNode) <> 1 Then Return 2
+    Dim sourceNode As Integer = MIRChildAt(ps, itemsNode, 0)
+    If sourceNode = -1 OrElse UCase(Trim(ps.ast.nodes(sourceNode).kind)) <> "CALL_EXPR" OrElse UCase(Trim(ps.ast.nodes(sourceNode).value)) <> "ZIP" Then Return 2
+    If Trim(ps.ast.nodes(stmtIdx).op) = "" Then errText = "mir: ZIP EACH requires two binding variables": Return 0
+    Dim zipHandle As String
+    If MIRLowerExprNode(ps, sourceNode, module, fnIdx, blkIdx, tempSeed, zipHandle, errText) = 0 Then Return 0
+    Dim zipLen As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, zipLen, 2, "LISTLEN", zipHandle
+    Dim zipIndex As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, zipIndex, 1, "0"
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    Dim active As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, active, 2, zipIndex, zipLen
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, active, LTrim(Str(endBlock))
+    Dim pairHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, pairHandle, 3, "LISTGET", zipHandle, zipIndex
+    Dim firstValue As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, firstValue, 3, "LISTGET", pairHandle, "0"
+    Dim secondValue As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, secondValue, 3, "LISTGET", pairHandle, "1"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, firstValue
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, secondValue
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then MIRPopLoopContext: Return 0
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim one As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, one, 1, "1"
+    Dim increment As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, increment, 2, zipIndex, one
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, zipIndex, 1, increment
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Return 1
+End Function
+
+' Returns 1 when itemsNode is a single IDENT declared AS LIST. LIST/DICT/SET
+' each have canonical positional iterator calls in the MIR interpreter
+' (LISTLEN/LISTGET, DICTLEN/DICTKEYAT/DICTVALUEAT, SETLEN/SETMEMBERAT).
+' Their FOR EACH snapshot owners carry provider-specific clear operations so
+' early unwind cannot accidentally use LISTCLEAR for a non-LIST handle.
+Function MIREachSingleListInfo(ByRef ps As ParseState, ByVal itemsNode As Integer, ByRef nameOut As String) As Integer
+    nameOut = ""
+    If itemsNode < 0 Or itemsNode >= ps.ast.count Then Return 0
+    Dim first As Integer = ps.ast.nodes(itemsNode).firstChild
+    If first = -1 OrElse ps.ast.nodes(first).nextSibling <> -1 Then Return 0
+    Dim k As String = UCase(Trim(ps.ast.nodes(first).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return 0
+    Dim declaredType As String
+    If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(first).value, declaredType) = 0 Then Return 0
+    If UCase(Trim(declaredType)) <> "LIST" Then Return 0
+    nameOut = ps.ast.nodes(first).value
+    Return 1
+End Function
+
+' Lowers "FOR EACH item[, idx] IN listVar" / "DO EACH item[, idx] IN listVar"
+' into real canonical-MIR LISTLEN/LISTGET calls. Matches
+' ExecRunSingleCollectionEachLoop's LIST semantics exactly: the iteration
+' count is read once via LISTLEN before the loop starts (same for FOR and DO);
+' FOR EACH additionally copies every element into a fresh, compiler-only
+' LIST_NEW snapshot before the loop body ever runs (so a LISTADD/LISTSET/
+' LISTREMOVE inside the body cannot change what an earlier- or later-visited
+' index sees), while DO EACH reads LISTGET live against the original handle
+' each iteration. The optional second loop variable binds the ordinal index
+' (never a physical position), matching the array-EACH precedent.
+' Returns 2 (not applicable, caller falls through) when itemsNode isn't a
+' single LIST-typed IDENT; 1 on success; 0 on a real lowering error.
+Private Function MIREachUsesSnapshot(ByRef ps As ParseState, ByVal stmtIdx As Integer) As Integer
+    If stmtIdx < 0 Or stmtIdx >= ps.ast.count Then Return 0
+    If UCase(Trim(ps.ast.nodes(stmtIdx).kind)) <> "FOR_EACH_STMT" Then Return 0
+    If (ps.ast.nodes(stmtIdx).flags And AST_FLAG_EACH_STATIC) <> 0 Then Return 0
+    Return 1
+End Function
+
+Declare Function MIRLowerListEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+Declare Function MIRLowerListEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+
+Function MIRLowerListEachLoop(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim canonicalResult As Integer
+    canonicalResult = MIRLowerListEachLoopCanonical(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+    If canonicalResult <> 2 Then Return canonicalResult
+    Return MIRLowerListEachLoopLegacy(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+End Function
+
+Private Function MIRLowerListEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim listVarName As String
+    If MIREachSingleListInfo(ps, itemsNode, listVarName) = 0 Then Return 2
+    Dim source As String
+    If MIRLowerExprNode(ps, ps.ast.nodes(itemsNode).firstChild, module, fnIdx, blkIdx, tempSeed, source, errText) = 0 Then Return 0
+    Dim policy As String = IIf(MIREachUsesSnapshot(ps, stmtIdx) <> 0, "SNAPSHOT", "LIVE")
+    Dim iteratorName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CREATE", iteratorName, 3, source, Chr(34) & "LIST" & Chr(34), Chr(34) & policy & Chr(34)
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "ITERATOR"
+    Dim ordinalName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, ordinalName, 1, "0"
+    Dim oneName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, oneName, 1, "1"
+    Dim itemName As String = MIRNextTemp(tempSeed)
+    Dim hasName As String = MIRNextTemp(tempSeed)
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_NEXT", itemName, 2, iteratorName, hasName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "ANY"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, hasName, LTrim(Str(endBlock))
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, itemName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, ordinalName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then MIRPopLoopContext: Return 0
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim nextOrdinal As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, nextOrdinal, 2, ordinalName, oneName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ordinalName, 1, nextOrdinal
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Dim closeName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CLOSE", closeName, 1, iteratorName
+    Return 1
+End Function
+
+Private Function MIRLowerListEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim listVarName As String
+    If MIREachSingleListInfo(ps, itemsNode, listVarName) = 0 Then Return 2
+
+    Dim isForEach As Integer = MIREachUsesSnapshot(ps, stmtIdx)
+    Dim listBinding As UXBIteratorBinding
+    Dim listPolicy As String = "LIVE"
+    If isForEach <> 0 Then listPolicy = "SNAPSHOT"
+    If UXBIteratorBindingConfigure(UXB_ITER_KIND_LIST, "ANY", listPolicy, listBinding) = 0 Then
+        errText = "mir: LIST iterator provider does not support " & listPolicy
+        Return 0
+    End If
+
+    Dim srcHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, srcHandle, 1, listVarName
+
+    Dim srcLen As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, srcLen, 2, "LISTLEN", srcHandle
+
+    Dim enumHandle As String = srcHandle
+    Dim snapHandle As String = ""
+
+    If isForEach <> 0 Then
+        snapHandle = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapHandle, 1, "LIST_NEW"
+
+        Dim copyIdx As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, copyIdx, 1, "0"
+
+        Dim copyCheckBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim copyDoneBlock As Integer = MIRAllocBlock(module, fnIdx)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(copyCheckBlock))
+        blkIdx = copyCheckBlock
+
+        Dim copyCmp As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, copyCmp, 2, copyIdx, srcLen
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, copyCmp, LTrim(Str(copyDoneBlock))
+
+        Dim copyVal As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copyVal, 3, "LISTGET", srcHandle, copyIdx
+        Dim copyAddResult As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copyAddResult, 3, "LISTADD", snapHandle, copyVal
+
+        Dim copyOne As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, copyOne, 1, "1"
+        Dim copyInc As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, copyInc, 2, copyIdx, copyOne
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, copyIdx, 1, copyInc
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(copyCheckBlock))
+
+        blkIdx = copyDoneBlock
+        enumHandle = snapHandle
+    End If
+
+    Dim mainIdx As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, mainIdx, 1, "0"
+
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+
+    Dim mainCmp As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, mainCmp, 2, mainIdx, srcLen
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, mainCmp, LTrim(Str(endBlock))
+    Dim itemVal As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, itemVal, 3, "LISTGET", enumHandle, mainIdx
+    ' LISTGET is dynamically kinded (a LIST holds ANY), so the x64 emitter has
+    ' no static way to know whether the raw bits it gets back are an I64 or an
+    ' F64 -- without this, a later STORE_VAR into an F64-declared item variable
+    ' would see a (wrongly) I64-typed source and numerically CONVERT the bits
+    ' (cvtsi2sd) instead of copying them, corrupting the value. Tagging this
+    ' instruction's resultType with the item variable's own declared type lets
+    ' MIRX64TryEmitCollectionCall (mir_x64_collections.fbs) mark itemVal's
+    ' local slot with the matching type before the STORE_VAR runs.
+    Dim itemDeclaredType As String
+    If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(stmtIdx).value, itemDeclaredType) <> 0 Then
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, itemDeclaredType
+    End If
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, itemVal
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, mainIdx
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+
+    blkIdx = bodyBlock
+    Dim cleanupHandle As String = ""
+    If isForEach <> 0 Then cleanupHandle = snapHandle
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock, cleanupHandle, "LISTCLEAR"
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then
+            MIRPopLoopContext
+            Return 0
+        End If
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim mainOne As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, mainOne, 1, "1"
+    Dim mainInc As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, mainInc, 2, mainIdx, mainOne
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, mainIdx, 1, mainInc
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    ' Keep the loop context active while emitting the actual back-edge so
+    ' S-135 cancellation metadata carries the snapshot owner to this JMP.
+    MIRPopLoopContext
+    blkIdx = endBlock
+    If isForEach <> 0 Then
+        Dim snapshotDrop As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapshotDrop, 2, "LISTCLEAR", snapHandle
+    End If
+    Return 1
+End Function
+
+' S-107 (Mete decision 2026-09-20): `FOR EACH c[, i] IN s` / `DO EACH c[, i] IN s` over a STRING (or WSTRING)
+' iterates by UNICODE CODE POINT (not byte, not UTF-16 unit): `c` is a one-code-point string, the optional
+' second variable is the 0-based CHARACTER ordinal. The source is captured once (a string is a value: changing
+' the variable inside the body does not change the iteration).
+'
+' The cursor is expressed with existing string builtins plus ONE new builtin, CPLEN(s, pos): the number of
+' string units the code point at unit position `pos` (0-based) occupies (UTF-8 engines: 1..4 bytes from the
+' lead byte; JavaScript: 1 or 2 UTF-16 units). `c = MID(s, pos + 1, CPLEN(s, pos))`, `pos += CPLEN`.
+' Returns 2 (not applicable, caller falls through) when the single EACH item is not string-typed;
+' 1 on success; 0 on a real lowering error.
+Declare Function MIRLowerStringEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+Declare Function MIRLowerStringEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+
+Function MIRLowerStringEachLoop(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    ' K5: lower STRING/WSTRING EACH through the canonical iterator ABI. The
+    ' legacy CPLEN/MID implementation remains below as a reference fallback;
+    ' this path gives MIR/JS/WASM/x64 the same CREATE/NEXT/CLOSE contract.
+    If MIRLowerStringEachLoopCanonical(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText) <> 2 Then
+        Return IIf(errText <> "", 0, 1)
+    End If
+    Return MIRLowerStringEachLoopLegacy(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+End Function
+
+Private Function MIRLowerStringEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    If itemsNode < 0 Or itemsNode >= ps.ast.count Then Return 2
+    Dim first As Integer = ps.ast.nodes(itemsNode).firstChild
+    If first = -1 OrElse ps.ast.nodes(first).nextSibling <> -1 Then Return 2
+    Dim sourceType As String
+    If MIRTryInferExprTypeName(ps, first, sourceType) = 0 Then Return 2
+    sourceType = UCase(Trim(sourceType))
+    If Left(sourceType, 5) = "TYPE_" Then sourceType = Mid(sourceType, 6)
+    If sourceType <> "STRING" And sourceType <> "WSTRING" Then Return 2
+    Dim firstKind As String = UCase(Trim(ps.ast.nodes(first).kind))
+    If firstKind = "IDENT" Or firstKind = "IDENTIFIER" Or firstKind = "VAR" Or firstKind = "VAR_REF" Then
+        Dim sourceDecl As Integer = UXBStep3FindVisibleEachSourceDecl(ps, first)
+        If sourceDecl <> -1 Then
+            If UCase(Trim(ps.ast.nodes(sourceDecl).kind)) = "DIM_DECL" Or UCase(Trim(ps.ast.nodes(sourceDecl).kind)) = "REDIM_DECL" Then
+                Dim child As Integer = ps.ast.nodes(sourceDecl).firstChild
+                Do While child <> -1
+                    If UCase(Trim(ps.ast.nodes(child).kind)) = "DIM_BOUNDS" Then Return 2
+                    child = ps.ast.nodes(child).nextSibling
+                Loop
+            End If
+        End If
+    End If
+    Dim srcValue As String
+    If MIRLowerExprNode(ps, first, module, fnIdx, blkIdx, tempSeed, srcValue, errText) = 0 Then Return 0
+    Dim policy As String = IIf(UCase(Trim(ps.ast.nodes(stmtIdx).kind)) = "FOR_EACH_STMT", "SNAPSHOT", "LIVE")
+    Dim iteratorName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CREATE", iteratorName, 3, srcValue, Chr(34) & "STRING" & Chr(34), Chr(34) & policy & Chr(34)
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "ITERATOR"
+    Dim ordinalName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, ordinalName, 1, "0"
+    Dim oneName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, oneName, 1, "1"
+    Dim itemName As String = MIRNextTemp(tempSeed)
+    Dim hasName As String = MIRNextTemp(tempSeed)
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_NEXT", itemName, 2, iteratorName, hasName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, hasName, LTrim(Str(endBlock))
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, itemName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, ordinalName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then MIRPopLoopContext: Return 0
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim nextOrdinal As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, nextOrdinal, 2, ordinalName, oneName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ordinalName, 1, nextOrdinal
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Dim closeName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CLOSE", closeName, 1, iteratorName
+    Return 1
+End Function
+
+Private Function MIRLowerStringEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    If itemsNode < 0 Or itemsNode >= ps.ast.count Then Return 2
+    Dim first As Integer = ps.ast.nodes(itemsNode).firstChild
+    If first = -1 OrElse ps.ast.nodes(first).nextSibling <> -1 Then Return 2
+    Dim sourceType As String
+    If MIRTryInferExprTypeName(ps, first, sourceType) = 0 Then Return 2
+    sourceType = UCase(Trim(sourceType))
+    If Left(sourceType, 5) = "TYPE_" Then sourceType = Mid(sourceType, 6)
+    If sourceType <> "STRING" And sourceType <> "WSTRING" Then Return 2
+
+    Dim stringBinding As UXBIteratorBinding
+    Dim stringPolicy As String = "LIVE"
+    If UCase(Trim(ps.ast.nodes(stmtIdx).kind)) = "FOR_EACH_STMT" Then stringPolicy = "SNAPSHOT"
+    If UXBIteratorBindingConfigure(sourceType, "STRING", stringPolicy, stringBinding) = 0 Then
+        errText = "mir: STRING iterator provider does not support " & stringPolicy
+        Return 0
+    End If
+
+    ' An array OF STRING elements (`DIM a(1) AS STRING`) infers the same element type "STRING" as a
+    ' plain scalar STRING variable -- without this check it was mistaken for a single string value and
+    ' walked by code point instead of falling through to MIRLowerArrayEachLoop (its real handler).
+    Dim firstKind As String = UCase(Trim(ps.ast.nodes(first).kind))
+    If firstKind = "IDENT" Or firstKind = "IDENTIFIER" Or firstKind = "VAR" Or firstKind = "VAR_REF" Then
+        Dim sourceDecl As Integer = UXBStep3FindVisibleEachSourceDecl(ps, first)
+        If sourceDecl <> -1 Then
+            If UCase(Trim(ps.ast.nodes(sourceDecl).kind)) = "DIM_DECL" Or UCase(Trim(ps.ast.nodes(sourceDecl).kind)) = "REDIM_DECL" Then
+                Dim boundsNode As Integer = ps.ast.nodes(sourceDecl).firstChild
+                Do While boundsNode <> -1
+                    If UCase(Trim(ps.ast.nodes(boundsNode).kind)) = "DIM_BOUNDS" Then Exit Do
+                    boundsNode = ps.ast.nodes(boundsNode).nextSibling
+                Loop
+                If boundsNode <> -1 Then
+                    Dim arrCheckInfo As UXBArrayMemoryInfo
+                    Dim arrCheckErr As String
+                    If UXBArrayMemoryInfoForDecl(ps, sourceDecl, arrCheckInfo, arrCheckErr) = 0 Then errText = arrCheckErr: Return 0
+                    If arrCheckInfo.found <> 0 Then Return 2
+                End If
+            End If
+        Else
+            Dim arrCheckInfo As UXBArrayMemoryInfo
+            Dim arrCheckErr As String
+            If UXBFindArrayMemoryInfo(ps, ps.ast.nodes(first).value, arrCheckInfo, arrCheckErr) = 0 Then errText = arrCheckErr: Return 0
+            If arrCheckInfo.found <> 0 Then Return 2
+        End If
+    End If
+
+    Dim loopVarName As String = ps.ast.nodes(stmtIdx).value
+    Dim loopVarType As String
+    If UXBFindDeclaredTypeForMemoryOperand(ps, loopVarName, loopVarType) <> 0 Then
+        loopVarType = UCase(Trim(loopVarType))
+        If loopVarType <> "STRING" And loopVarType <> "WSTRING" Then
+            errText = "mir: FOR EACH/DO EACH over a " & sourceType & " needs a STRING loop variable (each element is one character): " & loopVarName & " is " & loopVarType
+            Return 0
+        End If
+    End If
+
+    Dim srcValue As String
+    If MIRLowerExprNode(ps, first, module, fnIdx, blkIdx, tempSeed, srcValue, errText) = 0 Then Return 0
+    Dim snap As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, snap, 1, srcValue
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+    Dim lenName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, lenName, 2, "LEN", snap
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+    Dim posName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, posName, 1, "0"
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+    Dim idxName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, idxName, 1, "0"
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+    Dim stepName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, stepName, 1, "1"
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+
+    Dim cmpName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, cmpName, 2, posName, lenName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, cmpName, LTrim(Str(endBlock))
+    Dim cpLenName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, cpLenName, 3, "CPLEN", snap, posName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+    Dim startName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, startName, 2, posName, stepName
+    Dim charName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, charName, 4, "MID", snap, startName, cpLenName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, loopVarName, 1, charName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, idxName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then
+            MIRPopLoopContext
+            Return 0
+        End If
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim newPos As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, newPos, 2, posName, cpLenName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, posName, 1, newPos
+    Dim newIdx As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, newIdx, 2, idxName, stepName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, idxName, 1, newIdx
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Return 1
+End Function
+
+Declare Function MIRLowerArrayEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+Declare Function MIRLowerArrayEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+
+Function MIRLowerArrayEachLoop(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim canonicalResult As Integer
+    canonicalResult = MIRLowerArrayEachLoopCanonical(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+    If canonicalResult <> 2 Then Return canonicalResult
+    Return MIRLowerArrayEachLoopLegacy(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+End Function
+
+' K9: numeric ARRAY EACH uses the shared iterator ABI. STRING/TYPE arrays
+' retain the established indexed lowering until their element packing ABI is
+' made explicit in every native backend.
+Private Function MIRLowerArrayEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    ' K12 probe: numeric arrays now use the canonical iterator ABI. The MIR
+    ' provider resolves heap ARRAY handles while x64 resolves the same source
+    ' symbol to its native descriptor; STRING/TYPE arrays remain indexed.
+    Dim info As UXBArrayMemoryInfo
+    Dim detect As Integer = MIREachSingleArrayInfo(ps, itemsNode, info, errText)
+    If detect < 0 Then Return 0
+    If detect = 0 Then Return 2
+    Dim elemType As String = UCase(Trim(info.elementType))
+    If Left(elemType, 5) = "TYPE_" Then elemType = Mid(elemType, 6)
+    ' STRING array cells use the same 8-byte managed string-handle layout as
+    ' scalar STRING variables.  The native descriptor ABI can therefore carry
+    ' them without pretending they are numeric bytes; WSTRING/unknown remain
+    ' on the indexed path until their wide-character packing is specified.
+    If elemType = "WSTRING" Or elemType = "" Then Return 2
+    ' Native ARRAY descriptors use the packed TYPE cell width used by
+    ' MIR_ARRAY_FIELD_STORE. The generic ABI table may conservatively return
+    ' an aligned 8-byte scalar for an unknown TYPE name; derive the actual
+    ' record payload from its fields before encoding the iterator ABI.
+    Dim elemLayoutIndex As Integer = -1
+    For elemLayoutScan As Integer = 0 To gTypeLayoutCount - 1
+        If UCase(Trim(gTypeLayouts(elemLayoutScan).typeName)) = elemType Then elemLayoutIndex = elemLayoutScan: Exit For
+    Next elemLayoutScan
+    If elemLayoutIndex >= 0 Then
+        Dim packedElemBytes As Integer = 0
+        For elemFieldScan As Integer = gTypeLayouts(elemLayoutIndex).firstField To gTypeLayouts(elemLayoutIndex).firstField + gTypeLayouts(elemLayoutIndex).fieldCount - 1
+            packedElemBytes += gTypeLayoutFields(elemFieldScan).sizeBytes
+        Next elemFieldScan
+        If packedElemBytes > 0 Then info.elementBytes = packedElemBytes
+    End If
+    Dim semanticElemBytes As Integer
+    Dim semanticElemErr As String
+    If TypeLayoutSizeOf(ps, elemType, semanticElemBytes, semanticElemErr) <> 0 Then
+        If semanticElemBytes > 0 Then info.elementBytes = semanticElemBytes
+    End If
+    Dim policy As String = IIf(MIREachUsesSnapshot(ps, stmtIdx) <> 0, "SNAPSHOT", "LIVE")
+    Dim source As String = info.nameText
+    Dim iteratorName As String = MIRNextTemp(tempSeed)
+    Dim arrayKind As String = Chr(34) & "ARRAY:" & elemType & ":" & LTrim(Str(info.elementBytes)) & Chr(34)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CREATE", iteratorName, 3, source, arrayKind, Chr(34) & policy & Chr(34)
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "ITERATOR"
+    Dim ordinalName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, ordinalName, 1, LTrim(Str(info.lowerBound))
+    Dim oneName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, oneName, 1, "1"
+    Dim itemName As String = MIRNextTemp(tempSeed)
+    Dim hasName As String = MIRNextTemp(tempSeed)
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_NEXT", itemName, 2, iteratorName, hasName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, info.elementType
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, hasName, LTrim(Str(endBlock))
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, itemName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, ordinalName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then MIRPopLoopContext: Return 0
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim nextOrdinal As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, nextOrdinal, 2, ordinalName, oneName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ordinalName, 1, nextOrdinal
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Dim closeName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CLOSE", closeName, 1, iteratorName
+    Return 1
+End Function
+
+Private Function MIRLowerArrayEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim info As UXBArrayMemoryInfo
+    Dim detect As Integer = MIREachSingleArrayInfo(ps, itemsNode, info, errText)
+    If detect < 0 Then Return 0
+    If detect = 0 Then Return 2
+
+    Dim isSnapshot As Integer = MIREachUsesSnapshot(ps, stmtIdx)
+    Dim arrayBinding As UXBIteratorBinding
+    Dim arrayPolicy As String = "LIVE"
+    If isSnapshot <> 0 Then arrayPolicy = "SNAPSHOT"
+    If UXBIteratorBindingConfigure(UXB_ITER_KIND_ARRAY, info.elementType, arrayPolicy, arrayBinding) = 0 Then
+        errText = "mir: ARRAY iterator provider does not support " & arrayPolicy
+        Return 0
+    End If
+    ' Dynamic/REDIM arrays already expose canonical runtime bounds through
+    ' MIR_ARRAY_LBOUND/MIR_ARRAY_UBOUND. Keep those bounds stable for the
+    ' complete EACH operation (including DO EACH), exactly as the fixed-array
+    ' path does, while avoiding the old fail-closed "one-item" fallback.
+    Dim lowerBoundName As String = MIRNextTemp(tempSeed)
+    Dim upperBoundName As String = MIRNextTemp(tempSeed)
+    If info.dynamicBounds <> 0 Then
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ARRAY_LBOUND", lowerBoundName, 2, info.nameText, "1"
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ARRAY_UBOUND", upperBoundName, 2, info.nameText, "1"
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I64"
+    Else
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, lowerBoundName, 1, LTrim(Str(info.lowerBound))
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, upperBoundName, 1, LTrim(Str(info.upperBound))
+    End If
+    Dim snapshotHandle As String = ""
+    If isSnapshot <> 0 Then
+        ' Capture the array's shallow element values into the same canonical
+        ' collection representation used by LIST/DICT/SET snapshot lowering.
+        ' This happens before user body code, so STORE_INDEXED/REDIM later in
+        ' the body cannot alter a value the loop has yet to visit.
+        snapshotHandle = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapshotHandle, 1, "LIST_NEW"
+
+        Dim captureIndex As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, captureIndex, 1, lowerBoundName
+        Dim captureCheckBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim captureDoneBlock As Integer = MIRAllocBlock(module, fnIdx)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(captureCheckBlock))
+        blkIdx = captureCheckBlock
+
+        Dim captureCmp As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LE, captureCmp, 2, captureIndex, upperBoundName
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, captureCmp, LTrim(Str(captureDoneBlock))
+
+        Dim captureValue As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, "LOAD_INDEXED", captureValue, 2, info.nameText, captureIndex
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, info.elementType
+        Dim captureAppend As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, captureAppend, 3, "LISTADD", snapshotHandle, captureValue
+        Dim captureOne As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, captureOne, 1, "1"
+        Dim captureNext As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, captureNext, 2, captureIndex, captureOne
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, captureIndex, 1, captureNext
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(captureCheckBlock))
+        blkIdx = captureDoneBlock
+    End If
+
+    Dim indexName As String = MIRNextTemp(tempSeed)
+    Dim itemName As String = MIRNextTemp(tempSeed)
+    Dim okName As String = MIRNextTemp(tempSeed)
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, indexName, 1, lowerBoundName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+
+    Dim cmpName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LE, cmpName, 2, indexName, upperBoundName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, cmpName, LTrim(Str(endBlock))
+    If isSnapshot <> 0 Then
+        Dim snapshotOrdinal As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_SUB, snapshotOrdinal, 2, indexName, lowerBoundName
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, itemName, 3, "LISTGET", snapshotHandle, snapshotOrdinal
+    Else
+        MIRAppendInstruction module, fnIdx, blkIdx, "LOAD_INDEXED", itemName, 2, info.nameText, indexName
+    End If
+    ' Preserve the source element type across either the indexed read or the
+    ' snapshot-list read so backends bind and widen the item consistently.
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, info.elementType
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, itemName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, indexName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock, snapshotHandle, "LISTCLEAR"
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then
+            MIRPopLoopContext
+            Return 0
+        End If
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim oneName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, oneName, 1, "1"
+    Dim incName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, incName, 2, indexName, oneName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, indexName, 1, incName
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    If isSnapshot <> 0 Then
+        ' The array snapshot is an internal owner, not a user-visible LIST.
+        ' Drop its managed element payload at the shared normal/BREAK exit so
+        ' repeated FOR EACH loops do not retain captured STRING/TYPE values.
+        Dim snapshotDrop As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapshotDrop, 2, "LISTCLEAR", snapshotHandle
+    End If
+    Return 1
+End Function
+
+' Returns 1 when itemsNode is a single IDENT declared AS DICT.
+Function MIREachSingleDictInfo(ByRef ps As ParseState, ByVal itemsNode As Integer, ByRef nameOut As String) As Integer
+    nameOut = ""
+    If itemsNode < 0 Or itemsNode >= ps.ast.count Then Return 0
+    Dim first As Integer = ps.ast.nodes(itemsNode).firstChild
+    If first = -1 OrElse ps.ast.nodes(first).nextSibling <> -1 Then Return 0
+    Dim k As String = UCase(Trim(ps.ast.nodes(first).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return 0
+    Dim declaredType As String
+    If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(first).value, declaredType) = 0 Then Return 0
+    If UCase(Trim(declaredType)) <> "DICT" Then Return 0
+    nameOut = ps.ast.nodes(first).value
+    Return 1
+End Function
+
+' Lowers "FOR EACH key[, value] IN dictVar" / "DO EACH key[, value] IN dictVar"
+' into real canonical-MIR DICTLEN/DICTKEYAT/DICTVALUEAT calls. Single loop
+' variable binds the key; optional second binds the value (matches
+' ExecRunSingleCollectionEachLoop's DICT case exactly -- positional, not
+' identifier-text-driven). Same fixed-count-at-entry / snapshot-vs-live
+' discipline as MIRLowerListEachLoop: FOR EACH copies every (key,value) pair
+' into a fresh DICT_NEW snapshot (rebuilt via DICTSET, which preserves
+' insertion order since the source is walked in its own insertion order)
+' before the loop body runs; DO EACH reads DICTKEYAT/DICTVALUEAT live.
+Declare Function MIRLowerDictEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+Declare Function MIRLowerDictEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+
+Function MIRLowerDictEachLoop(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim canonicalResult As Integer
+    canonicalResult = MIRLowerDictEachLoopCanonical(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+    If canonicalResult <> 2 Then Return canonicalResult
+    Return MIRLowerDictEachLoopLegacy(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+End Function
+
+' K7: a single-variable DICT EACH uses the canonical iterator ABI and binds
+' keys. Two-variable key/value binding remains on the legacy path until the
+' cross-backend auxiliary-value ABI is available; this keeps existing value
+' semantics intact while making the key-only form genuinely canonical.
+Private Function MIRLowerDictEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim dictVarName As String
+    If MIREachSingleDictInfo(ps, itemsNode, dictVarName) = 0 Then Return 2
+    Dim source As String
+    If MIRLowerExprNode(ps, ps.ast.nodes(itemsNode).firstChild, module, fnIdx, blkIdx, tempSeed, source, errText) = 0 Then Return 0
+    Dim policy As String = IIf(MIREachUsesSnapshot(ps, stmtIdx) <> 0, "SNAPSHOT", "LIVE")
+    Dim iteratorName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CREATE", iteratorName, 3, source, Chr(34) & "DICT" & Chr(34), Chr(34) & policy & Chr(34)
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "ITERATOR"
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    Dim keyName As String = MIRNextTemp(tempSeed)
+    Dim hasName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_NEXT", keyName, 2, iteratorName, hasName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, hasName, LTrim(Str(endBlock))
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, keyName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then
+        Dim auxName As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_AUX", auxName, 1, iteratorName
+        Dim auxDeclaredType As String
+        If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(stmtIdx).op, auxDeclaredType) <> 0 Then MIRSetLastInstructionMetadata module, fnIdx, blkIdx, auxDeclaredType
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, auxName
+    End If
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then MIRPopLoopContext: Return 0
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Dim closeName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CLOSE", closeName, 1, iteratorName
+    Return 1
+End Function
+
+Private Function MIRLowerDictEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim dictVarName As String
+    If MIREachSingleDictInfo(ps, itemsNode, dictVarName) = 0 Then Return 2
+
+    Dim isForEach As Integer = MIREachUsesSnapshot(ps, stmtIdx)
+    Dim dictBinding As UXBIteratorBinding
+    Dim dictPolicy As String = "LIVE"
+    If isForEach <> 0 Then dictPolicy = "SNAPSHOT"
+    If UXBIteratorBindingConfigure(UXB_ITER_KIND_DICT, "ANY", dictPolicy, dictBinding) = 0 Then
+        errText = "mir: DICT iterator provider does not support " & dictPolicy
+        Return 0
+    End If
+
+    Dim srcHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, srcHandle, 1, dictVarName
+
+    Dim srcLen As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, srcLen, 2, "DICTLEN", srcHandle
+
+    Dim enumHandle As String = srcHandle
+    Dim snapHandle As String = ""
+
+    If isForEach <> 0 Then
+        snapHandle = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapHandle, 1, "DICT_NEW"
+
+        Dim copyIdx As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, copyIdx, 1, "0"
+
+        Dim copyCheckBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim copyDoneBlock As Integer = MIRAllocBlock(module, fnIdx)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(copyCheckBlock))
+        blkIdx = copyCheckBlock
+
+        Dim copyCmp As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, copyCmp, 2, copyIdx, srcLen
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, copyCmp, LTrim(Str(copyDoneBlock))
+
+        Dim copyKey As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copyKey, 3, "DICTKEYAT", srcHandle, copyIdx
+        Dim copyVal As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copyVal, 3, "DICTVALUEAT", srcHandle, copyIdx
+        Dim copySetResult As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copySetResult, 4, "DICTSET", snapHandle, copyKey, copyVal
+
+        Dim copyOne As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, copyOne, 1, "1"
+        Dim copyInc As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, copyInc, 2, copyIdx, copyOne
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, copyIdx, 1, copyInc
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(copyCheckBlock))
+
+        blkIdx = copyDoneBlock
+        enumHandle = snapHandle
+    End If
+
+    Dim mainIdx As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, mainIdx, 1, "0"
+
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+
+    Dim mainCmp As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, mainCmp, 2, mainIdx, srcLen
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, mainCmp, LTrim(Str(endBlock))
+    Dim keyVal As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, keyVal, 3, "DICTKEYAT", enumHandle, mainIdx
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, keyVal
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then
+        Dim valVal As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, valVal, 3, "DICTVALUEAT", enumHandle, mainIdx
+        ' DICTVALUEAT is dynamically kinded -- see the identical comment in
+        ' MIRLowerListEachLoop above.
+        Dim valDeclaredType As String
+        If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(stmtIdx).op, valDeclaredType) <> 0 Then
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, valDeclaredType
+        End If
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, valVal
+    End If
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+
+    blkIdx = bodyBlock
+    Dim cleanupHandle As String = ""
+    If isForEach <> 0 Then cleanupHandle = snapHandle
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock, cleanupHandle, "DICTCLEAR"
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then
+            MIRPopLoopContext
+            Return 0
+        End If
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim mainOne As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, mainOne, 1, "1"
+    Dim mainInc As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, mainInc, 2, mainIdx, mainOne
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, mainIdx, 1, mainInc
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    If isForEach <> 0 Then
+        Dim snapshotDrop As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapshotDrop, 2, "DICTCLEAR", snapHandle
+    End If
+    Return 1
+End Function
+
+' Returns 1 when itemsNode is a single IDENT declared AS SET.
+Function MIREachSingleSetInfo(ByRef ps As ParseState, ByVal itemsNode As Integer, ByRef nameOut As String) As Integer
+    nameOut = ""
+    If itemsNode < 0 Or itemsNode >= ps.ast.count Then Return 0
+    Dim first As Integer = ps.ast.nodes(itemsNode).firstChild
+    If first = -1 OrElse ps.ast.nodes(first).nextSibling <> -1 Then Return 0
+    Dim k As String = UCase(Trim(ps.ast.nodes(first).kind))
+    If k <> "IDENT" And k <> "IDENTIFIER" And k <> "VAR" And k <> "VAR_REF" Then Return 0
+    Dim declaredType As String
+    If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(first).value, declaredType) = 0 Then Return 0
+    If UCase(Trim(declaredType)) <> "SET" Then Return 0
+    nameOut = ps.ast.nodes(first).value
+    Return 1
+End Function
+
+' Lowers "FOR EACH member[, idx] IN setVar" / "DO EACH member[, idx] IN setVar"
+' into real canonical-MIR SETLEN/SETMEMBERAT calls. Single loop variable binds
+' the member (string); optional second binds the ordinal index -- same
+' (item, ordinal index) pairing as LIST, not (key,value) like DICT, matching
+' ExecRunSingleCollectionEachLoop's SET case. Same snapshot-vs-live discipline
+' as the LIST/DICT loops: FOR EACH copies every member into a fresh SET_NEW
+' snapshot (via SETADD) before the loop body runs; DO EACH reads SETMEMBERAT
+' live against the original handle.
+Declare Function MIRLowerSetEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+Declare Function MIRLowerSetEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+
+Function MIRLowerSetEachLoop(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim canonicalResult As Integer
+    canonicalResult = MIRLowerSetEachLoopCanonical(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+    If canonicalResult <> 2 Then Return canonicalResult
+    Return MIRLowerSetEachLoopLegacy(ps, stmtIdx, itemsNode, bodyNode, module, fnIdx, blkIdx, tempSeed, errText)
+End Function
+
+' K8/K11: SET EACH uses the canonical iterator ABI. The optional ordinal form
+' is carried by the shared auxiliary value lane as a zero-based index.
+Private Function MIRLowerSetEachLoopCanonical(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim setVarName As String
+    If MIREachSingleSetInfo(ps, itemsNode, setVarName) = 0 Then Return 2
+    Dim memberDeclaredType As String
+    If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(stmtIdx).value, memberDeclaredType) = 0 Then Return 2
+    memberDeclaredType = UCase(Trim(memberDeclaredType))
+    If Left(memberDeclaredType, 5) = "TYPE_" Then memberDeclaredType = Mid(memberDeclaredType, 6)
+    If memberDeclaredType <> "STRING" And memberDeclaredType <> "WSTRING" Then Return 2
+    Dim source As String
+    If MIRLowerExprNode(ps, ps.ast.nodes(itemsNode).firstChild, module, fnIdx, blkIdx, tempSeed, source, errText) = 0 Then Return 0
+    Dim policy As String = IIf(MIREachUsesSnapshot(ps, stmtIdx) <> 0, "SNAPSHOT", "LIVE")
+    Dim iteratorName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CREATE", iteratorName, 3, source, Chr(34) & "SET" & Chr(34), Chr(34) & policy & Chr(34)
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "ITERATOR"
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+    Dim itemName As String = MIRNextTemp(tempSeed)
+    Dim hasName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_NEXT", itemName, 2, iteratorName, hasName
+    MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "STRING"
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, hasName, LTrim(Str(endBlock))
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, itemName
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then
+        Dim ordinalName As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_AUX", ordinalName, 1, iteratorName
+        MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "I32"
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, ordinalName
+    End If
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+    blkIdx = bodyBlock
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then MIRPopLoopContext: Return 0
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    Dim closeName As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CLOSE", closeName, 1, iteratorName
+    Return 1
+End Function
+
+Private Function MIRLowerSetEachLoopLegacy(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByVal itemsNode As Integer, ByVal bodyNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef errText As String) As Integer
+    Dim setVarName As String
+    If MIREachSingleSetInfo(ps, itemsNode, setVarName) = 0 Then Return 2
+
+    Dim isForEach As Integer = MIREachUsesSnapshot(ps, stmtIdx)
+    Dim setBinding As UXBIteratorBinding
+    Dim setPolicy As String = "LIVE"
+    If isForEach <> 0 Then setPolicy = "SNAPSHOT"
+    If UXBIteratorBindingConfigure(UXB_ITER_KIND_SET, "STRING", setPolicy, setBinding) = 0 Then
+        errText = "mir: SET iterator provider does not support " & setPolicy
+        Return 0
+    End If
+
+    Dim srcHandle As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, srcHandle, 1, setVarName
+
+    Dim srcLen As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, srcLen, 2, "SETLEN", srcHandle
+
+    Dim enumHandle As String = srcHandle
+    Dim snapHandle As String = ""
+
+    If isForEach <> 0 Then
+        snapHandle = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapHandle, 1, "SET_NEW"
+
+        Dim copyIdx As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, copyIdx, 1, "0"
+
+        Dim copyCheckBlock As Integer = MIRAllocBlock(module, fnIdx)
+        Dim copyDoneBlock As Integer = MIRAllocBlock(module, fnIdx)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(copyCheckBlock))
+        blkIdx = copyCheckBlock
+
+        Dim copyCmp As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, copyCmp, 2, copyIdx, srcLen
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, copyCmp, LTrim(Str(copyDoneBlock))
+
+        Dim copyMember As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copyMember, 3, "SETMEMBERAT", srcHandle, copyIdx
+        Dim copyAddResult As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, copyAddResult, 3, "SETADD", snapHandle, copyMember
+
+        Dim copyOne As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, copyOne, 1, "1"
+        Dim copyInc As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, copyInc, 2, copyIdx, copyOne
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, copyIdx, 1, copyInc
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(copyCheckBlock))
+
+        blkIdx = copyDoneBlock
+        enumHandle = snapHandle
+    End If
+
+    Dim mainIdx As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, mainIdx, 1, "0"
+
+    Dim checkBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim bodyBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim endBlock As Integer = MIRAllocBlock(module, fnIdx)
+    Dim nextBlock As Integer = MIRAllocBlock(module, fnIdx)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    blkIdx = checkBlock
+
+    Dim mainCmp As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LT, mainCmp, 2, mainIdx, srcLen
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, mainCmp, LTrim(Str(endBlock))
+    Dim memberVal As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, memberVal, 3, "SETMEMBERAT", enumHandle, mainIdx
+    ' A SET member is a STRING. The interpreters convert it when it is stored into a numeric
+    ' variable (their declared-type coercion), native x64 does not: `FOR EACH x IN s` with
+    ' `x AS I32` stored the member's string POINTER into x and printed garbage
+    ' (-1955109992 instead of 7). Make the conversion explicit in the lowering.
+    Dim setLoopVarType As String
+    Dim setStoreValue As String
+    setStoreValue = memberVal
+    setLoopVarType = ""
+    If UXBFindDeclaredTypeForMemoryOperand(ps, ps.ast.nodes(stmtIdx).value, setLoopVarType) <> 0 Then
+        Dim setLoopCanon As String
+        setLoopCanon = UCase(Trim(setLoopVarType))
+        If Left(setLoopCanon, 5) = "TYPE_" Then setLoopCanon = Mid(setLoopCanon, 6)
+        Select Case setLoopCanon
+        Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "INTEGER", "LONG", "LONGINT", "SHORT", "BYTE", "UBYTE", "USHORT", "UINTEGER", "ULONG", "ULONGINT", "SBYTE", "INT", "UINT"
+            Dim setValTemp As String = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, setValTemp, 2, "VAL", memberVal
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "F64"
+            setStoreValue = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, setStoreValue, 2, "CLNG", setValTemp
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, setLoopCanon
+        Case "F32", "F64", "SINGLE", "DOUBLE"
+            setStoreValue = MIRNextTemp(tempSeed)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, setStoreValue, 2, "VAL", memberVal
+            MIRSetLastInstructionMetadata module, fnIdx, blkIdx, "F64"
+        End Select
+    End If
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).value, 1, setStoreValue
+    If Trim(ps.ast.nodes(stmtIdx).op) <> "" Then MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, ps.ast.nodes(stmtIdx).op, 1, mainIdx
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(bodyBlock))
+
+    blkIdx = bodyBlock
+    Dim cleanupHandle As String = ""
+    If isForEach <> 0 Then cleanupHandle = snapHandle
+    MIRPushLoopContext IIf(UCase(ps.ast.nodes(stmtIdx).kind) = "FOR_EACH_STMT", "FOR", "DO"), endBlock, nextBlock, cleanupHandle, "SETCLEAR"
+    Dim bodyStmt As Integer = ps.ast.nodes(bodyNode).firstChild
+    Do While bodyStmt <> -1
+        If MIRLowerTopLevelStmt(ps, bodyStmt, module, fnIdx, blkIdx, tempSeed, errText) = 0 Then
+            MIRPopLoopContext
+            Return 0
+        End If
+        bodyStmt = ps.ast.nodes(bodyStmt).nextSibling
+    Loop
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(nextBlock))
+    blkIdx = nextBlock
+    Dim mainOne As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, mainOne, 1, "1"
+    Dim mainInc As String = MIRNextTemp(tempSeed)
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_ADD, mainInc, 2, mainIdx, mainOne
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, mainIdx, 1, mainInc
+    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(checkBlock))
+    MIRPopLoopContext
+    blkIdx = endBlock
+    If isForEach <> 0 Then
+        Dim snapshotDrop As String = MIRNextTemp(tempSeed)
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, snapshotDrop, 2, "SETCLEAR", snapHandle
+    End If
+    Return 1
+End Function
+
+#endif

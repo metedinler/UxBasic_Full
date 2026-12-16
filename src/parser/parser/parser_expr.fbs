@@ -1,0 +1,1018 @@
+#include once "../../common/uxb_parse_family.fbs"
+Declare Function ParseExpression(ByRef ps As ParseState) As Integer
+Declare Function ParsePrimary(ByRef ps As ParseState) As Integer
+
+Private Function IsKeywordOp(ByRef tk As Token, ByRef opText As String) As Integer
+    Return tk.kind = "KEYWORD" And UCase(tk.lexeme) = UCase(opText)
+End Function
+
+Private Function IsAssignmentOp(ByRef tk As Token) As Integer
+    If tk.kind <> "OP" Then Return 0
+
+    Select Case tk.lexeme
+    Case "+=", "-=", "*=", "/=", "\=", "%=", "&=", "|=", "^=", "<<=", ">>=", "**=", "ROL=", "ROR=", "=+", "=-"
+        Return 1
+    End Select
+
+    Return 0
+End Function
+
+Private Function ParseNewPrimary(ByRef ps As ParseState, ByRef newTok As Token) As Integer
+    If IsKw(ps, "NEW") = 0 Then
+        ps.lastError = "NEW expected"
+        Return -1
+    End If
+    AdvanceTok ps
+
+    Dim typeTok As Token
+    typeTok = CurToken(ps)
+    If typeTok.kind <> "IDENT" And typeTok.kind <> "KEYWORD" Then
+        ps.lastError = "NEW: class type name expected"
+        Return -1
+    End If
+    AdvanceTok ps
+
+    Dim classTypeName As String
+    classTypeName = typeTok.lexeme
+
+    Dim newNode As Integer
+    newNode = MakeNodeFromToken(ps, "NEW_EXPR", classTypeName, "", newTok)
+
+    If MatchOp(ps, "(") Then
+        If MatchOp(ps, ")") = 0 Then
+            Do
+                Dim argExpr As Integer
+                argExpr = ParseExpression(ps)
+                If argExpr = -1 Then Return -1
+                ASTAddChild ps.ast, newNode, argExpr
+                If MatchOp(ps, ",") = 0 Then Exit Do
+            Loop
+
+            If MatchOp(ps, ")") = 0 Then
+                ps.lastError = "NEW: missing )"
+                Return -1
+            End If
+        End If
+    End If
+
+    Return newNode
+End Function
+
+' S-030: SPAWN <gorevCagrisi> — THREAD/PARALEL gorevini ESZAMANSIZ baslatir ve
+' bir TASK tutamaci doner (bugunku senkron TRIGGER'in aksine). Hedef, dugum/metot
+' cagrisi degil, adiyla cagrilan duz bir THREAD/PARALEL rutini olmalidir.
+Private Function ParseSpawnPrimary(ByRef ps As ParseState, ByRef spawnTok As Token) As Integer
+    If IsKw(ps, "SPAWN") = 0 Then
+        ps.lastError = "SPAWN expected"
+        Return -1
+    End If
+    AdvanceTok ps
+
+    Dim callExpr As Integer
+    callExpr = ParsePrimary(ps)
+    If callExpr = -1 Then Return -1
+
+    If UCase(Trim(ps.ast.nodes(callExpr).kind)) <> "CALL_EXPR" Then
+        ps.lastError = "SPAWN: gorev cagrisi bekleniyor, ornek: SPAWN Worker(x)"
+        Return -1
+    End If
+
+    If ps.ast.nodes(callExpr).left <> AST_NULL Then
+        ps.lastError = "SPAWN: hedef adlandirilmis bir THREAD/PARALEL gorevi olmali; metot/nokta cagrisi olamaz"
+        Return -1
+    End If
+
+    Dim spawnNode As Integer
+    spawnNode = MakeNodeFromToken(ps, "SPAWN_EXPR", ps.ast.nodes(callExpr).value, "", spawnTok)
+    If spawnNode = -1 Then Return -1
+    ASTSetLeft ps.ast, spawnNode, callExpr
+
+    Return spawnNode
+End Function
+
+' TIP-P2b: VALI8..VALF64 cagrisinin parser kurali. Sondaki LAX (tek basina degil) PARSE_MODE dugumu olur;
+' metin disi arguman sayisi 1..3 (metin [, sonuc [, hata kodu]]). Anlam kontrolu semantic_parse_family.fbs'te.
+Private Function ParseFamilyFinishCall(ByRef ps As ParseState, ByVal callNode As Integer) As Integer
+    Dim nameText As String = UCase(Trim(ps.ast.nodes(callNode).value))
+    Dim count As Integer = 0
+    Dim lastChild As Integer = -1
+    Dim ch As Integer = ps.ast.nodes(callNode).firstChild
+    Do While ch <> -1
+        count += 1
+        lastChild = ch
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    If lastChild <> -1 AndAlso count >= 2 Then
+        Dim lastKind As String = UCase(Trim(ps.ast.nodes(lastChild).kind))
+        If (lastKind = "IDENT" Or lastKind = "KEYWORD_REF") AndAlso UCase(Trim(ps.ast.nodes(lastChild).value)) = "LAX" Then
+            ps.ast.nodes(lastChild).kind = "PARSE_MODE"
+            ps.ast.nodes(lastChild).value = "LAX"
+            count -= 1
+        End If
+    End If
+    If count < 1 Or count > 3 Then
+        ps.lastError = nameText & ": expected (text [, result [, errorCode]] [, LAX])"
+        Return 0
+    End If
+    Return 1
+End Function
+
+' R2-D035: ROUND's optional second argument is a contextual mode name.  It is
+' deliberately not a global lexer keyword; normalize only this call position
+' into a string-like mode node so every backend receives the same operand.
+Private Function ParseRoundFinishCall(ByRef ps As ParseState, ByVal callNode As Integer) As Integer
+    Dim count As Integer = 0
+    Dim ch As Integer = ps.ast.nodes(callNode).firstChild
+    Do While ch <> -1
+        count += 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    If count < 1 Or count > 2 Then
+        ps.lastError = "ROUND: expected (number [, EVEN|AWAY|TRUNC|FLOOR|CEIL])"
+        Return 0
+    End If
+    Dim modeNode As Integer = -1
+    If count = 2 Then
+        modeNode = ps.ast.nodes(callNode).firstChild
+        modeNode = ps.ast.nodes(modeNode).nextSibling
+        Dim modeKind As String = UCase(Trim(ps.ast.nodes(modeNode).kind))
+        If modeKind <> "IDENT" And modeKind <> "IDENTIFIER" And modeKind <> "KEYWORD_REF" Then
+            ps.lastError = "ROUND: mode must be EVEN, AWAY, TRUNC, FLOOR or CEIL"
+            Return 0
+        End If
+        Dim modeText As String = UCase(Trim(ps.ast.nodes(modeNode).value))
+        Select Case modeText
+        Case "EVEN", "AWAY", "TRUNC", "FLOOR", "CEIL"
+            Dim modeCode As Integer
+            Select Case modeText
+            Case "EVEN": modeCode = 0
+            Case "AWAY": modeCode = 1
+            Case "TRUNC": modeCode = 2
+            Case "FLOOR": modeCode = 3
+            Case "CEIL": modeCode = 4
+            End Select
+            ps.ast.nodes(modeNode).kind = "NUMBER"
+            ps.ast.nodes(modeNode).op = "ROUND_MODE"
+            ps.ast.nodes(modeNode).value = LTrim(Str(modeCode))
+            ps.ast.nodes(modeNode).typeName = TYPE_I32
+        Case Else
+            ps.lastError = "ROUND: unknown mode " & modeText
+            Return 0
+        End Select
+    End If
+    ' Canonical MIR/target name; source spelling remains ROUND in lexer/docs.
+    If count = 2 Then
+        Select Case ValInt(ps.ast.nodes(modeNode).value)
+        Case 1: ps.ast.nodes(callNode).value = "ROUND_AWAY"
+        Case 2: ps.ast.nodes(callNode).value = "ROUND_TRUNC"
+        Case 3: ps.ast.nodes(callNode).value = "ROUND_FLOOR"
+        Case 4: ps.ast.nodes(callNode).value = "ROUND_CEIL"
+        Case Else: ps.ast.nodes(callNode).value = "ROUND_EVEN"
+        End Select
+    Else
+        ps.ast.nodes(callNode).value = "ROUND_EVEN"
+    End If
+    Return 1
+End Function
+
+Private Function ParseIdentOrKeywordPrimary(ByRef ps As ParseState, ByRef tk As Token) As Integer
+    If tk.kind = "IDENT" Then
+        If IsLegacyInlineName(tk.lexeme) Then
+            ps.lastError = "legacy inline forms are disabled; use INLINE(...)"
+            Return -1
+        End If
+
+        Dim nextTok As Token
+        nextTok = LookToken(ps, 1)
+        If IsDisabledUnderscoreCommand(tk.lexeme, nextTok, ps.trustedGeneratedInput) And nextTok.kind = "OP" And nextTok.lexeme = "(" Then
+            ps.lastError = "underscore commands are disabled"
+            Return -1
+        End If
+    End If
+
+    Dim callName As String
+    callName = tk.lexeme
+    AdvanceTok ps
+
+    If MatchOp(ps, "(") Then
+        ' TIP-P2b/P6: VAL(OF T, text ...) -> VALT(text ...) (VALI8..VALF64 ile ayni dugum).
+        ' Tipsiz VAL(text) kaldirildi (TIP-P6). NAN / INF'in ic VAL'i bu yoldan gecmez (ParsePrimary dogrudan kurar).
+        Dim familyKind As Long = UXBParseFamilyKind(callName)
+        If UCase(callName) = "VAL" Then
+            Dim ofTok As Token
+            ofTok = CurToken(ps)
+            If ofTok.kind <> "IDENT" OrElse UCase(ofTok.lexeme) <> "OF" Then
+                ps.lastError = "VAL(text) kaldirildi; VAL(OF T, text) ya da VALI8..VALU64, VALF32, VALF64 kullanin (TIP-P6)"
+                Return -1
+            End If
+            AdvanceTok ps
+            Dim ofTypeTok As Token
+            ofTypeTok = CurToken(ps)
+            familyKind = UXBParseFamilyKindOfType(ofTypeTok.lexeme)
+            If familyKind = 0 Then
+                ps.lastError = "VAL(OF T, text): T must be I8, U8, I16, U16, I32, U32, I64, U64, F32 or F64"
+                Return -1
+            End If
+            AdvanceTok ps
+            If MatchOp(ps, ",") = 0 Then
+                ps.lastError = "VAL(OF T, text): ',' expected after the type"
+                Return -1
+            End If
+            callName = UXBParseFamilyCallName(familyKind)
+        End If
+        Dim callNode As Integer
+        callNode = MakeNodeFromToken(ps, "CALL_EXPR", callName, "", tk)
+
+        If MatchOp(ps, ")") = 0 Then
+            Do
+                Dim argExpr As Integer
+                argExpr = ParseExpression(ps)
+                If argExpr = -1 Then Return -1
+                ASTAddChild ps.ast, callNode, argExpr
+                If MatchOp(ps, ",") = 0 Then Exit Do
+            Loop
+
+            If MatchOp(ps, ")") = 0 Then
+                ps.lastError = "missing ) in call"
+                Return -1
+            End If
+        End If
+
+        If familyKind <> 0 Then
+            If ParseFamilyFinishCall(ps, callNode) = 0 Then Return -1
+        End If
+
+        If UCase(Trim(callName)) = "ROUND" Then
+            If ParseRoundFinishCall(ps, callNode) = 0 Then Return -1
+        End If
+
+        If UCase(tk.lexeme) = "TIMER" Then
+            If ValidateTimerCall(ps, callNode) = 0 Then Return -1
+        End If
+
+        If UCase(tk.lexeme) = "LOF" Or UCase(tk.lexeme) = "EOF" Then
+            If ValidateFileInfoCall(ps, callNode) = 0 Then Return -1
+        End If
+
+        If ValidateCoreIntrinsicCall(ps, callNode) = 0 Then Return -1
+
+        Return callNode
+    End If
+
+    If tk.kind = "KEYWORD" And (UCase(tk.lexeme) = "RND" Or UCase(tk.lexeme) = "TIMER") Then
+        Return MakeNodeFromToken(ps, "CALL_EXPR", tk.lexeme, "", tk)
+    End If
+
+    If tk.kind = "KEYWORD" Then
+        Return MakeNodeFromToken(ps, "KEYWORD_REF", tk.lexeme, "", tk)
+    End If
+
+    Return MakeNodeFromToken(ps, "IDENT", tk.lexeme, "", tk)
+End Function
+
+Private Function ParseExprLegacyPath(ByRef ps As ParseState, ByVal nodeIdx As Integer) As String
+    ' Dotted-call compatibility name; the receiver remains a real AST node.
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return ""
+
+    Dim k As String
+    k = UCase(Trim(ps.ast.nodes(nodeIdx).kind))
+
+    Select Case k
+    Case "IDENT", "KEYWORD_REF", "CALL_EXPR"
+        Return Trim(ps.ast.nodes(nodeIdx).value)
+
+    Case "FIELD_EXPR", "MEMBER_EXPR"
+        Dim basePath As String
+        Dim memberName As String
+        basePath = ParseExprLegacyPath(ps, ps.ast.nodes(nodeIdx).left)
+        memberName = Trim(ps.ast.nodes(nodeIdx).value)
+
+        If basePath = "" Then Return memberName
+        If memberName = "" Then Return basePath
+        Return basePath & "." & memberName
+    End Select
+
+    Return Trim(ps.ast.nodes(nodeIdx).value)
+End Function
+
+Private Function ParsePostfix(ByRef ps As ParseState) As Integer
+    Dim baseExpr As Integer
+    baseExpr = ParsePrimary(ps)
+    If baseExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+
+        If tk.kind = "OP" And tk.lexeme = "." Then
+            AdvanceTok ps
+
+            Dim memberTok As Token
+            memberTok = CurToken(ps)
+            If memberTok.kind <> "IDENT" And memberTok.kind <> "KEYWORD" Then
+                ps.lastError = "member name expected after ."
+                Return -1
+            End If
+            AdvanceTok ps
+
+            If MatchOp(ps, "(") Then
+                ' TIP-P2b: T.Parse(text ...) -> VALT(text ...), alicisiz (tip adi bir deger degildir).
+                Dim parseFamilyKind As Long = 0
+                If UCase(memberTok.lexeme) = "PARSE" Then
+                    Dim parseBaseKind As String = UCase(Trim(ps.ast.nodes(baseExpr).kind))
+                    If parseBaseKind = "KEYWORD_REF" Or parseBaseKind = "IDENT" Then parseFamilyKind = UXBParseFamilyKindOfType(ps.ast.nodes(baseExpr).value)
+                End If
+                If parseFamilyKind <> 0 Then
+                    Dim familyCall As Integer
+                    familyCall = MakeNodeFromToken(ps, "CALL_EXPR", UXBParseFamilyCallName(parseFamilyKind), "", memberTok)
+                    If familyCall = -1 Then Return -1
+                    If MatchOp(ps, ")") = 0 Then
+                        Do
+                            Dim familyArg As Integer
+                            familyArg = ParseExpression(ps)
+                            If familyArg = -1 Then Return -1
+                            ASTAddChild ps.ast, familyCall, familyArg
+                            If MatchOp(ps, ",") = 0 Then Exit Do
+                        Loop
+                        If MatchOp(ps, ")") = 0 Then
+                            ps.lastError = "missing ) in call"
+                            Return -1
+                        End If
+                    End If
+                    If ParseFamilyFinishCall(ps, familyCall) = 0 Then Return -1
+                    baseExpr = familyCall
+                    Continue Do
+                End If
+                Dim dottedBaseName As String
+                Dim dottedCallName As String
+                dottedBaseName = ParseExprLegacyPath(ps, baseExpr)
+                If dottedBaseName <> "" Then
+                    dottedCallName = dottedBaseName & "." & memberTok.lexeme
+                Else
+                    dottedCallName = memberTok.lexeme
+                End If
+
+                Dim dottedCall As Integer
+                dottedCall = MakeNodeFromToken(ps, "CALL_EXPR", dottedCallName, ".", memberTok)
+                If dottedCall = -1 Then Return -1
+
+                ' RECEIVER_LIST contract: receiver in left, arguments in firstChild.
+                ASTSetLeft ps.ast, dottedCall, baseExpr
+
+                If MatchOp(ps, ")") = 0 Then
+                    Do
+                        Dim argExpr As Integer
+                        argExpr = ParseExpression(ps)
+                        If argExpr = -1 Then Return -1
+                        ASTAddChild ps.ast, dottedCall, argExpr
+                        If MatchOp(ps, ",") = 0 Then Exit Do
+                    Loop
+
+                    If MatchOp(ps, ")") = 0 Then
+                        ps.lastError = "missing ) in call"
+                        Return -1
+                    End If
+                End If
+
+                baseExpr = dottedCall
+            Else
+                Dim fieldNode As Integer
+                fieldNode = MakeNodeFromToken(ps, "FIELD_EXPR", memberTok.lexeme, ".", memberTok)
+                If fieldNode = -1 Then Return -1
+                ASTSetLeft ps.ast, fieldNode, baseExpr
+                baseExpr = fieldNode
+            End If
+        ElseIf tk.kind = "OP" And (tk.lexeme = "++" Or tk.lexeme = "--") Then
+            AdvanceTok ps
+            Dim postNode As Integer
+            postNode = MakeNodeFromToken(ps, "INCDEC_EXPR", "POST", tk.lexeme, tk)
+            ASTSetLeft ps.ast, postNode, baseExpr
+            baseExpr = postNode
+        Else
+            Exit Do
+        End If
+    Loop
+
+    Return baseExpr
+End Function
+
+Private Function ParsePrimary(ByRef ps As ParseState) As Integer
+    Dim tk As Token
+    tk = CurToken(ps)
+
+    ' R2-A3: first collection-literal vertical slice. Keep [] as a CALL_EXPR
+    ' marker so existing AST child traversal and LIST_NEW/LISTADD providers are reused.
+    If tk.kind = "OP" And tk.lexeme = "[" Then
+        AdvanceTok ps
+        Dim literalNode As Integer
+        literalNode = MakeNodeFromToken(ps, "CALL_EXPR", "LIST_LITERAL", "", tk)
+        If literalNode = -1 Then Return -1
+        If MatchOp(ps, "]") = 0 Then
+            Do
+                Dim itemExpr As Integer
+                itemExpr = ParseExpression(ps)
+                If itemExpr = -1 Then Return -1
+                ASTAddChild ps.ast, literalNode, itemExpr
+                If MatchOp(ps, ",") = 0 Then Exit Do
+            Loop
+            If MatchOp(ps, "]") = 0 Then
+                ps.lastError = "missing ] in LIST literal"
+                Return -1
+            End If
+        End If
+        Return literalNode
+    End If
+
+    If tk.kind = "OP" And tk.lexeme = "{" Then
+        AdvanceTok ps
+        Dim collectionNode As Integer
+        collectionNode = MakeNodeFromToken(ps, "CALL_EXPR", "DICT_LITERAL", "", tk)
+        If collectionNode = -1 Then Return -1
+        If MatchOp(ps, "}") = 0 Then
+            Dim firstCollectionExpr As Integer = ParseExpression(ps)
+            If firstCollectionExpr = -1 Then Return -1
+            ASTAddChild ps.ast, collectionNode, firstCollectionExpr
+            If MatchOp(ps, ":") <> 0 Then
+                ps.ast.nodes(collectionNode).value = "DICT_LITERAL"
+                Dim firstDictValue As Integer = ParseExpression(ps)
+                If firstDictValue = -1 Then Return -1
+                ASTAddChild ps.ast, collectionNode, firstDictValue
+                Do
+                    If MatchOp(ps, ",") = 0 Then Exit Do
+                    Dim nextDictKey As Integer = ParseExpression(ps)
+                    If nextDictKey = -1 Or MatchOp(ps, ":") = 0 Then ps.lastError = "DICT literal expects key:value": Return -1
+                    Dim nextDictValue As Integer = ParseExpression(ps)
+                    If nextDictValue = -1 Then Return -1
+                    ASTAddChild ps.ast, collectionNode, nextDictKey
+                    ASTAddChild ps.ast, collectionNode, nextDictValue
+                Loop
+            Else
+                ps.ast.nodes(collectionNode).value = "SET_LITERAL"
+                Do
+                    If MatchOp(ps, ",") = 0 Then Exit Do
+                    Dim nextSetExpr As Integer = ParseExpression(ps)
+                    If nextSetExpr = -1 Then Return -1
+                    ASTAddChild ps.ast, collectionNode, nextSetExpr
+                Loop
+            End If
+            If MatchOp(ps, "}") = 0 Then ps.lastError = "missing } in collection literal": Return -1
+        End If
+        Return collectionNode
+    End If
+
+    If tk.kind = "KEYWORD" And UCase(tk.lexeme) = "NEW" Then
+        Return ParseNewPrimary(ps, tk)
+    End If
+
+    If tk.kind = "KEYWORD" And UCase(tk.lexeme) = "SPAWN" Then
+        Return ParseSpawnPrimary(ps, tk)
+    End If
+
+    If tk.kind = "NUMBER" Then
+        AdvanceTok ps
+        Return MakeNodeFromToken(ps, "NUMBER", tk.lexeme, "", tk)
+    End If
+
+    If tk.kind = "STRING" Then
+        AdvanceTok ps
+        Return MakeNodeFromToken(ps, "STRING", tk.lexeme, "", tk)
+    End If
+
+    If tk.kind = "KEYWORD" Then
+        Dim kw As String
+        kw = UCase(tk.lexeme)
+        If kw = "ZERO" Then kw = "FALSE"
+        If kw = "ONE" Then kw = "TRUE"
+        If kw = "TRUE" Or kw = "FALSE" Then
+            AdvanceTok ps
+            Return MakeNodeFromToken(ps, "BOOLEAN", kw, "", tk)
+        End If
+        ' TIP-P1b (K-A): NAN / INF are unquoted F64 constants. They lower to the one VAL grammar every
+        ' engine already shares (D1: no digit -> NaN; overflow -> +Inf), so no engine needs a new opcode.
+        ' -INF is the ordinary unary minus. The name stays usable after a dot (x.nan) via the lexer rule.
+        If kw = "NAN" Or kw = "INF" Then
+            AdvanceTok ps
+            Dim constCall As Integer
+            constCall = MakeNodeFromToken(ps, "CALL_EXPR", "VAL", "", tk)
+            If constCall = -1 Then Return -1
+            Dim constText As Integer
+            constText = MakeNodeFromToken(ps, "STRING", IIf(kw = "NAN", "", "1e999"), "", tk)
+            If constText = -1 Then Return -1
+            ASTAddChild ps.ast, constCall, constText
+            Return constCall
+        End If
+    End If
+
+    If tk.kind = "IDENT" Or tk.kind = "KEYWORD" Then
+        Return ParseIdentOrKeywordPrimary(ps, tk)
+    End If
+
+    If MatchOp(ps, "(") Then
+        Dim inner As Integer
+        inner = ParseExpression(ps)
+        If inner = -1 Then Return -1
+        If MatchOp(ps, ")") = 0 Then
+            ps.lastError = "missing )"
+            Return -1
+        End If
+        Return inner
+    End If
+
+    ps.lastError = "expression expected"
+    Return -1
+End Function
+
+Private Function ParseUnary(ByRef ps As ParseState) As Integer
+    Dim tk As Token
+    tk = CurToken(ps)
+
+    If tk.kind = "OP" And (tk.lexeme = "++" Or tk.lexeme = "--") Then
+        AdvanceTok ps
+        Dim targetExpr As Integer
+        targetExpr = ParseUnary(ps)
+        If targetExpr = -1 Then Return -1
+
+        Dim preNode As Integer
+        preNode = MakeNodeFromToken(ps, "INCDEC_EXPR", "PRE", tk.lexeme, tk)
+        ps.ast.nodes(preNode).left = targetExpr
+        Return preNode
+    End If
+
+    If (tk.kind = "OP" And (tk.lexeme = "+" Or tk.lexeme = "-" Or tk.lexeme = "@" Or tk.lexeme = "!" Or tk.lexeme = "~")) Or _
+       (tk.kind = "KEYWORD" And UCase(tk.lexeme) = "NOT") Then
+        AdvanceTok ps
+        Dim rightExpr As Integer
+        rightExpr = ParseUnary(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        Dim unaryOp As String
+        unaryOp = tk.lexeme
+        If tk.kind = "OP" Then
+            If tk.lexeme = "!" Then
+                unaryOp = "LNOT"
+            ElseIf tk.lexeme = "~" Then
+                unaryOp = "BNOT"
+            End If
+        ElseIf tk.kind = "KEYWORD" Then
+            unaryOp = UCase(tk.lexeme)
+        End If
+
+        n = MakeNodeFromToken(ps, "UNARY", "", unaryOp, tk)
+        ps.ast.nodes(n).left = rightExpr
+        Return n
+    End If
+
+    Return ParsePostfix(ps)
+End Function
+
+Private Function ParsePower(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseUnary(ps)
+    If leftExpr = -1 Then Return -1
+
+    Dim opTok As Token
+    opTok = CurToken(ps)
+    If opTok.kind = "OP" And opTok.lexeme = "**" Then
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParsePower(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", opTok.lexeme, opTok)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        Return n
+    End If
+
+    Return leftExpr
+End Function
+
+Private Function ParseTerm(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParsePower(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        If tk.kind <> "OP" And IsKeywordOp(tk, "MOD") = 0 Then Exit Do
+        If tk.kind = "OP" Then
+            If tk.lexeme <> "*" And tk.lexeme <> "/" And tk.lexeme <> "\" And tk.lexeme <> "%" Then Exit Do
+        End If
+
+        AdvanceTok ps
+        Dim rightExpr As Integer
+        rightExpr = ParsePower(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        If tk.kind = "KEYWORD" Then
+            n = MakeNodeFromToken(ps, "BINARY", "", UCase(tk.lexeme), tk)
+        Else
+            n = MakeNodeFromToken(ps, "BINARY", "", tk.lexeme, tk)
+        End If
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseAdd(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseTerm(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        If tk.kind <> "OP" Then Exit Do
+        If tk.lexeme <> "+" And tk.lexeme <> "-" Then Exit Do
+
+        AdvanceTok ps
+        Dim rightExpr As Integer
+        rightExpr = ParseTerm(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", tk.lexeme, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseShift(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseAdd(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+
+        Dim isShiftOp As Integer
+        isShiftOp = 0
+        If tk.kind = "OP" And (tk.lexeme = "<<" Or tk.lexeme = ">>") Then
+            isShiftOp = 1
+        End If
+        If IsKeywordOp(tk, "SHL") Or IsKeywordOp(tk, "SHR") Or IsKeywordOp(tk, "ROL") Or IsKeywordOp(tk, "ROR") Then
+            isShiftOp = 1
+        End If
+        If isShiftOp = 0 Then Exit Do
+
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseAdd(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim opText As String
+        If tk.kind = "KEYWORD" Then
+            opText = UCase(tk.lexeme)
+        Else
+            opText = tk.lexeme
+        End If
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", opText, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Function ParseRelation(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseShift(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        If tk.kind <> "OP" Then Exit Do
+        If tk.lexeme <> "=" And tk.lexeme <> "==" And tk.lexeme <> "<>" And tk.lexeme <> "!=" And tk.lexeme <> "<" And tk.lexeme <> ">" And tk.lexeme <> "<=" And tk.lexeme <> ">=" Then Exit Do
+
+        AdvanceTok ps
+        Dim rightExpr As Integer
+        rightExpr = ParseShift(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        Dim relationOp As String
+        relationOp = tk.lexeme
+        If relationOp = "==" Then relationOp = "="
+        If relationOp = "!=" Then relationOp = "<>"
+
+        n = MakeNodeFromToken(ps, "BINARY", "", relationOp, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseBitwiseAnd(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseRelation(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        If tk.kind <> "OP" Or tk.lexeme <> "&" Then Exit Do
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseRelation(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", "&", tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseBitwiseXor(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseBitwiseAnd(ps)
+    If leftExpr = -1 Then Return -1
+
+    ' Keyword XOR belongs to the Logic16 level, below AND and above OR.
+    Do While CurToken(ps).kind = "OP" And CurToken(ps).lexeme = "^"
+        Dim tk As Token
+        tk = CurToken(ps)
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseBitwiseAnd(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", "XOR", tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseBitwiseOr(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseBitwiseXor(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do While CurToken(ps).kind = "OP" And CurToken(ps).lexeme = "|"
+        Dim tk As Token
+        tk = CurToken(ps)
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseBitwiseXor(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", "|", tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function Logic16CanonicalOp(ByRef opRaw As String) As String
+    Dim op As String
+    op = UCase(Trim(opRaw))
+    Select Case op
+    Case "NXOR", "EQV", "EQA", "IFF"
+        Return "XNOR"
+    Case "ZERO"
+        Return "FALSE"
+    Case "ONE"
+        Return "TRUE"
+    Case Else
+        Return op
+    End Select
+End Function
+
+Private Function IsLogicAndFamily(ByRef tk As Token, ByRef opOut As String) As Integer
+    opOut = ""
+    If tk.kind = "OP" And tk.lexeme = "&&" Then opOut = "&&": Return 1
+    If tk.kind <> "KEYWORD" Then Return 0
+    Dim op As String
+    op = Logic16CanonicalOp(tk.lexeme)
+    Select Case op
+    Case "AND", "ANDALSO", "NAND", "NIMP", "NCIMP"
+        opOut = op
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function IsLogicXorFamily(ByRef tk As Token, ByRef opOut As String) As Integer
+    opOut = ""
+    If tk.kind <> "KEYWORD" Then Return 0
+    Dim op As String
+    op = Logic16CanonicalOp(tk.lexeme)
+    Select Case op
+    Case "XOR", "XNOR"
+        opOut = op
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function IsLogicOrFamily(ByRef tk As Token, ByRef opOut As String) As Integer
+    opOut = ""
+    If tk.kind = "OP" And tk.lexeme = "||" Then opOut = "||": Return 1
+    If tk.kind <> "KEYWORD" Then Return 0
+    Dim op As String
+    op = Logic16CanonicalOp(tk.lexeme)
+    Select Case op
+    Case "OR", "ORELSE", "NOR", "IMP", "CIMP", "IDA", "IDB", "NOTA", "NOTB"
+        opOut = op
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function ParseLogicalAnd(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseBitwiseOr(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim opText As String
+        If IsLogicAndFamily(CurToken(ps), opText) = 0 Then Exit Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseBitwiseOr(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", opText, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseLogicalXor(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseLogicalAnd(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim opText As String
+        If IsLogicXorFamily(CurToken(ps), opText) = 0 Then Exit Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseLogicalAnd(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", opText, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseLogicalOr(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseLogicalXor(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim opText As String
+        If IsLogicOrFamily(CurToken(ps), opText) = 0 Then Exit Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseLogicalXor(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", opText, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParsePipeExpression(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseLogicalOr(ps)
+    If leftExpr = -1 Then Return -1
+
+    Do
+        Dim tk As Token
+        tk = CurToken(ps)
+        If tk.kind <> "OP" Or tk.lexeme <> "|>" Then Exit Do
+
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseLogicalOr(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", "|>", tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        leftExpr = n
+    Loop
+
+    Return leftExpr
+End Function
+
+Private Function ParseTernaryExpression(ByRef ps As ParseState) As Integer
+    Dim condExpr As Integer
+    condExpr = ParsePipeExpression(ps)
+    If condExpr = -1 Then Return -1
+
+    Dim qTok As Token
+    qTok = CurToken(ps)
+    If qTok.kind = "OP" And qTok.lexeme = "?" Then
+        AdvanceTok ps
+
+        Dim trueExpr As Integer
+        trueExpr = ParseExpression(ps)
+        If trueExpr = -1 Then Return -1
+
+        If MatchOp(ps, ":") = 0 Then
+            ps.lastError = "missing : in ternary expression"
+            Return -1
+        End If
+
+        Dim falseExpr As Integer
+        falseExpr = ParseTernaryExpression(ps)
+        If falseExpr = -1 Then Return -1
+
+        Dim ternaryNode As Integer
+        ternaryNode = MakeNodeFromToken(ps, "TERNARY_EXPR", "", "?:", qTok)
+        ps.ast.nodes(ternaryNode).left = condExpr
+        ps.ast.nodes(ternaryNode).right = falseExpr
+        ASTAddChild ps.ast, ternaryNode, trueExpr
+        Return ternaryNode
+    End If
+
+    Return condExpr
+End Function
+
+Private Function ParseAssignment(ByRef ps As ParseState) As Integer
+    Dim leftExpr As Integer
+    leftExpr = ParseTernaryExpression(ps)
+    If leftExpr = -1 Then Return -1
+
+    If IsAssignmentOp(CurToken(ps)) Then
+        Dim tk As Token
+        tk = CurToken(ps)
+        AdvanceTok ps
+
+        Dim rightExpr As Integer
+        rightExpr = ParseAssignment(ps)
+        If rightExpr = -1 Then Return -1
+
+        Dim n As Integer
+        n = MakeNodeFromToken(ps, "BINARY", "", tk.lexeme, tk)
+        ps.ast.nodes(n).left = leftExpr
+        ps.ast.nodes(n).right = rightExpr
+        Return n
+    End If
+
+    Return leftExpr
+End Function
+
+Private Function ParseExpression(ByRef ps As ParseState) As Integer
+    Return ParseAssignment(ps)
+End Function

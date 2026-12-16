@@ -1,0 +1,439 @@
+#ifndef UXB_PREPROCESS_META_MODEL_FBS
+#define UXB_PREPROCESS_META_MODEL_FBS
+#include once "../common/source_origin_map.fbs"
+#include once "../common/string_builder.fbs"
+
+' ADIM33: Pre-lexer meta artifact model.
+' This file is intentionally independent from parser/AST/MIR.
+' %% commands are compile-time preprocessor commands and must not leak to parser.
+
+Type MetaBlock
+    target As String        ' JS / WAT / HTML / CSS / JSON / MD / MANIFEST
+    section As String       ' HEAD / BODY / RUNTIME / IMPORTS / MAIN_PRE / RAW / DEFAULT
+    outFile As String       ' optional artifact file name
+    content As String
+    sourceFile As String
+    startLine As Integer
+    endLine As Integer
+    sourceTag As String     ' %%SOURCE_MAP tag that was current when the block was captured
+End Type
+
+' %%TEMPLATE_BEGIN / %%TEMPLATE file: reusable text with {{NAME}} placeholders, expanded by %%TEMPLATE_USE.
+Type MetaTemplate
+    nameText As String
+    bodyText As String
+End Type
+
+' %%DEPRECATED "old", "new": every use of old in the expanded program is reported.
+Type MetaDeprecated
+    oldName As String
+    newName As String
+End Type
+
+Type MetaAsset
+    assetKind As String     ' FILE / IMAGE / AUDIO / JS / CSS / MD
+    sourcePath As String
+    targetPath As String
+    aliasName As String
+    required As Integer
+    ' filled when the package is written (UXBPkgMaterialize)
+    status As String        ' "" (not written yet) / COPIED / MISSING
+    finalPath As String     ' path of the copy below the browser folder (differs from targetPath when fingerprinted)
+    hashHex As String
+    copiedBytes As LongInt
+End Type
+
+Type MetaWatImport
+    moduleName As String
+    importName As String
+    aliasName As String
+    signatureText As String
+    hasHostBinding As Integer
+End Type
+
+Type MetaManifestEntry
+    keyText As String
+    valueText As String
+End Type
+
+Type MetaKeyValueEntry
+    keyText As String
+    valueText As String
+End Type
+
+Type PreprocessResult
+    expandedSource As String
+    origins As UXBSourceOriginMap
+
+    blocks(0 To 2047) As MetaBlock
+    blockCount As Integer
+
+    assets(0 To 1023) As MetaAsset
+    assetCount As Integer
+
+    watImports(0 To 512) As MetaWatImport
+    watImportCount As Integer
+
+    manifest(0 To 1023) As MetaManifestEntry
+    manifestCount As Integer
+
+    sourceMap(0 To 1023) As MetaKeyValueEntry
+    sourceMapCount As Integer
+
+    jsonEntries(0 To 1023) As MetaKeyValueEntry
+    jsonEntryCount As Integer
+
+    locks(0 To 1023) As MetaKeyValueEntry
+    lockCount As Integer
+
+    profiles(0 To 1023) As MetaKeyValueEntry
+    profileCount As Integer
+
+    configFiles(0 To 1023) As MetaKeyValueEntry
+    configFileCount As Integer
+
+    diagnostics(0 To 1023) As String
+    diagnosticCount As Integer
+
+    templates(0 To 127) As MetaTemplate
+    templateCount As Integer
+
+    deprecatedNames(0 To 127) As MetaDeprecated
+    deprecatedCount As Integer
+
+    sectionStack(0 To 15) As String
+    sectionDepth As Integer
+
+    allowRawJs As Integer
+    allowRawWat As Integer
+    safePaths As Integer
+    requireHostBinding As Integer
+    expandLimit As Integer
+
+    targetText As String
+    outDir As String
+    assetRoot As String
+    mainSourcePath As String    ' the program file; relative asset and template paths are looked up beside it
+
+    sourceTag As String        ' %%SOURCE_MAP: tag attached to the blocks that follow
+    minifyJs As Integer         ' %%MINIFY JS|CSS|HTML ON
+    minifyCss As Integer
+    minifyHtml As Integer
+    fingerprintAssets As Integer ' %%FINGERPRINT_ASSETS ON
+    mdSafe As Integer           ' %%MD_SAFE ON: raw HTML inside Markdown is escaped
+    mdCss As String             ' %%MD_CSS: stylesheet linked from rendered Markdown
+    noZeroVars As Integer       ' %%NOZEROVARS ON: native code generators skip local zero-fill
+    secStack As Integer         ' %%SECSTACK ON: native code generators wipe the frame on exit
+End Type
+
+Dim Shared gLastPreprocessResult As PreprocessResult
+
+Private Function UXBPreMetaJsonEscape(ByRef s As String) As String
+    Dim q As String: q = Chr(34)
+    Dim r As String: r = ""
+    Dim i As Integer
+    For i = 1 To Len(s)
+        Dim ch As String: ch = Mid(s, i, 1)
+        Select Case ch
+        Case Chr(34): r &= "\" & q
+        Case "\": r &= "\\"
+        Case Chr(10): r &= "\n"
+        Case Chr(13): r &= "\r"
+        Case Chr(9): r &= "\t"
+        Case Else: r &= ch
+        End Select
+    Next i
+    Return r
+End Function
+
+Sub PreprocessResultInit(ByRef r As PreprocessResult)
+    r.expandedSource = ""
+    UXBOriginInit r.origins
+    r.blockCount = 0
+    r.assetCount = 0
+    r.watImportCount = 0
+    r.manifestCount = 0
+    r.sourceMapCount = 0
+    r.jsonEntryCount = 0
+    r.lockCount = 0
+    r.profileCount = 0
+    r.configFileCount = 0
+    r.diagnosticCount = 0
+    r.allowRawJs = 0
+    r.allowRawWat = 0
+    r.safePaths = 1
+    r.requireHostBinding = 1
+    r.expandLimit = 100000
+    r.targetText = ""
+    r.outDir = ""
+    r.assetRoot = ""
+    r.mainSourcePath = ""
+    r.templateCount = 0
+    r.deprecatedCount = 0
+    r.sectionDepth = 0
+    r.sourceTag = ""
+    r.minifyJs = 0
+    r.minifyCss = 0
+    r.minifyHtml = 0
+    r.fingerprintAssets = 0
+    r.mdSafe = 0
+    r.mdCss = ""
+    r.noZeroVars = 0
+    r.secStack = 0
+End Sub
+
+' Default section for blocks captured inside %%SECTION name ... %%ENDSECTION ("" outside any section).
+Function PreprocessResultCurrentSection(ByRef r As PreprocessResult) As String
+    If r.sectionDepth <= 0 Then Return ""
+    Return r.sectionStack(r.sectionDepth - 1)
+End Function
+
+Function PreprocessResultPushSection(ByRef r As PreprocessResult, ByRef sectionName As String) As Integer
+    If r.sectionDepth > UBound(r.sectionStack) Then Return 0
+    r.sectionStack(r.sectionDepth) = UCase(Trim(sectionName))
+    r.sectionDepth += 1
+    Return 1
+End Function
+
+Function PreprocessResultPopSection(ByRef r As PreprocessResult) As Integer
+    If r.sectionDepth <= 0 Then Return 0
+    r.sectionDepth -= 1
+    Return 1
+End Function
+
+Function PreprocessResultFindTemplate(ByRef r As PreprocessResult, ByRef nameText As String) As Integer
+    Dim key As String = UCase(Trim(nameText))
+    Dim i As Integer
+    For i = 0 To r.templateCount - 1
+        If UCase(r.templates(i).nameText) = key Then Return i
+    Next i
+    Return -1
+End Function
+
+Function PreprocessResultAddTemplate(ByRef r As PreprocessResult, ByRef nameText As String, ByRef bodyText As String) As Integer
+    Dim idx As Integer = PreprocessResultFindTemplate(r, nameText)
+    If idx < 0 Then
+        If r.templateCount > UBound(r.templates) Then Return 0
+        idx = r.templateCount
+        r.templateCount += 1
+    End If
+    r.templates(idx).nameText = Trim(nameText)
+    r.templates(idx).bodyText = bodyText
+    Return 1
+End Function
+
+Function PreprocessResultAddDeprecated(ByRef r As PreprocessResult, ByRef oldName As String, ByRef newName As String) As Integer
+    If r.deprecatedCount > UBound(r.deprecatedNames) Then Return 0
+    r.deprecatedNames(r.deprecatedCount).oldName = Trim(oldName)
+    r.deprecatedNames(r.deprecatedCount).newName = Trim(newName)
+    r.deprecatedCount += 1
+    Return 1
+End Function
+
+Sub PreprocessResultAddDiagnostic(ByRef r As PreprocessResult, ByRef msg As String)
+    If r.diagnosticCount > UBound(r.diagnostics) Then Exit Sub
+    r.diagnostics(r.diagnosticCount) = msg
+    r.diagnosticCount += 1
+End Sub
+
+Sub PreprocessResultAddManifest(ByRef r As PreprocessResult, ByRef keyText As String, ByRef valueText As String)
+    If r.manifestCount > UBound(r.manifest) Then Exit Sub
+    r.manifest(r.manifestCount).keyText = keyText
+    r.manifest(r.manifestCount).valueText = valueText
+    r.manifestCount += 1
+End Sub
+
+Private Sub PreprocessResultAddKeyValue(entries() As MetaKeyValueEntry, ByRef countValue As Integer, ByVal limitValue As Integer, ByRef keyText As String, ByRef valueText As String)
+    If countValue > limitValue Then Exit Sub
+    entries(countValue).keyText = keyText
+    entries(countValue).valueText = valueText
+    countValue += 1
+End Sub
+
+Sub PreprocessResultAddSourceMap(ByRef r As PreprocessResult, ByRef keyText As String, ByRef valueText As String)
+    PreprocessResultAddKeyValue r.sourceMap(), r.sourceMapCount, UBound(r.sourceMap), keyText, valueText
+End Sub
+
+Sub PreprocessResultAddJsonEntry(ByRef r As PreprocessResult, ByRef keyText As String, ByRef valueText As String)
+    PreprocessResultAddKeyValue r.jsonEntries(), r.jsonEntryCount, UBound(r.jsonEntries), keyText, valueText
+End Sub
+
+Sub PreprocessResultAddLock(ByRef r As PreprocessResult, ByRef keyText As String, ByRef valueText As String)
+    PreprocessResultAddKeyValue r.locks(), r.lockCount, UBound(r.locks), keyText, valueText
+End Sub
+
+Sub PreprocessResultAddProfile(ByRef r As PreprocessResult, ByRef keyText As String, ByRef valueText As String)
+    PreprocessResultAddKeyValue r.profiles(), r.profileCount, UBound(r.profiles), keyText, valueText
+End Sub
+
+Sub PreprocessResultAddConfigFile(ByRef r As PreprocessResult, ByRef keyText As String, ByRef valueText As String)
+    PreprocessResultAddKeyValue r.configFiles(), r.configFileCount, UBound(r.configFiles), keyText, valueText
+End Sub
+
+Sub PreprocessResultAddBlock(ByRef r As PreprocessResult, ByRef target As String, ByRef section As String, ByRef outFile As String, ByRef content As String, ByRef sourceFile As String, ByVal startLine As Integer, ByVal endLine As Integer)
+    If r.blockCount > UBound(r.blocks) Then
+        PreprocessResultAddDiagnostic r, "META_BLOCK_LIMIT_EXCEEDED"
+        Exit Sub
+    End If
+    With r.blocks(r.blockCount)
+        .target = UCase(Trim(target))
+        .section = UCase(Trim(section))
+        .outFile = Trim(outFile)
+        .content = content
+        .sourceFile = sourceFile
+        .startLine = startLine
+        .endLine = endLine
+        .sourceTag = r.sourceTag
+    End With
+    r.blockCount += 1
+End Sub
+
+Sub PreprocessResultAddAsset(ByRef r As PreprocessResult, ByRef assetKind As String, ByRef sourcePath As String, ByRef targetPath As String, ByRef aliasName As String, ByVal required As Integer)
+    If r.assetCount > UBound(r.assets) Then
+        PreprocessResultAddDiagnostic r, "META_ASSET_LIMIT_EXCEEDED"
+        Exit Sub
+    End If
+    With r.assets(r.assetCount)
+        .assetKind = UCase(Trim(assetKind))
+        .sourcePath = Trim(sourcePath)
+        .targetPath = Trim(targetPath)
+        .aliasName = Trim(aliasName)
+        .required = required
+        .status = ""
+        .finalPath = ""
+        .hashHex = ""
+        .copiedBytes = 0
+    End With
+    r.assetCount += 1
+End Sub
+
+Sub PreprocessResultAddWatImport(ByRef r As PreprocessResult, ByRef moduleName As String, ByRef importName As String, ByRef aliasName As String, ByRef signatureText As String, ByVal hasHostBinding As Integer)
+    If r.watImportCount > UBound(r.watImports) Then
+        PreprocessResultAddDiagnostic r, "META_WAT_IMPORT_LIMIT_EXCEEDED"
+        Exit Sub
+    End If
+    With r.watImports(r.watImportCount)
+        .moduleName = Trim(moduleName)
+        .importName = Trim(importName)
+        .aliasName = Trim(aliasName)
+        .signatureText = Trim(signatureText)
+        .hasHostBinding = hasHostBinding
+    End With
+    r.watImportCount += 1
+End Sub
+
+Private Function PreprocessKeyValueArrayToJson(ByVal arrayName As String, entries() As MetaKeyValueEntry, ByVal countValue As Integer) As String
+    Dim q As String: q = Chr(34)
+    Dim j As String
+    j = "  " & q & arrayName & q & ": ["
+    Dim i As Integer
+    For i = 0 To countValue - 1
+        If i > 0 Then j &= ","
+        j &= "{" & q & "key" & q & ":" & q & UXBPreMetaJsonEscape(entries(i).keyText) & q
+        j &= "," & q & "value" & q & ":" & q & UXBPreMetaJsonEscape(entries(i).valueText) & q & "}"
+    Next i
+    j &= "]"
+    Return j
+End Function
+
+Function PreprocessResultToJson(ByRef r As PreprocessResult) As String
+    Dim q As String: q = Chr(34)
+    Dim j As String: j = "{" & Chr(10)
+    j &= "  " & q & "schema" & q & ": " & q & "uxb.preprocess.result.v1" & q & "," & Chr(10)
+    j &= "  " & q & "target" & q & ": " & q & UXBPreMetaJsonEscape(r.targetText) & q & "," & Chr(10)
+    j &= "  " & q & "outDir" & q & ": " & q & UXBPreMetaJsonEscape(r.outDir) & q & "," & Chr(10)
+    j &= "  " & q & "assetRoot" & q & ": " & q & UXBPreMetaJsonEscape(r.assetRoot) & q & "," & Chr(10)
+    j &= "  " & q & "blockCount" & q & ": " & LTrim(Str(r.blockCount)) & "," & Chr(10)
+    j &= "  " & q & "assetCount" & q & ": " & LTrim(Str(r.assetCount)) & "," & Chr(10)
+    j &= "  " & q & "watImportCount" & q & ": " & LTrim(Str(r.watImportCount)) & "," & Chr(10)
+    j &= "  " & q & "manifestCount" & q & ": " & LTrim(Str(r.manifestCount)) & "," & Chr(10)
+    j &= "  " & q & "sourceMapCount" & q & ": " & LTrim(Str(r.sourceMapCount)) & "," & Chr(10)
+    Dim originJson As UXBStrBuf
+    UXBStrBufInit originJson
+    UXBStrBufAdd originJson, "  " & q & "sourceOrigins" & q & ": ["
+    For originIndex As Integer = 0 To r.origins.count - 1
+        If originIndex > 0 Then UXBStrBufAdd originJson, ","
+        With r.origins.spans(originIndex)
+            Dim rowText As String = "{" & q & "start" & q & ":" & LTrim(Str(.expandedStart))
+            rowText &= "," & q & "length" & q & ":" & LTrim(Str(.expandedLength))
+            rowText &= "," & q & "file" & q & ":" & q & UXBPreMetaJsonEscape(.sourceFile) & q
+            rowText &= "," & q & "line" & q & ":" & LTrim(Str(.sourceLine))
+            rowText &= "," & q & "column" & q & ":" & LTrim(Str(.sourceColumn))
+            rowText &= "," & q & "offset" & q & ":" & LTrim(Str(.sourceOffset))
+            rowText &= "," & q & "generated" & q & ":" & LTrim(Str(.generated)) & "}"
+            UXBStrBufAdd originJson, rowText
+        End With
+    Next originIndex
+    UXBStrBufAdd originJson, "]," & Chr(10)
+    j &= UXBStrBufText(originJson)
+    j &= "  " & q & "jsonEntryCount" & q & ": " & LTrim(Str(r.jsonEntryCount)) & "," & Chr(10)
+    j &= "  " & q & "lockCount" & q & ": " & LTrim(Str(r.lockCount)) & "," & Chr(10)
+    j &= "  " & q & "profileCount" & q & ": " & LTrim(Str(r.profileCount)) & "," & Chr(10)
+    j &= "  " & q & "configFileCount" & q & ": " & LTrim(Str(r.configFileCount)) & "," & Chr(10)
+    j &= "  " & q & "templateCount" & q & ": " & LTrim(Str(r.templateCount)) & "," & Chr(10)
+    j &= "  " & q & "deprecatedCount" & q & ": " & LTrim(Str(r.deprecatedCount)) & "," & Chr(10)
+    j &= "  " & q & "expandLimit" & q & ": " & LTrim(Str(r.expandLimit)) & "," & Chr(10)
+    j &= "  " & q & "diagnosticCount" & q & ": " & LTrim(Str(r.diagnosticCount)) & "," & Chr(10)
+
+    j &= "  " & q & "blocks" & q & ": [" & Chr(10)
+    Dim i As Integer
+    For i = 0 To r.blockCount - 1
+        If i > 0 Then j &= "," & Chr(10)
+        j &= "    {" & q & "target" & q & ":" & q & UXBPreMetaJsonEscape(r.blocks(i).target) & q
+        j &= "," & q & "section" & q & ":" & q & UXBPreMetaJsonEscape(r.blocks(i).section) & q
+        j &= "," & q & "outFile" & q & ":" & q & UXBPreMetaJsonEscape(r.blocks(i).outFile) & q
+        j &= "," & q & "source" & q & ":" & q & UXBPreMetaJsonEscape(r.blocks(i).sourceFile) & q
+        j &= "," & q & "startLine" & q & ":" & LTrim(Str(r.blocks(i).startLine))
+        j &= "," & q & "endLine" & q & ":" & LTrim(Str(r.blocks(i).endLine))
+        j &= "," & q & "sourceTag" & q & ":" & q & UXBPreMetaJsonEscape(r.blocks(i).sourceTag) & q & "}"
+    Next i
+    j &= Chr(10) & "  ]," & Chr(10)
+
+    j &= "  " & q & "assets" & q & ": [" & Chr(10)
+    For i = 0 To r.assetCount - 1
+        If i > 0 Then j &= "," & Chr(10)
+        j &= "    {" & q & "kind" & q & ":" & q & UXBPreMetaJsonEscape(r.assets(i).assetKind) & q
+        j &= "," & q & "source" & q & ":" & q & UXBPreMetaJsonEscape(r.assets(i).sourcePath) & q
+        j &= "," & q & "target" & q & ":" & q & UXBPreMetaJsonEscape(r.assets(i).targetPath) & q
+        j &= "," & q & "alias" & q & ":" & q & UXBPreMetaJsonEscape(r.assets(i).aliasName) & q
+        j &= "," & q & "required" & q & ":" & LTrim(Str(r.assets(i).required)) & "}"
+    Next i
+    j &= Chr(10) & "  ]," & Chr(10)
+
+    j &= "  " & q & "watImports" & q & ": [" & Chr(10)
+    For i = 0 To r.watImportCount - 1
+        If i > 0 Then j &= "," & Chr(10)
+        j &= "    {" & q & "module" & q & ":" & q & UXBPreMetaJsonEscape(r.watImports(i).moduleName) & q
+        j &= "," & q & "import" & q & ":" & q & UXBPreMetaJsonEscape(r.watImports(i).importName) & q
+        j &= "," & q & "alias" & q & ":" & q & UXBPreMetaJsonEscape(r.watImports(i).aliasName) & q
+        j &= "," & q & "signature" & q & ":" & q & UXBPreMetaJsonEscape(r.watImports(i).signatureText) & q
+        j &= "," & q & "hasHostBinding" & q & ":" & LTrim(Str(r.watImports(i).hasHostBinding)) & "}"
+    Next i
+    j &= Chr(10) & "  ]," & Chr(10)
+
+    j &= PreprocessKeyValueArrayToJson("sourceMap", r.sourceMap(), r.sourceMapCount) & "," & Chr(10)
+    j &= PreprocessKeyValueArrayToJson("jsonEntries", r.jsonEntries(), r.jsonEntryCount) & "," & Chr(10)
+    j &= PreprocessKeyValueArrayToJson("locks", r.locks(), r.lockCount) & "," & Chr(10)
+    j &= PreprocessKeyValueArrayToJson("profiles", r.profiles(), r.profileCount) & "," & Chr(10)
+    j &= PreprocessKeyValueArrayToJson("configFiles", r.configFiles(), r.configFileCount) & "," & Chr(10)
+
+    j &= "  " & q & "diagnostics" & q & ": ["
+    For i = 0 To r.diagnosticCount - 1
+        If i > 0 Then j &= ","
+        j &= q & UXBPreMetaJsonEscape(r.diagnostics(i)) & q
+    Next i
+    j &= "]" & Chr(10)
+    j &= "}" & Chr(10)
+    Return j
+End Function
+
+Sub LexerPreprocessGetLastResult(ByRef outResult As PreprocessResult)
+    outResult = gLastPreprocessResult
+End Sub
+
+' The package writer fills in asset copy results; the backends read them through the shared last result.
+Sub LexerPreprocessSetLastResult(ByRef r As PreprocessResult)
+    gLastPreprocessResult = r
+End Sub
+
+#endif

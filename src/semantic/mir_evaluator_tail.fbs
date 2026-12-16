@@ -1,0 +1,240 @@
+' Split tail orchestrator
+' Extracted tail for mir_evaluator modular split
+
+' True only for a CALL argument that names a real, writable storage location
+' (a plain identifier) rather than a literal or a sub-expression result. Used
+' to decide which BYREF arguments get their final value written back into the
+' caller's variable after the call returns -- mirrors the same "only plain
+' IDENT arguments get BYREF treatment" rule used by the AST interpreter
+' (exec_call_dispatch_helpers.fbs) and the x64 backend (MIRX64IsLikelyVariableToken).
+Private Function MIRIsLikelyVariableArgToken(ByRef tokenText As String) As Integer
+    Dim t As String
+    t = Trim(tokenText)
+    If t = "" Then Return 0
+
+    ' Anything MIRValueFromString recognizes (integer/float literal, quoted
+    ' string, TRUE/FALSE) is a literal, not a writable variable.
+    Dim probe As MIRValue
+    If MIRValueFromString(t, probe) <> 0 Then Return 0
+
+    Dim i As Integer
+    For i = 1 To Len(t)
+        Dim c As Integer
+        c = Asc(Mid(t, i, 1))
+        If c = 95 Then Continue For
+        If c >= 48 And c <= 57 Then Continue For
+        If c >= 65 And c <= 90 Then Continue For
+        If c >= 97 And c <= 122 Then Continue For
+        If c >= 128 Then Continue For ' S-579: UTF-8 Turkish letter of a variable name
+        Return 0
+    Next i
+
+    Return 1
+End Function
+
+Private Function MIRInvokeUserFunction(ByRef state As MIREvaluatorState, ByVal fnIdx As Integer, ByRef ret As MIRValue, ByRef errMsg As String) As Integer
+    Dim fn As MIRFunction
+    If fnIdx < 0 Or fnIdx >= state.module.functionCount Then
+        errMsg = "MIR: CALL function index out of range"
+        Return 0
+    End If
+    fn = state.module.functions(fnIdx)
+
+    Dim argCount As Integer
+    argCount = gMirInstr.operandCount - 1
+    If argCount < 0 Then argCount = 0
+
+    If argCount <> fn.paramVarCount Then
+        errMsg = "MIR: CALL arguman sayisi uyusmuyor " & fn.name & " expected=" & LTrim(Str(fn.paramVarCount)) & " actual=" & LTrim(Str(argCount))
+        Return 0
+    End If
+
+    Dim argValues(Any) As MIRValue
+    If argCount > 0 Then ReDim argValues(argCount - 1)
+
+    ' Non-empty only for a BYREF parameter whose call-site argument is a plain
+    ' variable -- captured here (while the raw operand text is still at hand)
+    ' so the final value can be written back into that caller variable after
+    ' the call returns.
+    Dim callerArgNames(Any) As String
+    If argCount > 0 Then ReDim callerArgNames(argCount - 1)
+
+    Dim i As Integer
+    For i = 0 To argCount - 1
+        If MIRTryGetCallArg(state, i, argValues(i)) = 0 Then
+            Dim rawArgText As String
+            rawArgText = ""
+            If gMirInstr.operandCount >= i + 2 Then rawArgText = gMirInstr.operands(i + 1)
+            errMsg = "MIR: CALL arguman cozumlene medi fn=" & fn.name & " index=" & LTrim(Str(i)) & " raw=" & rawArgText
+            Return 0
+        End If
+        If i < UBound(fn.paramByRef) + 1 AndAlso fn.paramByRef(i) <> 0 AndAlso gMirInstr.operandCount >= i + 2 Then
+            Dim byRefRawArgText As String
+            byRefRawArgText = gMirInstr.operands(i + 1)
+            If MIRIsLikelyVariableArgToken(byRefRawArgText) <> 0 Then callerArgNames(i) = byRefRawArgText
+        End If
+    Next i
+
+    Dim savedFunction As Integer
+    Dim savedBlock As Integer
+    Dim savedInstruction As Integer
+    Dim savedExitRequested As Integer
+    savedFunction = state.currentFunction
+    savedBlock = state.currentBlock
+    savedInstruction = state.currentInstruction
+    savedExitRequested = state.exitRequested
+
+    Dim hadResultVar As Integer
+    Dim oldResultVar As MIRValue
+    hadResultVar = MIRGetVarValue(state, "__result__", oldResultVar)
+
+    Dim zeroValue As MIRValue
+    zeroValue.valueType = "INTEGER"
+    zeroValue.intValue = 0
+    zeroValue.floatValue = 0
+    zeroValue.stringValue = ""
+    zeroValue.arrayId = -1
+    zeroValue.arrayLower = 0
+    zeroValue.arraySize = 0
+    MIRSetVarValue state, "__result__", zeroValue
+
+    Dim hadParam(Any) As Integer
+    Dim oldParam(Any) As MIRValue
+    If fn.paramVarCount > 0 Then
+        ReDim hadParam(fn.paramVarCount - 1)
+        ReDim oldParam(fn.paramVarCount - 1)
+    End If
+
+    For i = 0 To fn.paramVarCount - 1
+        hadParam(i) = MIRGetVarValue(state, fn.paramVars(i), oldParam(i))
+
+        ' Bind the argument as the parameter's DECLARED type, not as whatever
+        ' width the caller happened to produce -- otherwise "value AS I8"
+        ' receiving 255 keeps 255 here while the AST interpreter yields -1.
+        ' A BYREF parameter carries the caller's own storage and must not be
+        ' reshaped on entry; non-scalar types (STRING, arrays, objects) report
+        ' "not applicable" and pass through untouched.
+        Dim boundValue As MIRValue
+        boundValue = argValues(i)
+        If i > UBound(fn.paramByRef) OrElse fn.paramByRef(i) = 0 Then
+            If i <= UBound(fn.paramVarTypes) Then
+                MIRApplyDeclaredScalarType boundValue, fn.paramVarTypes(i)
+            End If
+        End If
+
+        MIRSetVarValue state, fn.paramVars(i), boundValue
+    Next i
+
+    state.currentFunction = fnIdx
+    state.currentBlock = fn.entryBlock
+    state.currentInstruction = 0
+    state.exitRequested = 0
+
+    Dim stepGuard As Integer
+    stepGuard = 0
+
+    Do While state.exitRequested = 0
+        stepGuard += 1
+        If stepGuard > 200000 Then
+            errMsg = "MIR: function execution guard exceeded: " & fn.name
+            Exit Do
+        End If
+
+        If state.currentFunction < 0 Or state.currentFunction >= state.module.functionCount Then
+            errMsg = "MIR: current function index out of range"
+            Exit Do
+        End If
+
+        Dim runFn As MIRFunction
+        runFn = state.module.functions(state.currentFunction)
+        If runFn.blockCount <= 0 Then
+            state.exitRequested = 1
+            Exit Do
+        End If
+
+        If state.currentBlock < 0 Or state.currentBlock >= runFn.blockCount Then
+            errMsg = "MIR: current block index out of range"
+            Exit Do
+        End If
+
+        Dim blk As MIRBasicBlock
+        blk = runFn.blocks(state.currentBlock)
+
+        If state.currentInstruction < 0 Then state.currentInstruction = 0
+        If state.currentInstruction >= blk.instructionCount Then
+            If blk.successorCount > 0 Then
+                state.currentBlock = blk.successors(0)
+                state.currentInstruction = 0
+                Continue Do
+            End If
+            state.exitRequested = 1
+            Exit Do
+        End If
+
+        gMirInstr = blk.instructions(state.currentInstruction)
+        If MIREvaluateInstruction(state, errMsg) = 0 Then Exit Do
+
+        If state.exitRequested = 0 Then
+            state.currentInstruction += 1
+        End If
+    Loop
+
+    Dim callErr As String
+    callErr = errMsg
+
+    If callErr = "" Then
+        If MIRGetVarValue(state, "__result__", ret) = 0 Then
+            If MIRGetVarValue(state, fn.name, ret) = 0 Then
+                ret = zeroValue
+            End If
+        End If
+    End If
+
+    ' Capture each BYREF parameter's final value BEFORE the restore loop below
+    ' overwrites the parameter's slot back to its pre-call value -- this also
+    ' covers the (unusual but possible, since this interpreter uses one flat
+    ' variable table) case where the caller's argument happens to share the
+    ' exact same name as the callee's own parameter.
+    Dim byRefFinalValues(Any) As MIRValue
+    If fn.paramVarCount > 0 Then ReDim byRefFinalValues(fn.paramVarCount - 1)
+    For i = 0 To fn.paramVarCount - 1
+        If i < UBound(fn.paramByRef) + 1 AndAlso fn.paramByRef(i) <> 0 AndAlso Trim(callerArgNames(i)) <> "" Then
+            MIRGetVarValue state, fn.paramVars(i), byRefFinalValues(i)
+        End If
+    Next i
+
+    For i = 0 To fn.paramVarCount - 1
+        If hadParam(i) <> 0 Then
+            MIRSetVarValue state, fn.paramVars(i), oldParam(i)
+        Else
+            MIRSetVarValue state, fn.paramVars(i), zeroValue
+        End If
+    Next i
+
+    For i = 0 To fn.paramVarCount - 1
+        If i < UBound(fn.paramByRef) + 1 AndAlso fn.paramByRef(i) <> 0 AndAlso Trim(callerArgNames(i)) <> "" Then
+            MIRSetVarValue state, callerArgNames(i), byRefFinalValues(i)
+        End If
+    Next i
+
+    If hadResultVar <> 0 Then
+        MIRSetVarValue state, "__result__", oldResultVar
+    Else
+        MIRSetVarValue state, "__result__", zeroValue
+    End If
+
+    state.currentFunction = savedFunction
+    state.currentBlock = savedBlock
+    state.currentInstruction = savedInstruction
+    state.exitRequested = savedExitRequested
+
+    If callErr <> "" Then
+        errMsg = callErr
+        Return 0
+    End If
+
+    Return 1
+End Function
+
+#include once "mir_evaluator_tail_controlflow.fbs"
+#include once "mir_evaluator_tail_rest.fbs"

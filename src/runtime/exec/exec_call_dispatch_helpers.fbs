@@ -1,0 +1,2052 @@
+Private Function ExecSplitMethodCallName(ByRef callNameRaw As String, ByRef ownerOut As String, ByRef methodOut As String) As Integer
+    Dim callName As String
+    callName = Trim(callNameRaw)
+
+    Dim dotPos As Integer
+    dotPos = InStr(callName, ".")
+    If dotPos <= 1 Then Return 0
+
+    ownerOut = Trim(Left(callName, dotPos - 1))
+    methodOut = Trim(Mid(callName, dotPos + 1))
+    If ownerOut = "" Or methodOut = "" Then Return 0
+
+    If InStr(methodOut, ".") > 0 Then Return 0
+    Return 1
+End Function
+
+
+
+' FIX14_CANONICAL_MAGIC_DISPATCH_20260611:
+' Kullanici tanimli sihirli metotlar kaynakta MAGIC HASH, MAGIC CLONE gibi
+' tanimlanir ve AST/routine adinda MAGIC_HASH, MAGIC_CLONE olarak tasinir.
+' Dogal cagri yuzeyi obj.HASH() oldugunda normal HASH metodu once aranir;
+' yoksa MAGIC_HASH fallback'i denenir. Bu $/%/! gibi eski BASIC suffix
+' uyumlulugu degildir; yalniz MAGIC ad sozlesmesidir.
+Private Function ExecMagicFallbackMethodName(ByRef methodNameRaw As String) As String
+    Dim m As String
+    m = UCase(Trim(methodNameRaw))
+    If m = "" Then Return ""
+    If Left(m, 6) = "MAGIC_" Then Return ""
+    If Left(m, 2) = "__" Then
+        Dim d As String
+        d = Mid(m, 3)
+        If d = "" Then Return ""
+        Return "MAGIC_" & d
+    End If
+    Return "MAGIC_" & m
+End Function
+
+Declare Function ExecInferReceiverClassType(ByRef ps As ParseState, ByRef routineNameRaw As String) As String
+ 
+
+
+Private Function ExecGetClassBaseTypeName(ByRef ps As ParseState, ByRef classTypeName As String, ByRef baseTypeOut As String) As Integer
+    baseTypeOut = ""
+
+    Dim classNode As Integer
+    classNode = ExecFindClassDeclNode(ps, classTypeName)
+    If classNode = -1 Then Return 0
+
+    Dim ch As Integer
+    ch = ps.ast.nodes(classNode).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "CLASS_BASE_REF" Then
+            baseTypeOut = UCase(Trim(ps.ast.nodes(ch).value))
+            Return IIf(baseTypeOut <> "", 1, 0)
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    Return 0
+End Function
+
+Private Function ExecFindClassMethodDecl(ByRef ps As ParseState, ByVal classNode As Integer, ByRef methodUpper As String) As Integer
+    If classNode < 0 Or classNode >= ps.ast.count Then Return -1
+
+    Dim requestedUpper As String
+    requestedUpper = UCase(Trim(methodUpper))
+    If requestedUpper = "" Then Return -1
+
+    Dim magicFallback As String
+    magicFallback = ExecMagicFallbackMethodName(requestedUpper)
+
+    Dim magicCandidate As Integer
+    magicCandidate = -1
+
+    Dim ch As Integer
+    ch = ps.ast.nodes(classNode).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "CLASS_METHOD_DECL" Then
+            Dim candidate As String
+            candidate = UCase(Trim(ps.ast.nodes(ch).value))
+            If candidate = requestedUpper Then Return ch
+            If magicCandidate = -1 And magicFallback <> "" Then
+                If candidate = magicFallback Then magicCandidate = ch
+            End If
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    Return magicCandidate
+End Function
+
+Private Function ExecClassMethodHasFlag(ByRef ps As ParseState, ByVal methodNode As Integer, ByRef flagNameRaw As String) As Integer
+    Dim flagUpper As String
+    flagUpper = UCase(Trim(flagNameRaw))
+
+    Dim ch As Integer
+    ch = ps.ast.nodes(methodNode).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "CLASS_METHOD_FLAG" Then
+            If UCase(Trim(ps.ast.nodes(ch).value)) = flagUpper Then Return 1
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    Return 0
+End Function
+
+Private Function ExecClassMethodAccessText(ByRef ps As ParseState, ByVal methodNode As Integer) As String
+    Dim ch As Integer
+    ch = ps.ast.nodes(methodNode).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "CLASS_ACCESS" Then
+            Dim accessText As String
+            accessText = UCase(Trim(ps.ast.nodes(ch).value))
+            If accessText <> "" Then Return accessText
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    ' S-105: a member without a CLASS_ACCESS record is PUBLIC (default access)
+    Return "PUBLIC"
+End Function
+
+Private Function ExecFindNodeNamespaceRec(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByVal targetNode As Integer, ByRef currentNs As String, ByRef nsOut As String) As Integer
+    If nodeIdx = targetNode Then
+        nsOut = currentNs
+        Return 1
+    End If
+
+    Dim childNs As String
+    childNs = currentNs
+    If UCase(ps.ast.nodes(nodeIdx).kind) = "NAMESPACE_STMT" Then
+        childNs = UCase(Trim(ps.ast.nodes(nodeIdx).value))
+    End If
+
+    Dim ch As Integer
+    ch = ps.ast.nodes(nodeIdx).firstChild
+    Do While ch <> -1
+        If ExecFindNodeNamespaceRec(ps, ch, targetNode, childNs, nsOut) <> 0 Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    Return 0
+End Function
+
+Private Function ExecFindNodeNamespace(ByRef ps As ParseState, ByVal targetNode As Integer, ByRef nsOut As String) As Integer
+    nsOut = ""
+    If ps.rootNode = -1 Then Return 0
+    Return ExecFindNodeNamespaceRec(ps, ps.rootNode, targetNode, "", nsOut)
+End Function
+
+Private Function ExecIsNamedRoutineContainer(ByRef ps As ParseState, ByRef containerNameRaw As String) As Integer
+    Dim targetName As String
+    targetName = UCase(Trim(containerNameRaw))
+    If targetName = "" Then Return 0
+
+    Dim i As Integer
+    For i = 0 To ps.ast.count - 1
+        Dim k As String
+        k = UCase(Trim(ps.ast.nodes(i).kind))
+        If k <> "NAMESPACE_STMT" And k <> "MODULE_STMT" Then Continue For
+        If UCase(Trim(ps.ast.nodes(i).value)) = targetName Then Return 1
+    Next i
+    Return 0
+End Function
+
+Private Function ExecClassAllowsFriendCaller(ByRef ps As ParseState, ByVal classNode As Integer, ByRef callerRoutineUpper As String) As Integer
+    If callerRoutineUpper = "" Then Return 0
+
+    Dim ch As Integer
+    ch = ps.ast.nodes(classNode).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "CLASS_FRIEND_STMT" Then
+            Dim item As Integer
+            item = ps.ast.nodes(ch).firstChild
+            Do While item <> -1
+                If UCase(ps.ast.nodes(item).kind) = "FRIEND_ITEM" Then
+                    Dim friendName As String
+                    friendName = UCase(Trim(ps.ast.nodes(item).value))
+                    Dim dotPos As Integer
+                    dotPos = InStr(friendName, ".")
+                    Do While dotPos > 0
+                        friendName = Left(friendName, dotPos - 1) & "_" & Mid(friendName, dotPos + 1)
+                        dotPos = InStr(friendName, ".")
+                    Loop
+                    If friendName <> "" Then
+                        If callerRoutineUpper = friendName Then Return 1
+                        If Left(callerRoutineUpper, Len(friendName) + 1) = friendName & "_" Then Return 1
+                    End If
+                End If
+                item = ps.ast.nodes(item).nextSibling
+            Loop
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    Return 0
+End Function
+
+Private Function ExecIsClassDerivedFrom(ByRef ps As ParseState, ByRef derivedClassRaw As String, ByRef baseClassRaw As String) As Integer
+    Dim derivedClass As String
+    Dim baseClass As String
+    derivedClass = UCase(Trim(derivedClassRaw))
+    baseClass = UCase(Trim(baseClassRaw))
+    If derivedClass = "" Or baseClass = "" Then Return 0
+    If derivedClass = baseClass Then Return 1
+
+    Dim hop As Integer
+    Dim curType As String
+    curType = derivedClass
+    Do While curType <> ""
+        hop += 1
+        If hop > 64 Then Exit Do
+
+        Dim nextBase As String
+        If ExecGetClassBaseTypeName(ps, curType, nextBase) = 0 Then Exit Do
+        If nextBase = "" Then Exit Do
+        If UCase(Trim(nextBase)) = baseClass Then Return 1
+        curType = UCase(Trim(nextBase))
+    Loop
+
+    Return 0
+End Function
+
+Private Function ExecInferCallerClass(ByRef ps As ParseState, ByRef callerRoutineRaw As String) As String
+    Dim callerRoutine As String
+    callerRoutine = UCase(Trim(callerRoutineRaw))
+    If callerRoutine = "" Then Return ""
+
+    Dim sepPos As Integer
+    sepPos = InStr(callerRoutine, "_")
+    If sepPos <= 1 Then Return ""
+
+    Dim className As String
+    className = Left(callerRoutine, sepPos - 1)
+    If ExecFindClassDeclNode(ps, className) = -1 Then Return ""
+    Return className
+End Function
+
+Private Function ExecCanAccessMethod(ByRef ps As ParseState, ByRef es As ExecState, ByVal classNode As Integer, ByRef declaringClass As String, ByVal methodNode As Integer, ByRef errText As String) As Integer
+    Dim accessText As String
+    accessText = ExecClassMethodAccessText(ps, methodNode)
+
+    If accessText = "PUBLIC" Then Return 1
+
+    Dim callerRoutine As String
+    callerRoutine = UCase(Trim(es.runtime.currentRoutineName))
+
+    If callerRoutine <> "" Then
+        If callerRoutine = declaringClass Or Left(callerRoutine, Len(declaringClass) + 1) = declaringClass & "_" Then Return 1
+    End If
+
+    If ExecClassAllowsFriendCaller(ps, classNode, callerRoutine) <> 0 Then Return 1
+
+    If accessText = "PROTECTED" Then
+        Dim callerClass As String
+        callerClass = ExecInferCallerClass(ps, callerRoutine)
+        If callerClass <> "" Then
+            If ExecIsClassDerivedFrom(ps, callerClass, declaringClass) <> 0 Then Return 1
+        End If
+    End If
+
+    If accessText = "RESTRICTED" Then
+        Dim classNs As String
+        Dim callerNs As String
+        classNs = ""
+        callerNs = ""
+        If ExecFindNodeNamespace(ps, classNode, classNs) <> 0 And ExecFindNodeNamespace(ps, es.runtime.currentRoutineNodeIdx, callerNs) <> 0 Then
+            If classNs <> "" And classNs = callerNs Then Return 1
+        End If
+    End If
+
+    errText = "exec: access denied " & declaringClass & "." & UCase(Trim(ps.ast.nodes(methodNode).value)) & " (" & accessText & ")"
+    Return 0
+End Function
+
+Private Function ExecResolveMethodRoutineInHierarchy(ByRef ps As ParseState, ByRef es As ExecState, ByRef startTypeName As String, ByRef methodUpper As String, ByRef routineIdxOut As Integer, ByRef declaringClassOut As String, ByRef methodDeclOut As Integer, ByVal requireVirtualChain As Integer, ByRef errText As String) As Integer
+    Dim curType As String
+    curType = UCase(Trim(startTypeName))
+    Dim inheritedLookup As Integer
+    inheritedLookup = 0
+
+    declaringClassOut = ""
+    methodDeclOut = -1
+
+    Dim hopGuard As Integer
+    Do While curType <> ""
+        hopGuard += 1
+        If hopGuard > 64 Then Exit Do
+
+        Dim classNode As Integer
+        classNode = ExecFindClassDeclNode(ps, curType)
+        If classNode = -1 Then Exit Do
+
+        Dim methodNode As Integer
+        methodNode = ExecFindClassMethodDecl(ps, classNode, methodUpper)
+
+        If methodNode <> -1 Then
+            If inheritedLookup <> 0 And requireVirtualChain <> 0 Then
+                If ExecClassMethodHasFlag(ps, methodNode, "VIRTUAL") = 0 And ExecClassMethodHasFlag(ps, methodNode, "OVERRIDE") = 0 Then
+                    errText = "exec: non-virtual base dispatch blocked " & curType & "." & methodUpper
+                    Return 0
+                End If
+            End If
+
+            Dim resolvedMethodName As String
+            resolvedMethodName = UCase(Trim(ps.ast.nodes(methodNode).value))
+            If resolvedMethodName = "" Then resolvedMethodName = methodUpper
+
+            Dim routineName As String
+            routineName = curType & "_" & resolvedMethodName
+
+            routineIdxOut = ExecRoutineIndexOf(es, routineName)
+            If routineIdxOut = -1 Then
+                errText = "exec: method body missing " & routineName
+                Return 0
+            End If
+
+            declaringClassOut = curType
+            methodDeclOut = methodNode
+            Return 1
+        End If
+
+        Dim nextBase As String
+        If ExecGetClassBaseTypeName(ps, curType, nextBase) = 0 Then Exit Do
+        curType = nextBase
+        inheritedLookup = 1
+    Loop
+
+    routineIdxOut = -1
+    methodDeclOut = -1
+    declaringClassOut = ""
+    Return 0
+End Function
+
+Private Function ExecFindVTableRoutineIdx(ByRef ps As ParseState, ByRef es As ExecState, ByRef classNameRaw As String, ByRef methodUpper As String, ByRef routineIdxOut As Integer) As Integer
+    Dim classUpper As String
+    classUpper = UCase(Trim(classNameRaw))
+    Dim mUpper As String
+    mUpper = UCase(Trim(methodUpper))
+    If classUpper = "" Or mUpper = "" Then
+        routineIdxOut = -1
+        Return 0
+    End If
+
+    Dim lookupNames(0 To 1) As String
+    lookupNames(0) = mUpper
+    lookupNames(1) = ExecMagicFallbackMethodName(mUpper)
+
+    Dim pass As Integer
+    For pass = 0 To 1
+        Dim wanted As String
+        wanted = lookupNames(pass)
+        If wanted = "" Then Continue For
+
+        Dim ci As Integer
+        For ci = 0 To es.runtime.vtableClassCount - 1
+            If es.runtime.vtableClassNames(ci) = classUpper Then
+                Dim start As Integer
+                Dim cnt As Integer
+                start = es.runtime.vtableClassSlotStart(ci)
+                cnt = es.runtime.vtableClassSlotCounts(ci)
+                Dim s As Integer
+                For s = 0 To cnt - 1
+                    Dim eidx As Integer
+                    eidx = start + s
+                    If eidx < 0 Or eidx >= es.runtime.vtableEntryCount Then Continue For
+                    Dim key As String
+                    key = es.runtime.vtableEntryKeys(eidx)
+                    Dim needSuffix As Integer
+                    needSuffix = Len(wanted) + 1
+                    If Len(key) >= needSuffix Then
+                        If Right(key, needSuffix) = "_" & wanted Then
+                            routineIdxOut = es.runtime.vtableEntryRoutineIdx(eidx)
+                            If routineIdxOut = -1 Then Return 0
+                            Return 1
+                        End If
+                    End If
+                Next s
+                Exit For
+            End If
+        Next ci
+    Next pass
+
+    routineIdxOut = -1
+    Return 0
+End Function
+
+Private Function ExecResolveMethodRoutineIndex(ByRef ps As ParseState, ByRef es As ExecState, ByRef ownerName As String, ByRef methodName As String, ByRef routineIdxOut As Integer, ByRef prependReceiverOut As Integer, ByRef receiverAddrOut As Integer, ByRef errText As String) As Integer
+    Dim ownerUpper As String
+    Dim methodUpper As String
+    ownerUpper = UCase(Trim(ownerName))
+    methodUpper = UCase(Trim(methodName))
+
+    Dim routineName As String
+    prependReceiverOut = 0
+    receiverAddrOut = 0
+
+    Dim declaringClass As String
+    Dim methodDecl As Integer
+    Dim classNode As Integer
+    classNode = -1
+
+    If ExecIsNamedRoutineContainer(ps, ownerUpper) <> 0 Then
+        routineName = ownerUpper & "_" & methodUpper
+        routineIdxOut = ExecRoutineIndexOf(es, routineName)
+        If routineIdxOut = -1 Then
+            errText = "exec: namespace routine not found " & routineName
+            Return 0
+        End If
+        Return 1
+    End If
+
+    If ownerUpper = "SUPER" Then
+        Dim callerRoutine As String
+        callerRoutine = UCase(Trim(es.runtime.currentRoutineName))
+        If callerRoutine = "" Then
+            errText = "exec: SUPER used outside method context"
+            Return 0
+        End If
+
+        Dim callerClass As String
+        callerClass = ExecInferCallerClass(ps, callerRoutine)
+        If callerClass = "" Then
+            errText = "exec: SUPER caller class resolve failed"
+            Return 0
+        End If
+
+        Dim baseClass As String
+        If ExecGetClassBaseTypeName(ps, callerClass, baseClass) = 0 Or baseClass = "" Then
+            errText = "exec: SUPER base class missing " & callerClass
+            Return 0
+        End If
+
+        Dim thisVarIdx As Integer
+        thisVarIdx = ExecFindVar(es, "THIS")
+        If thisVarIdx = -1 Then
+            errText = "exec: SUPER requires THIS binding"
+            Return 0
+        End If
+
+        prependReceiverOut = 1
+        receiverAddrOut = ExecGetVar(es, "THIS")
+        If receiverAddrOut = 0 Then
+            errText = "exec: SUPER receiver is null"
+            Return 0
+        End If
+
+        ' S-485 / S-487 (P0.2): SUPER.CONSTRUCTOR(args) is the base-class constructor call the front end wrote (semantic_base_ctor.fbs): the
+        ' base class's constructor routine, called on THIS with the hidden receiver like a method.
+        If methodUpper = "CONSTRUCTOR" Then
+            routineIdxOut = ExecRoutineIndexOf(es, UCase(baseClass) & "_CTOR")
+            If routineIdxOut = -1 Then
+                errText = "exec: SUPER base constructor missing " & UCase(baseClass)
+                Return 0
+            End If
+            Return 1
+        End If
+
+        If ExecResolveMethodRoutineInHierarchy(ps, es, baseClass, methodUpper, routineIdxOut, declaringClass, methodDecl, 0, errText) = 0 Then
+            If errText = "" Then errText = "exec: SUPER method missing " & baseClass & "_" & methodUpper
+            Return 0
+        End If
+
+        classNode = ExecFindClassDeclNode(ps, declaringClass)
+        If classNode = -1 Then
+            errText = "exec: class metadata missing " & declaringClass
+            Return 0
+        End If
+
+        If ExecCanAccessMethod(ps, es, classNode, declaringClass, methodDecl, errText) = 0 Then Return 0
+        Return 1
+    End If
+
+    If ExecFindClassDeclNode(ps, ownerUpper) <> -1 Then
+        If ExecResolveMethodRoutineInHierarchy(ps, es, ownerUpper, methodUpper, routineIdxOut, declaringClass, methodDecl, 0, errText) = 0 Then
+            If errText = "" Then errText = "exec: unsupported call " & ownerUpper & "_" & methodUpper
+            Return 0
+        End If
+
+        classNode = ExecFindClassDeclNode(ps, declaringClass)
+        If classNode = -1 Then
+            errText = "exec: class metadata missing " & declaringClass
+            Return 0
+        End If
+
+        If ExecCanAccessMethod(ps, es, classNode, declaringClass, methodDecl, errText) = 0 Then Return 0
+    Else
+        Dim receiverIdx As Integer
+        receiverIdx = ExecFindVar(es, ownerName)
+        If receiverIdx = -1 Then
+            errText = "exec: unknown method receiver " & ownerUpper
+            Return 0
+        End If
+
+        Dim receiverType As String
+        If ExecVarAt(es, receiverIdx).runtimeClassType <> "" Then
+            receiverType = UCase(Trim(ExecVarAt(es, receiverIdx).runtimeClassType))
+        Else
+            receiverType = UCase(Trim(ExecVarAt(es, receiverIdx).declType))
+        End If
+        prependReceiverOut = 1
+        receiverAddrOut = CInt(ExecVarAt(es, receiverIdx).addr)
+        ' Try to resolve runtime class from object header vtable handle (if present)
+        ' S-574 / S-472: a variable declared with a class whose VALUE (the object address) names a destroyed object (header dword zeroed by
+        ' DELETE) is not a live receiver. The VALUE is tested, not .addr: a parameter's .addr is its own slot.
+        Dim deadProbeAddr As UInteger
+        deadProbeAddr = CUInt(ExecValueToInteger(ExecVarAt(es, receiverIdx).value))
+        If deadProbeAddr <> 0 AndAlso ExecFindClassDeclNode(ps, UCase(Trim(ExecVarAt(es, receiverIdx).declType))) <> -1 Then
+            If ExecObjectIsDead(deadProbeAddr) <> 0 Then
+                errText = "exec: method call on a null object reference: " & ownerUpper
+                Return 0
+            End If
+        End If
+        If receiverAddrOut <> 0 Then
+            Dim hval As UInteger
+            hval = CUInt(VMemPeekD(CUInt(receiverAddrOut)))
+            If hval <> 0 Then
+                Dim resolvedClass As String
+                resolvedClass = ""
+                If ExecFindRuntimeVTableClassByHandle(es, hval, resolvedClass) <> 0 And resolvedClass <> "" Then
+                    receiverType = UCase(Trim(resolvedClass))
+                End If
+            End If
+        End If
+
+        If receiverType = "" Or ExecFindClassDeclNode(ps, receiverType) = -1 Then
+            errText = "exec: method receiver is not class instance " & ownerUpper
+            Return 0
+        End If
+
+        ' Try runtime vtable dispatch first (populated at startup)
+        If ExecFindVTableRoutineIdx(ps, es, receiverType, methodUpper, routineIdxOut) <> 0 Then
+            If routineIdxOut = -1 Then
+                errText = "exec: method body missing for vtable entry " & receiverType & "_" & methodUpper
+                Return 0
+            End If
+
+            ' verify accessibility: find declaring class and method node
+            Dim declClass As String
+            declClass = ExecInferReceiverClassType(ps, es.runtime.routineDefs(routineIdxOut).nameText)
+            If declClass = "" Then
+                errText = "exec: vtable entry declares unknown class " & es.runtime.routineDefs(routineIdxOut).nameText
+                Return 0
+            End If
+
+            Dim declNode As Integer
+            declNode = ExecFindClassDeclNode(ps, declClass)
+            If declNode = -1 Then
+                errText = "exec: class metadata missing " & declClass
+                Return 0
+            End If
+
+            Dim methodDeclNode As Integer
+            methodDeclNode = ExecFindClassMethodDecl(ps, declNode, methodUpper)
+            If methodDeclNode = -1 Then
+                errText = "exec: vtable method metadata missing " & declClass & "." & methodUpper
+                Return 0
+            End If
+
+            If ExecCanAccessMethod(ps, es, declNode, declClass, methodDeclNode, errText) = 0 Then Return 0
+
+            Return 1
+        End If
+
+        routineName = receiverType & "_" & methodUpper
+        ' S-037: a method that is NOT in the vtable is non-virtual, so it binds STATICALLY to
+        ' the receiver's DECLARED class -- inherited methods included -- exactly as canonical-MIR,
+        ' native x64 and the legacy backend do. This used to walk from the runtime class with
+        ' requireVirtualChain=1 and refused ("non-virtual base dispatch blocked A.F") every
+        ' inherited non-virtual method: plain inheritance did not work in the AST interpreter.
+        Dim staticBindType As String
+        staticBindType = UCase(Trim(ExecVarAt(es, receiverIdx).declType))
+        If staticBindType = "" Or ExecFindClassDeclNode(ps, staticBindType) = -1 Then staticBindType = receiverType
+        routineName = staticBindType & "_" & methodUpper
+        If ExecResolveMethodRoutineInHierarchy(ps, es, staticBindType, methodUpper, routineIdxOut, declaringClass, methodDecl, 0, errText) = 0 Then
+            If errText = "" Then errText = "exec: unsupported call " & routineName
+            Return 0
+        End If
+
+        classNode = ExecFindClassDeclNode(ps, declaringClass)
+        If classNode = -1 Then
+            errText = "exec: class metadata missing " & declaringClass
+            Return 0
+        End If
+
+        If ExecCanAccessMethod(ps, es, classNode, declaringClass, methodDecl, errText) = 0 Then Return 0
+    End If
+
+    Return 1
+End Function
+
+Private Function ExecRoutineNodeHasReturnType(ByRef ps As ParseState, ByVal routineNodeIdx As Integer) As Integer
+    Dim ch As Integer
+    ch = ps.ast.nodes(routineNodeIdx).firstChild
+    Do While ch <> -1
+        If UCase(ps.ast.nodes(ch).kind) = "RETURN_TYPE" Then Return 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
+Private Function ExecIsRoutineMetadataNode(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    Dim k As String
+    k = UCase(ps.ast.nodes(nodeIdx).kind)
+    Select Case k
+    ' S-600 (2026-10-17): the semantic pass appends a CLASS_METHOD_SLOT child (vtable slot metadata) AFTER the statements of every
+    ' VIRTUAL / OVERRIDE method. A body that falls off its end (a SUB-like virtual method with no RETURN) reached it and stopped with
+    ' "unsupported statement kind CLASS_METHOD_SLOT"; a body that ends in RETURN never got there, which hid the defect.
+    Case "PARAM_DECL", "RETURN_TYPE", "SLOT_HEADER_ARGS", "CLASS_METHOD_FLAG", "CLASS_ACCESS", "CLASS_METHOD_SLOT"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function ExecInferReceiverClassType(ByRef ps As ParseState, ByRef routineNameRaw As String) As String
+    Dim routineName As String
+    routineName = UCase(Trim(routineNameRaw))
+    If routineName = "" Then Return ""
+
+    ' Class names may contain underscores (including TYPE_Box). Splitting at
+    ' the first underscore loses their owner and leaves THIS untyped.
+    Dim bestOwner As String
+    For i As Integer = 0 To ps.ast.count - 1
+        If UCase(Trim(ps.ast.nodes(i).kind)) <> "CLASS_STMT" Then Continue For
+        Dim className As String = UCase(Trim(ps.ast.nodes(i).value))
+        If Len(className) <= Len(bestOwner) Then Continue For
+        If Left(routineName, Len(className) + 1) = className & "_" Then bestOwner = className
+    Next i
+    Return bestOwner
+End Function
+
+' Callee locals are appended, so existing caller/global/BYREF cells retain
+' their indices. Preserve those values once; never resolve them again by name
+' or scan the AST for each cell. Refresh pinned storage before copying it.
+Private Sub ExecRestoreRoutineVars(ByRef es As ExecState, snapshotVars() As ExecVar, ByVal snapshotCount As Integer, ByVal snapshotNextAddr As UInteger)
+    Dim savedCount As Integer = snapshotCount
+    If es.count < savedCount Then savedCount = es.count
+    Dim callerValues(Any) As ExecValue
+    If savedCount > 0 Then ReDim callerValues(savedCount - 1)
+    For i As Integer = 0 To savedCount - 1
+        If ExecVarAt(es, i).pinned <> 0 Then ExecVarPinLoad es, i
+        callerValues(i) = ExecVarAt(es, i).value
+    Next
+    ExecRestoreVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+    For i As Integer = 0 To savedCount - 1
+        ExecVarAt(es, i).value = callerValues(i)
+        If ExecVarAt(es, i).pinned <> 0 Then ExecVarPinStore es, i
+    Next
+End Sub
+
+' S-612 (2026-10-17): does a PARAMETER of this routine have the routine's own name (`METHOD Deger(deger AS I32) AS I32`)? The function-name
+' result variable must not overwrite such a parameter: the parameter wins.
+Private Function ExecRoutineHasParamNamedLikeItself(ByRef ps As ParseState, ByVal routineNodeIdx As Integer) As Integer
+    If routineNodeIdx < 0 Or routineNodeIdx >= ps.ast.count Then Return 0
+    Dim ownName As String
+    ownName = UCase(Trim(ps.ast.nodes(routineNodeIdx).value))
+    If ownName = "" Then Return 0
+    Dim paramChild As Integer
+    paramChild = ps.ast.nodes(routineNodeIdx).firstChild
+    Do While paramChild <> -1
+        If UCase(ps.ast.nodes(paramChild).kind) = "PARAM_DECL" Then
+            If UCase(Trim(ps.ast.nodes(paramChild).value)) = ownName Then Return 1
+        End If
+        paramChild = ps.ast.nodes(paramChild).nextSibling
+    Loop
+    Return 0
+End Function
+
+' Model D: collect calls without executing or resolving a receiver/index.
+' Conditional/faulting/write-barrier expressions stay on their existing path.
+' A call is one unit: its own argument plan executes when that call is invoked.
+Private Function ExecPlanArgumentCalls(ByRef ps As ParseState, ByRef es As ExecState, ByVal n As Integer, calls() As Integer, ByRef callCount As Integer, ByRef hasShared As Integer, ByVal depth As Integer = 0) As Integer
+    If n < 0 Or n >= ps.ast.count Or depth > 256 Then Return 0
+    Dim k As String = UCase(ps.ast.nodes(n).kind)
+    Select Case k
+    Case "NUMBER", "INTEGER", "INT", "INT_LITERAL", "STRING", "STRING_LITERAL"
+        Return 1
+    Case "IDENT", "IDENTIFIER"
+        Dim decl As Integer = StiFindDeclAny(ps, ps.ast.nodes(n).value, n)
+        If UXBTaskIsSyncGlobal(ps.ast.nodes(n).value) <> 0 Then
+            If decl < 0 OrElse UXBTaskEnclosingRoutine(ps, decl) = -1 Then hasShared = 1
+        End If
+        Return 1
+    Case "UNARY"
+        Select Case UCase(ps.ast.nodes(n).op)
+        Case "+", "-", "NOT", "~"
+        Case Else: Return 0
+        End Select
+        Dim operand As Integer = ps.ast.nodes(n).left
+        If operand < 0 Then operand = ps.ast.nodes(n).right
+        Return ExecPlanArgumentCalls(ps, es, operand, calls(), callCount, hasShared, depth + 1)
+    Case "BINARY", "BINARY_EXPR", "BINOP"
+        Select Case UCase(ps.ast.nodes(n).op)
+        Case "+", "-", "*", "AND", "OR", "XOR", "=", "<>", "<", ">", "<=", ">="
+        Case Else: Return 0
+        End Select
+        If ExecPlanArgumentCalls(ps, es, ps.ast.nodes(n).left, calls(), callCount, hasShared, depth + 1) = 0 Then Return 0
+        Return ExecPlanArgumentCalls(ps, es, ps.ast.nodes(n).right, calls(), callCount, hasShared, depth + 1)
+    Case "CALL_EXPR"
+        Dim valueType As String, typeErr As String
+        If ExecStaticExprType(ps, n, valueType, typeErr) = 0 Then Return 0
+        If UXBTaskSyncValueType(valueType) = 0 Then Return 0
+        Dim varIdx As Integer = ExecFindVar(es, ps.ast.nodes(n).value)
+        If varIdx >= 0 AndAlso es.vars(varIdx).isArray <> 0 Then
+            ' Index values are calls too, but reading an element is not a call.
+            Dim decl As Integer = StiFindDeclAny(ps, ps.ast.nodes(n).value, n)
+            If UXBTaskIsSyncGlobal(ps.ast.nodes(n).value) <> 0 Then
+                If decl < 0 OrElse UXBTaskEnclosingRoutine(ps, decl) = -1 Then hasShared = 1
+            End If
+        ElseIf UXBTaskBuiltinCanStayInSync(ps.ast.nodes(n).value) = 0 Then
+            If ps.ast.nodes(n).left >= 0 Then Return 0 ' receiver/property lifetime is the next plan gate
+            Dim routine As Integer = ExecRoutineIndexOf(es, ps.ast.nodes(n).value)
+            If routine < 0 Then Return 0
+            For i As Integer = 0 To callCount - 1
+                If calls(i) = n Then Return 1
+            Next
+            If (callCount Mod 32) = 0 Then
+                If callCount = 0 Then ReDim calls(31) Else ReDim Preserve calls(callCount + 31)
+            End If
+            calls(callCount) = n: callCount += 1
+            Return 1
+        End If
+        Dim arg As Integer = ps.ast.nodes(n).firstChild
+        Do While arg <> -1
+            If ExecPlanArgumentCalls(ps, es, arg, calls(), callCount, hasShared, depth + 1) = 0 Then Return 0
+            arg = ps.ast.nodes(arg).nextSibling
+        Loop
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function ExecCapturePlannedCalls(ByRef ps As ParseState, ByRef es As ExecState, calls() As Integer, ByVal callCount As Integer, ByVal firstSnapshot As Integer, ByRef errText As String) As Integer
+    For i As Integer = 0 To callCount - 1
+        Dim v As ExecValue
+        If ExecFindArgumentSnapshot(es, calls(i), v) <> 0 Then Continue For
+        If ExecEvalExpression(ps, calls(i), es, v, errText) = 0 Then
+            ExecReleaseArgumentSnapshots es, firstSnapshot
+            Return 0
+        End If
+        Dim slot As Integer = es.runtime.argumentSnapshotCount
+        If slot >= es.runtime.argumentSnapshotCap Then
+            Dim newCap As Integer = es.runtime.argumentSnapshotCap * 2
+            If newCap < 32 Then newCap = 32
+            ReDim Preserve es.runtime.argumentSnapshots(newCap - 1)
+            es.runtime.argumentSnapshotCap = newCap
+        End If
+        es.runtime.argumentSnapshots(slot).nodeIdx = calls(i)
+        es.runtime.argumentSnapshots(slot).callDepth = es.runtime.callContextDepth
+        es.runtime.argumentSnapshots(slot).value = v
+        es.runtime.argumentSnapshotCount += 1
+    Next
+    Return 1
+End Function
+
+' Reuse the typed argument cache at ordinary expression consumers. A rejected
+' plan executes normally; recursive evaluation visits only the selected branch.
+Private Function ExecPrepareExpressionCalls(ByRef ps As ParseState, ByRef es As ExecState, ByVal nodeIdx As Integer, ByRef firstSnapshot As Integer, ByRef errText As String) As Integer
+    firstSnapshot = es.runtime.argumentSnapshotCount
+    If nodeIdx < 0 OrElse UXBTaskSyncActive() = 0 OrElse UXBTaskNodeInsideUnsafe(ps, nodeIdx) <> 0 Then Return 1
+    Dim calls(Any) As Integer, callCount As Integer, hasShared As Integer
+    If ExecPlanArgumentCalls(ps, es, nodeIdx, calls(), callCount, hasShared) = 0 Or hasShared = 0 Then Return 1
+    Return ExecCapturePlannedCalls(ps, es, calls(), callCount, firstSnapshot, errText)
+End Function
+
+Private Function ExecPrepareArgumentCalls(ByRef ps As ParseState, ByRef es As ExecState, ByVal callNodeIdx As Integer, ByVal firstExplicitArg As Integer, ByVal explicitArgCount As Integer, ByVal paramOffset As Integer, paramByRef() As Integer, paramTypes() As String, ByVal paramCount As Integer, ByRef firstSnapshot As Integer, ByRef errText As String) As Integer
+    firstSnapshot = es.runtime.argumentSnapshotCount
+    If UXBTaskSyncActive() = 0 OrElse UXBTaskNodeInsideUnsafe(ps, callNodeIdx) <> 0 Then Return 1
+    Dim calls(Any) As Integer, callCount As Integer, hasShared As Integer
+    For i As Integer = 0 To explicitArgCount - 1
+        Dim p As Integer = i + paramOffset
+        If p >= paramCount Then Return 1
+        If paramByRef(p) <> 0 Or Right(paramTypes(p), 2) = "[]" Then Continue For
+        If ExecPlanArgumentCalls(ps, es, ExecChildAt(ps, callNodeIdx, i + firstExplicitArg), calls(), callCount, hasShared) = 0 Then Return 1
+    Next
+    If hasShared = 0 Then Return 1
+    Return ExecCapturePlannedCalls(ps, es, calls(), callCount, firstSnapshot, errText)
+End Function
+
+' S-712: do not initialize an unassigned STRING result with integer zero
+' (which later becomes the text "0"). Both invocation paths use this owner.
+Private Sub ExecInitRoutineResult(ByRef ps As ParseState, ByRef es As ExecState, ByVal routineNodeIdx As Integer)
+    Dim initialValue As ExecValue
+    ExecValueSetInteger initialValue, 0
+    Dim child As Integer = ps.ast.nodes(routineNodeIdx).firstChild
+    Do While child >= 0
+        If UCase(Trim(ps.ast.nodes(child).kind)) = "RETURN_TYPE" Then
+            Dim resultType As String = UXBStep3TypeCanonical(ps.ast.nodes(child).value)
+            If resultType = TYPE_STRING Or resultType = TYPE_WSTRING Then
+                Dim emptyText As String = ""
+                ExecValueSetString initialValue, emptyText
+            End If
+            Exit Do
+        End If
+        child = ps.ast.nodes(child).nextSibling
+    Loop
+    ExecSetVarValue es, ps.ast.nodes(routineNodeIdx).value, initialValue
+End Sub
+
+Private Function ExecInvokeRoutineByIndexOffset(ByRef ps As ParseState, ByRef es As ExecState, ByVal routineIdx As Integer, ByVal callNodeIdx As Integer, ByVal firstExplicitArg As Integer, ByVal expectValue As Integer, ByVal prependReceiver As Integer, ByVal receiverAddr As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    Dim routineNodeIdx As Integer
+    Dim routineKind As String
+    routineNodeIdx = es.runtime.routineDefs(routineIdx).nodeIdx
+    routineKind = UCase(Trim(es.runtime.routineDefs(routineIdx).routineKind))
+
+    Dim callName As String
+    callName = es.runtime.routineDefs(routineIdx).nameText
+
+    Dim isClassRoutine As Integer
+    isClassRoutine = IIf(routineKind = "CLASS_METHOD_DECL" Or routineKind = "CLASS_OPERATOR_DECL" Or routineKind = "CLASS_CONSTRUCTOR_DECL" Or routineKind = "CLASS_DESTRUCTOR_DECL", 1, 0)
+
+    Dim hasReturnValue As Integer
+    hasReturnValue = IIf(routineKind = "FUNCTION_STMT" Or routineKind = "PIPE_STMT", 1, 0)
+    If (routineKind = "CLASS_METHOD_DECL" Or routineKind = "CLASS_OPERATOR_DECL") And ExecRoutineNodeHasReturnType(ps, routineNodeIdx) <> 0 Then hasReturnValue = 1
+
+    If expectValue <> 0 And hasReturnValue = 0 Then
+        errText = "exec: call in expression requires FUNCTION " & callName & " (function-like routine)"
+        Return 0
+    End If
+
+    Dim paramNames(Any) As String
+    Dim paramTypes(Any) As String
+    Dim paramByRef(Any) As Integer
+    Dim paramCount As Integer
+
+    Dim bodyStart As Integer
+    bodyStart = ps.ast.nodes(routineNodeIdx).firstChild
+    Do While bodyStart <> -1
+        Dim childKind As String
+        childKind = UCase(ps.ast.nodes(bodyStart).kind)
+        If childKind <> "PARAM_DECL" Then Exit Do
+
+        If paramCount = 0 Then
+            ReDim paramNames(0)
+            ReDim paramTypes(0)
+            ReDim paramByRef(0)
+        Else
+            ReDim Preserve paramNames(paramCount)
+            ReDim Preserve paramTypes(paramCount)
+            ReDim Preserve paramByRef(paramCount)
+        End If
+
+        paramByRef(paramCount) = IIf(UCase(Trim(ps.ast.nodes(bodyStart).op)) = "BYREF", 1, 0)
+        paramNames(paramCount) = ps.ast.nodes(bodyStart).value
+        paramTypes(paramCount) = UCase(Trim(ps.ast.nodes(bodyStart).typeName))
+        If paramTypes(paramCount) = "" Then
+            Dim paramTypeChild As Integer
+            paramTypeChild = ps.ast.nodes(bodyStart).firstChild
+            Do While paramTypeChild <> -1
+                If UCase(Trim(ps.ast.nodes(paramTypeChild).kind)) = "TYPE_REF" Then
+                    paramTypes(paramCount) = UCase(Trim(ps.ast.nodes(paramTypeChild).value))
+                    Exit Do
+                End If
+                paramTypeChild = ps.ast.nodes(paramTypeChild).nextSibling
+            Loop
+        End If
+        paramCount += 1
+        bodyStart = ps.ast.nodes(bodyStart).nextSibling
+    Loop
+
+    Do While bodyStart <> -1 AndAlso ExecIsRoutineMetadataNode(ps, bodyStart) <> 0
+        bodyStart = ps.ast.nodes(bodyStart).nextSibling
+    Loop
+
+    Dim explicitArgCount As Integer
+    If callNodeIdx = -1 Then
+        explicitArgCount = 0
+    Else
+        explicitArgCount = ExecChildCount(ps, callNodeIdx) - firstExplicitArg
+        If explicitArgCount < 0 Then explicitArgCount = 0
+    End If
+
+    Dim actualCount As Integer
+    actualCount = explicitArgCount
+    If prependReceiver <> 0 And isClassRoutine = 0 Then actualCount += 1
+
+    Dim legacyTaskPayload As Integer
+    legacyTaskPayload = 0
+    If paramCount = 0 And actualCount = 1 Then
+        Select Case routineKind
+        Case "EVENT_STMT", "PIPE_STMT", "THREAD_STMT", "PARALEL_STMT"
+            legacyTaskPayload = 1
+        End Select
+    End If
+
+    If actualCount <> paramCount And legacyTaskPayload = 0 Then
+        errText = "exec: call arity mismatch " & callName & " expected=" & LTrim(Str(paramCount)) & " actual=" & LTrim(Str(actualCount))
+        Return 0
+    End If
+
+    ' ABI10_TYPED_USER_ARG_FIX_20260706:
+    ' User FUNCTION/SUB calls must preserve typed runtime values.  The old
+    ' ExecEvalNode path coerced every argument to Integer before binding it to
+    ' PARAM_DECL variables.  That broke wrappers such as ABI10_Mix8(1.5,...)
+    ' and ABI10_PointCreate(2.25,5.25), because the downstream CALL(DLL)
+    ' bridge saw integer parameters instead of F64 values.
+    Dim argValues(Any) As ExecValue
+    If actualCount > 0 Then ReDim argValues(actualCount - 1)
+    Dim arrayArgVarIdx(Any) As Integer
+    If paramCount > 0 Then
+        ReDim arrayArgVarIdx(paramCount - 1)
+        Dim initArrayArgIdx As Integer
+        For initArrayArgIdx = 0 To paramCount - 1
+            arrayArgVarIdx(initArrayArgIdx) = -1
+        Next initArrayArgIdx
+    End If
+
+    Dim writePos As Integer
+    writePos = 0
+    If prependReceiver <> 0 And isClassRoutine = 0 Then
+        ExecValueSetInteger argValues(0), receiverAddr
+        writePos = 1
+    End If
+
+    ' S-167 BYREF: arguman cagiranin duz (dizi olmayan) degiskeniyse parametre o yuvanin takma adi
+    ' olur (aliasSlotPlus1 = yuva + 1); yuva cerceve acilmadan, cagiranin gozunden bulunur.
+    ' Degisken olmayan arguman (sabit, ifade, alan...) icin baglanacak depo yoktur: parametre o
+    ' cagri icin kendi yerel kopyasini alir (BYVAL gibi) -- tek anlamli yedek.
+    Dim aliasSlotPlus1(Any) As Integer
+    If paramCount > 0 Then ReDim aliasSlotPlus1(paramCount - 1) Else ReDim aliasSlotPlus1(0)
+
+    ' B1: BYREF bilesik sol-deger (dizi elemani, alan). Konum cagridan once BIR KEZ cozulur, deger kopyalanir,
+    ' cagri basariyla donunce parametrenin son degeri o konuma yazilir (deger-sonuc; MIR esi
+    ' semantic/mir_lower_byref_lvalue.fbs). 0 yok, 1 dizi elemani, 2 cozulmus alan, 3 cozulemeyen alan (ozellik).
+    Dim wbKind(Any) As Integer, wbArrVar(Any) As Integer, wbElem(Any) As Integer
+    Dim wbField(Any) As ExecResolvedField, wbNode(Any) As Integer
+    If paramCount > 0 Then
+        ReDim wbKind(paramCount - 1): ReDim wbArrVar(paramCount - 1): ReDim wbElem(paramCount - 1)
+        ReDim wbField(paramCount - 1): ReDim wbNode(paramCount - 1)
+    Else
+        ReDim wbKind(0): ReDim wbArrVar(0): ReDim wbElem(0): ReDim wbField(0): ReDim wbNode(0)
+    End If
+    Dim wbAny As Integer = 0
+
+    Dim firstSnapshot As Integer = es.runtime.argumentSnapshotCount
+    If prependReceiver = 0 Then
+        If ExecPrepareArgumentCalls(ps, es, callNodeIdx, firstExplicitArg, explicitArgCount, writePos, paramByRef(), paramTypes(), paramCount, firstSnapshot, errText) = 0 Then Return 0
+    End If
+    Dim ai As Integer
+    For ai = 0 To explicitArgCount - 1
+        Dim argNode As Integer
+        argNode = ExecChildAt(ps, callNodeIdx, ai + firstExplicitArg)
+        If argNode = -1 Then
+            errText = "exec: call argument missing"
+            ExecReleaseArgumentSnapshots es, firstSnapshot
+            Return 0
+        End If
+
+        If writePos < paramCount AndAlso paramByRef(writePos) <> 0 AndAlso UCase(Trim(ps.ast.nodes(argNode).kind)) = "IDENT" Then
+            Dim byRefParamType As String = UCase(Trim(paramTypes(writePos)))
+            If Not (Len(byRefParamType) > 2 AndAlso Right(byRefParamType, 2) = "[]") Then
+                Dim byRefSlot As Integer = ExecFindVar(es, ps.ast.nodes(argNode).value)
+                If byRefSlot < 0 Then byRefSlot = ExecEnsureVar(es, ps.ast.nodes(argNode).value)
+                If byRefSlot >= 0 AndAlso ExecVarAt(es, byRefSlot).isArray = 0 Then
+                    aliasSlotPlus1(writePos) = byRefSlot + 1
+                    ExecValueInit argValues(writePos)
+                    writePos += 1
+                    Continue For
+                End If
+            End If
+        End If
+
+        If writePos < paramCount AndAlso paramByRef(writePos) <> 0 Then
+            Dim wbArgKind As String = UCase(Trim(ps.ast.nodes(argNode).kind))
+            Dim wbParamType As String = UCase(Trim(paramTypes(writePos)))
+            If (wbArgKind = "CALL_EXPR" Or wbArgKind = "FIELD_EXPR") AndAlso Not (Len(wbParamType) > 2 AndAlso Right(wbParamType, 2) = "[]") Then
+                Dim wbHandled As Integer = 0
+                If wbArgKind = "CALL_EXPR" Then
+                    ' R2/S-227: p.vals(i) is an inline TYPE-array field, not a
+                    ' heap array CALL_EXPR. Resolve its concrete field address
+                    ' once, pass the value to the BYREF callee, and reuse the
+                    ' resolved field for post-call writeback.
+                    Dim inlineFieldRv As ExecResolvedField
+                    Dim inlineFieldErr As String
+                    inlineFieldErr = ""
+                    Dim inlineFieldResolved As Integer = ExecTryResolveInlineFieldArray(ps, es, argNode, inlineFieldRv, inlineFieldErr)
+                    If inlineFieldResolved < 0 Then
+                        If inlineFieldErr <> "" Then errText = inlineFieldErr Else errText = "exec: BYREF inline field array resolve failed"
+                        ExecReleaseArgumentSnapshots es, firstSnapshot
+                        Return 0
+                    End If
+                    If inlineFieldResolved > 0 Then
+                        If ExecReadResolvedFieldValue(ps, es, inlineFieldRv, argValues(writePos), errText) = 0 Then
+                            ExecReleaseArgumentSnapshots es, firstSnapshot
+                            Return 0
+                        End If
+                        wbField(writePos) = inlineFieldRv
+                        wbKind(writePos) = 2
+                        wbHandled = 1
+                    End If
+                    If wbHandled = 0 Then
+                    Dim wbVarIdx As Integer, wbElemIdx As Integer
+                    Dim wbRv As Integer = ExecTryResolveArrayAccess(ps, es, argNode, wbVarIdx, wbElemIdx, errText)
+                    If wbRv < 0 Or (wbRv <> 0 And wbVarIdx < 0) Then
+                        If errText = "" Then errText = "exec: BYREF array element resolve failed"
+                        ExecReleaseArgumentSnapshots es, firstSnapshot
+                        Return 0
+                    End If
+                    If wbRv > 0 Then
+                        If ExecGetArrayElement(es, wbVarIdx, wbElemIdx, argValues(writePos)) = 0 Then
+                            errText = "exec: BYREF array element read failed"
+                            ExecReleaseArgumentSnapshots es, firstSnapshot
+                            Return 0
+                        End If
+                        wbKind(writePos) = 1: wbArrVar(writePos) = wbVarIdx: wbElem(writePos) = wbElemIdx
+                        wbHandled = 1
+                    End If
+                    End If
+                Else
+                    Dim wbResolveErr As String
+                    Dim wbF As ExecResolvedField
+                    If ExecResolveFieldAccess(ps, es, argNode, wbF.address, wbF.typeText, wbF.byteSize, wbF.rootType, wbF.rootAddress, wbF.pathText, wbResolveErr) <> 0 Then
+                        If ExecReadResolvedFieldValue(ps, es, wbF, argValues(writePos), errText) = 0 Then
+                            ExecReleaseArgumentSnapshots es, firstSnapshot
+                            Return 0
+                        End If
+                        wbField(writePos) = wbF
+                        wbKind(writePos) = 2
+                    Else
+                        If ExecReadFieldValue(ps, es, argNode, argValues(writePos), errText) = 0 Then
+                            ExecReleaseArgumentSnapshots es, firstSnapshot
+                            Return 0
+                        End If
+                        wbKind(writePos) = 3
+                    End If
+                    wbHandled = 1
+                End If
+                If wbHandled <> 0 Then
+                    wbNode(writePos) = argNode
+                    wbAny = 1
+                    writePos += 1
+                    Continue For
+                End If
+            End If
+        End If
+
+        If writePos < paramCount Then
+            Dim paramTypeForArg As String
+            paramTypeForArg = UCase(Trim(paramTypes(writePos)))
+            If Len(paramTypeForArg) > 2 And Right(paramTypeForArg, 2) = "[]" Then
+                If UCase(Trim(ps.ast.nodes(argNode).kind)) <> "IDENT" Then
+                    errText = "exec: array parameter " & UCase(Trim(paramNames(writePos))) & " requires an array variable argument"
+                    ExecReleaseArgumentSnapshots es, firstSnapshot
+                    Return 0
+                End If
+                Dim callerArrayIdx As Integer
+                callerArrayIdx = ExecFindVar(es, ps.ast.nodes(argNode).value)
+                If callerArrayIdx < 0 OrElse callerArrayIdx >= es.count OrElse ExecVarAt(es, callerArrayIdx).isArray = 0 Then
+                    errText = "exec: array parameter " & UCase(Trim(paramNames(writePos))) & " requires an array variable argument"
+                    ExecReleaseArgumentSnapshots es, firstSnapshot
+                    Return 0
+                End If
+                arrayArgVarIdx(writePos) = callerArrayIdx
+                ExecValueInit argValues(writePos)
+                writePos += 1
+                Continue For
+            End If
+        End If
+
+        If ExecEvalExpression(ps, argNode, es, argValues(writePos), errText) = 0 Then
+            ExecReleaseArgumentSnapshots es, firstSnapshot
+            Return 0
+        End If
+        writePos += 1
+    Next ai
+    ExecReleaseArgumentSnapshots es, firstSnapshot
+
+    ' Convert every argument before mutating the callee frame.  This keeps
+    ' parameter binding atomic when a declared conversion fails.
+    Dim boundValues(Any) As ExecValue
+    If paramCount > 0 Then ReDim boundValues(paramCount - 1)
+    For ai = 0 To paramCount - 1
+        If arrayArgVarIdx(ai) <> -1 Or aliasSlotPlus1(ai) > 0 Then
+            ExecValueInit boundValues(ai)
+            Continue For
+        End If
+        If ExecApplyDeclaredType(argValues(ai), paramTypes(ai), boundValues(ai), errText) = 0 Then Return 0
+    Next ai
+
+    Dim snapshotVars(Any) As ExecVar
+    Dim snapshotCount As Integer
+    Dim snapshotNextAddr As UInteger
+    ExecSnapshotVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+
+    ' Enter the activation record before binding parameters so parameters,
+    ' receiver aliases and DIM locals can shadow outer names safely.
+    If es.runtime.callContextDepth >= UXBExecCallDepthLimit() Then   ' S-543
+        errText = "exec: call stack limit exceeded"
+        Return 0
+    End If
+    es.runtime.callContextDepth += 1
+    es.runtime.callFrameBase(es.runtime.callContextDepth) = es.count
+
+    For ai = 0 To paramCount - 1
+        If aliasSlotPlus1(ai) > 0 Then
+            ' S-167: BYREF takma adi -- her zaman bu cercevede yeni ad yuvasi, deger tasimaz.
+            Dim aliasNameSlot As Integer = ExecAppendFrameVar(es, paramNames(ai))
+            If aliasNameSlot = -1 Then
+                errText = "exec: local frame variable capacity exceeded"
+                es.runtime.callContextDepth -= 1
+                Return 0
+            End If
+            ExecVarAt(es, aliasNameSlot).declType = ExecVarAt(es, aliasSlotPlus1(ai) - 1).declType
+            ExecVarAt(es, aliasNameSlot).refIdxPlus1 = aliasSlotPlus1(ai)
+            Continue For
+        End If
+        If ExecFindVar(es, paramNames(ai)) < es.runtime.callFrameBase(es.runtime.callContextDepth) Then
+            If ExecAppendFrameVar(es, paramNames(ai)) = -1 Then
+                errText = "exec: local frame variable capacity exceeded"
+                es.runtime.callContextDepth -= 1
+                Return 0
+            End If
+        End If
+        Dim boundVarIdx As Integer
+        boundVarIdx = ExecFindVar(es, paramNames(ai))
+        If arrayArgVarIdx(ai) <> -1 Then
+            If boundVarIdx <> -1 Then
+                Dim arrayElementType As String
+                arrayElementType = Left(UCase(Trim(paramTypes(ai))), Len(UCase(Trim(paramTypes(ai)))) - 2)
+                ExecVarAt(es, boundVarIdx).value = ExecVarAt(es, arrayArgVarIdx(ai)).value
+                ExecVarAt(es, boundVarIdx).declType = arrayElementType
+                ExecVarAt(es, boundVarIdx).runtimeClassType = ExecVarAt(es, arrayArgVarIdx(ai)).runtimeClassType
+                ExecVarAt(es, boundVarIdx).isArray = 1
+                ExecVarAt(es, boundVarIdx).arrayId = ExecVarAt(es, arrayArgVarIdx(ai)).arrayId
+                ExecVarAt(es, boundVarIdx).arrayDims = ExecVarAt(es, arrayArgVarIdx(ai)).arrayDims
+                ExecVarAt(es, boundVarIdx).arrayLower = ExecVarAt(es, arrayArgVarIdx(ai)).arrayLower
+                ExecVarAt(es, boundVarIdx).arrayUpper = ExecVarAt(es, arrayArgVarIdx(ai)).arrayUpper
+                ExecVarAt(es, boundVarIdx).arrayBytes = ExecVarAt(es, arrayArgVarIdx(ai)).arrayBytes
+                ' S-103: the elements of a TYPE array live in memory at the array variable's
+                ' own address (ExecResolveFieldAccess: addr + index * elemSize). The parameter
+                ' is an ALIAS of the caller's array, so it must share that address; without it
+                ' arr(0).X read/wrote the parameter's private slot (always 0, caller unchanged).
+                ExecVarAt(es, boundVarIdx).addr = ExecVarAt(es, arrayArgVarIdx(ai)).addr
+            End If
+        Else
+            ExecSetVarValue es, paramNames(ai), boundValues(ai)
+            If boundVarIdx <> -1 Then ExecVarAt(es, boundVarIdx).declType = paramTypes(ai)
+        End If
+    Next ai
+
+    Dim isTaskRoutine As Integer
+    isTaskRoutine = IIf(routineKind = "EVENT_STMT" Or routineKind = "PIPE_STMT" Or routineKind = "THREAD_STMT" Or routineKind = "PARALEL_STMT", 1, 0)
+    If isTaskRoutine <> 0 Then
+        Dim compatibilityInput As ExecValue
+        ExecValueInit compatibilityInput
+        If paramCount > 0 AndAlso aliasSlotPlus1(0) > 0 Then
+            compatibilityInput = ExecVarAt(es, aliasSlotPlus1(0) - 1).value
+        ElseIf paramCount > 0 Then
+            compatibilityInput = boundValues(0)
+        ElseIf legacyTaskPayload <> 0 Then
+            compatibilityInput = argValues(0)
+        End If
+        ExecSetVarValue es, UXB_TASK_INPUT_NAME, compatibilityInput
+        Dim compatibilityOutput As ExecValue
+        ExecValueInit compatibilityOutput
+        ExecSetVarValue es, UXB_TASK_RESULT_NAME, compatibilityOutput
+    End If
+
+    If prependReceiver <> 0 Then
+        Dim receiverClassType As String
+        receiverClassType = ExecInferReceiverClassType(ps, callName)
+
+        ExecSetVar es, "THIS", receiverAddr
+        ExecSetVar es, "ME", receiverAddr
+        ExecSetVar es, "SUPER", receiverAddr
+
+        If receiverClassType <> "" Then
+            Dim thisIdx As Integer
+            thisIdx = ExecFindVar(es, "THIS")
+            If thisIdx <> -1 Then
+                ExecVarAt(es, thisIdx).declType = receiverClassType
+                ExecVarAt(es, thisIdx).runtimeClassType = receiverClassType
+            End If
+
+            Dim meIdx As Integer
+            meIdx = ExecFindVar(es, "ME")
+            If meIdx <> -1 Then
+                ExecVarAt(es, meIdx).declType = receiverClassType
+                ExecVarAt(es, meIdx).runtimeClassType = receiverClassType
+            End If
+
+            Dim superIdx As Integer
+            superIdx = ExecFindVar(es, "SUPER")
+            If superIdx <> -1 Then
+                ExecVarAt(es, superIdx).declType = receiverClassType
+                ExecVarAt(es, superIdx).runtimeClassType = receiverClassType
+            End If
+        End If
+    End If
+
+    If hasReturnValue <> 0 And ExecRoutineHasParamNamedLikeItself(ps, routineNodeIdx) = 0 Then
+        ExecInitRoutineResult ps, es, routineNodeIdx
+    End If
+
+    Dim savedReturnValue As Integer
+    Dim savedReturnValueEx As ExecValue
+    Dim savedReturnHasValue As Integer
+    Dim savedRoutineName As String
+    Dim savedRoutineNodeIdx As Integer
+    savedReturnValue = es.runtime.callReturnValue
+    savedReturnValueEx = es.runtime.callReturnValueEx
+    savedReturnHasValue = es.runtime.callReturnHasValue
+    savedRoutineName = es.runtime.currentRoutineName
+    savedRoutineNodeIdx = es.runtime.currentRoutineNodeIdx
+    es.runtime.callReturnValue = 0
+    es.runtime.callReturnValueEx.valueType = EXEC_VT_INTEGER
+    es.runtime.callReturnValueEx.intValue = 0
+    es.runtime.callReturnValueEx.floatValue = 0.0
+    es.runtime.callReturnValueEx.stringValue = ""
+    es.runtime.callReturnHasValue = 0
+    es.runtime.currentRoutineName = callName
+    es.runtime.currentRoutineNodeIdx = routineNodeIdx
+    Dim bodyNode As Integer
+    bodyNode = bodyStart
+    Do While bodyNode <> -1
+        If ExecIsRoutineMetadataNode(ps, bodyNode) <> 0 Then
+            bodyNode = ps.ast.nodes(bodyNode).nextSibling
+            Continue Do
+        End If
+
+        If ExecRunStmt(ps, es, bodyNode, errText) = 0 Then
+            es.runtime.callContextDepth -= 1
+            es.runtime.callReturnValue = savedReturnValue
+            es.runtime.callReturnValueEx = savedReturnValueEx
+            es.runtime.callReturnHasValue = savedReturnHasValue
+            es.runtime.currentRoutineName = savedRoutineName
+            es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+            ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+            Return 0
+        End If
+
+        If es.runtime.exitRequest <> "" Then
+            Dim callReq As String
+            callReq = UCase(es.runtime.exitRequest)
+
+            ' S-566: rutinin KENDI govdesindeki bir etikete GOTO burada cozulur; bulunamazsa istek eskisi gibi cagirana tasinir.
+            If Left(callReq, 5) = "GOTO:" Then
+                Dim bodyGotoNode As Integer
+                bodyGotoNode = ExecFindBodyLabel(ps, bodyStart, Trim(Mid(callReq, 6)))
+                If bodyGotoNode <> -1 Then
+                    es.runtime.exitRequest = ""
+                    bodyNode = bodyGotoNode
+                    Continue Do
+                End If
+            End If
+
+            If callReq = "RETURN_CALL" Then
+                es.runtime.exitRequest = ""
+                Exit Do
+            End If
+
+            If callReq = "RETURN" Then
+                ' Normalize nested RETURN into call-local transfer.
+                es.runtime.exitRequest = "RETURN_CALL"
+                Exit Do
+            End If
+
+            ' GOTO/GOSUB/EXIT/END requests are intentionally bubbled to caller scope.
+            Exit Do
+        End If
+
+        bodyNode = ps.ast.nodes(bodyNode).nextSibling
+    Loop
+
+    ' S-156: END deger ureten bir rutinden (FUNCTION; PRINT Say(5)) geldiyse ifadenin geri kalani
+    ' degerlendirilmemeli -- eskiden PRINT, cagrinin varsayilan donusunu (0) basiyordu. Basarisiz
+    ' yoldan donulur. Deger degerlendiricisi (ExecEvalNode) hatayi errText'in DOLU olmasindan anlar;
+    ' bos metin gorunmez kalip 0 basiliyordu -- bu yuzden isaret metni. exitRequest="END" korunur,
+    ' en ust dongu bunu hata degil normal bitis sayar.
+    If hasReturnValue <> 0 AndAlso UCase(es.runtime.exitRequest) = "END" Then
+        es.runtime.callContextDepth -= 1
+        es.runtime.callReturnValue = savedReturnValue
+        es.runtime.callReturnValueEx = savedReturnValueEx
+        es.runtime.callReturnHasValue = savedReturnHasValue
+        es.runtime.currentRoutineName = savedRoutineName
+        es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+        ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+        errText = UXB_EXEC_END_SIGNAL_TEXT
+        Return 0
+    End If
+
+    If hasReturnValue <> 0 Then
+        Dim routineResultEx As ExecValue
+        If es.runtime.callReturnHasValue <> 0 Then
+            routineResultEx = es.runtime.callReturnValueEx
+        ElseIf ExecGetVarValue(es, ps.ast.nodes(routineNodeIdx).value, routineResultEx) = 0 Then
+            ExecValueSetInteger routineResultEx, ExecGetVar(es, ps.ast.nodes(routineNodeIdx).value)
+        End If
+
+        Dim declaredReturnType As String
+        declaredReturnType = UCase(Trim(ps.ast.nodes(routineNodeIdx).typeName))
+        If declaredReturnType = "FUNCTION" Or declaredReturnType = "PIPE" Then declaredReturnType = ""
+        ' Parser routine tags are not result types; AS T lives in RETURN_TYPE.
+        Dim returnTypeChild As Integer = ps.ast.nodes(routineNodeIdx).firstChild
+        Do While returnTypeChild <> -1
+            If UCase(Trim(ps.ast.nodes(returnTypeChild).kind)) = "RETURN_TYPE" Then
+                declaredReturnType = UCase(Trim(ps.ast.nodes(returnTypeChild).value))
+                Exit Do
+            End If
+            returnTypeChild = ps.ast.nodes(returnTypeChild).nextSibling
+        Loop
+        If declaredReturnType <> "" Then
+            Dim convertedReturn As ExecValue
+            If ExecApplyDeclaredType(routineResultEx, declaredReturnType, convertedReturn, errText) = 0 Then
+                es.runtime.callContextDepth -= 1
+                es.runtime.callReturnValue = savedReturnValue
+                es.runtime.callReturnValueEx = savedReturnValueEx
+                es.runtime.callReturnHasValue = savedReturnHasValue
+                es.runtime.currentRoutineName = savedRoutineName
+                es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+                ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+                Return 0
+            End If
+            routineResultEx = convertedReturn
+            If callNodeIdx >= 0 And callNodeIdx < ps.ast.count Then ps.ast.nodes(callNodeIdx).typeName = declaredReturnType
+        End If
+
+        valueOut = ExecValueToInteger(routineResultEx)
+        gExecLastCallValueEx = routineResultEx
+        gExecLastCallValueExValid = 1
+    Else
+        valueOut = 0
+    End If
+
+    ' B1: cerceve kapanmadan once BYREF bilesik parametrelerin son degerleri alinir.
+    Dim wbFinal(Any) As ExecValue
+    If wbAny <> 0 Then
+        ReDim wbFinal(paramCount - 1)
+        For ai = 0 To paramCount - 1
+            If wbKind(ai) <> 0 Then
+                If ExecGetVarValue(es, paramNames(ai), wbFinal(ai)) = 0 Then ExecValueInit wbFinal(ai)
+            End If
+        Next ai
+    End If
+
+    es.runtime.callContextDepth -= 1
+    es.runtime.callReturnValue = savedReturnValue
+    es.runtime.callReturnValueEx = savedReturnValueEx
+    es.runtime.callReturnHasValue = savedReturnHasValue
+    es.runtime.currentRoutineName = savedRoutineName
+    es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+    ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+
+    If wbAny <> 0 Then
+        For ai = 0 To paramCount - 1
+            Select Case wbKind(ai)
+            Case 1
+                If ExecSetArrayElement(es, wbArrVar(ai), wbElem(ai), wbFinal(ai)) = 0 Then
+                    errText = "exec: BYREF array element write-back failed"
+                    Return 0
+                End If
+            Case 2
+                If ExecWriteResolvedFieldValue(ps, es, wbField(ai), wbFinal(ai), errText) = 0 Then Return 0
+            Case 3
+                If ExecWriteFieldValue(ps, es, wbNode(ai), wbFinal(ai), errText) = 0 Then Return 0
+            End Select
+        Next ai
+    End If
+    Return 1
+End Function
+
+Private Function ExecInvokeRoutineByPreparedArgs(ByRef ps As ParseState, ByRef es As ExecState, ByVal routineIdx As Integer, preparedArgs() As Integer, ByVal preparedArgCount As Integer, ByVal expectValue As Integer, ByVal prependReceiver As Integer, ByVal receiverAddr As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    Dim routineNodeIdx As Integer
+    Dim routineKind As String
+    routineNodeIdx = es.runtime.routineDefs(routineIdx).nodeIdx
+    routineKind = UCase(Trim(es.runtime.routineDefs(routineIdx).routineKind))
+
+    Dim callName As String
+    callName = es.runtime.routineDefs(routineIdx).nameText
+
+    Dim isClassRoutine As Integer
+    isClassRoutine = IIf(routineKind = "CLASS_METHOD_DECL" Or routineKind = "CLASS_OPERATOR_DECL" Or routineKind = "CLASS_CONSTRUCTOR_DECL" Or routineKind = "CLASS_DESTRUCTOR_DECL", 1, 0)
+
+    Dim hasReturnValue As Integer
+    hasReturnValue = IIf(routineKind = "FUNCTION_STMT", 1, 0)
+    If (routineKind = "CLASS_METHOD_DECL" Or routineKind = "CLASS_OPERATOR_DECL") And ExecRoutineNodeHasReturnType(ps, routineNodeIdx) <> 0 Then hasReturnValue = 1
+
+    If expectValue <> 0 And hasReturnValue = 0 Then
+        errText = "exec: call in expression requires FUNCTION " & callName & " (function-like routine)"
+        Return 0
+    End If
+
+    Dim paramNames(Any) As String
+    Dim paramTypes(Any) As String
+    Dim paramCount As Integer
+    ' This calling convention (pre-evaluated argument handles, no original call-site
+    ' AST) carries no caller-variable identity, so there is no BYREF alias to bind
+    ' here; pass a zero-count alias list to the shared restore helper.
+
+    Dim bodyStart As Integer
+    bodyStart = ps.ast.nodes(routineNodeIdx).firstChild
+    Do While bodyStart <> -1
+        Dim childKind As String
+        childKind = UCase(ps.ast.nodes(bodyStart).kind)
+        If childKind <> "PARAM_DECL" Then Exit Do
+
+        If paramCount = 0 Then
+            ReDim paramNames(0)
+            ReDim paramTypes(0)
+        Else
+            ReDim Preserve paramNames(paramCount)
+            ReDim Preserve paramTypes(paramCount)
+        End If
+
+        paramNames(paramCount) = ps.ast.nodes(bodyStart).value
+        paramTypes(paramCount) = UCase(Trim(ps.ast.nodes(bodyStart).typeName))
+        If paramTypes(paramCount) = "" Then
+            Dim paramTypeNode As Integer = ps.ast.nodes(bodyStart).firstChild
+            Do While paramTypeNode <> -1
+                If UCase(Trim(ps.ast.nodes(paramTypeNode).kind)) = "TYPE_REF" Then
+                    paramTypes(paramCount) = UCase(Trim(ps.ast.nodes(paramTypeNode).value))
+                    Exit Do
+                End If
+                paramTypeNode = ps.ast.nodes(paramTypeNode).nextSibling
+            Loop
+        End If
+        paramCount += 1
+        bodyStart = ps.ast.nodes(bodyStart).nextSibling
+    Loop
+
+    Do While bodyStart <> -1 AndAlso ExecIsRoutineMetadataNode(ps, bodyStart) <> 0
+        bodyStart = ps.ast.nodes(bodyStart).nextSibling
+    Loop
+
+    Dim actualCount As Integer
+    actualCount = preparedArgCount
+    If prependReceiver <> 0 And isClassRoutine = 0 Then actualCount += 1
+
+    Dim legacyTaskPayload As Integer
+    legacyTaskPayload = 0
+    If paramCount = 0 And actualCount = 1 Then
+        Select Case routineKind
+        Case "EVENT_STMT", "PIPE_STMT", "THREAD_STMT", "PARALEL_STMT"
+            legacyTaskPayload = 1
+        End Select
+    End If
+
+    If actualCount <> paramCount And legacyTaskPayload = 0 Then
+        errText = "exec: call arity mismatch " & callName & " expected=" & LTrim(Str(paramCount)) & " actual=" & LTrim(Str(actualCount))
+        Return 0
+    End If
+
+    ' ABI10_TYPED_USER_ARG_FIX_20260706:
+    ' Prepared integer calls remain integer-valued, but bind through ExecValue
+    ' so the routine frame uses the same value container as normal calls.
+    Dim argValues(Any) As ExecValue
+    If actualCount > 0 Then ReDim argValues(actualCount - 1)
+
+    Dim writePos As Integer
+    writePos = 0
+    If prependReceiver <> 0 And isClassRoutine = 0 Then
+        ExecValueSetInteger argValues(0), receiverAddr
+        writePos = 1
+    End If
+
+    Dim ai As Integer
+    For ai = 0 To preparedArgCount - 1
+        ExecValueSetInteger argValues(writePos), preparedArgs(ai)
+        writePos += 1
+    Next ai
+
+    Dim snapshotVars(Any) As ExecVar
+    Dim snapshotCount As Integer
+    Dim snapshotNextAddr As UInteger
+    ExecSnapshotVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+
+    If es.runtime.callContextDepth >= UXBExecCallDepthLimit() Then   ' S-543
+        errText = "exec: call stack limit exceeded"
+        Return 0
+    End If
+    es.runtime.callContextDepth += 1
+    es.runtime.callFrameBase(es.runtime.callContextDepth) = es.count
+
+    For ai = 0 To paramCount - 1
+        If ExecFindVar(es, paramNames(ai)) < es.runtime.callFrameBase(es.runtime.callContextDepth) Then
+            If ExecAppendFrameVar(es, paramNames(ai)) = -1 Then
+                errText = "exec: local frame variable capacity exceeded"
+                es.runtime.callContextDepth -= 1
+                Return 0
+            End If
+        End If
+        Dim preparedParamSlot As Integer = ExecFindVar(es, paramNames(ai))
+        If preparedParamSlot <> -1 Then ExecVarAt(es, preparedParamSlot).declType = paramTypes(ai)
+        ExecSetVarValue es, paramNames(ai), argValues(ai)
+    Next ai
+
+    Dim isTaskRoutine As Integer
+    isTaskRoutine = IIf(routineKind = "EVENT_STMT" Or routineKind = "PIPE_STMT" Or routineKind = "THREAD_STMT" Or routineKind = "PARALEL_STMT", 1, 0)
+    If isTaskRoutine <> 0 Then
+        Dim compatibilityInput As ExecValue
+        ExecValueInit compatibilityInput
+        If paramCount > 0 Then
+            compatibilityInput = argValues(0)
+        ElseIf legacyTaskPayload <> 0 Then
+            compatibilityInput = argValues(0)
+        End If
+        ExecSetVarValue es, UXB_TASK_INPUT_NAME, compatibilityInput
+        Dim compatibilityOutput As ExecValue
+        ExecValueInit compatibilityOutput
+        ExecSetVarValue es, UXB_TASK_RESULT_NAME, compatibilityOutput
+    End If
+
+    If prependReceiver <> 0 Then
+        Dim receiverClassType As String
+        receiverClassType = ExecInferReceiverClassType(ps, callName)
+
+        ExecSetVar es, "THIS", receiverAddr
+        ExecSetVar es, "ME", receiverAddr
+
+        If receiverClassType <> "" Then
+            Dim thisIdx As Integer
+            thisIdx = ExecFindVar(es, "THIS")
+            If thisIdx <> -1 Then
+                ExecVarAt(es, thisIdx).declType = receiverClassType
+                ExecVarAt(es, thisIdx).runtimeClassType = receiverClassType
+            End If
+
+            Dim meIdx As Integer
+            meIdx = ExecFindVar(es, "ME")
+            If meIdx <> -1 Then
+                ExecVarAt(es, meIdx).declType = receiverClassType
+                ExecVarAt(es, meIdx).runtimeClassType = receiverClassType
+            End If
+        End If
+    End If
+
+    If hasReturnValue <> 0 And ExecRoutineHasParamNamedLikeItself(ps, routineNodeIdx) = 0 Then
+        ExecInitRoutineResult ps, es, routineNodeIdx
+    End If
+
+    Dim savedReturnValue As Integer
+    Dim savedReturnValueEx As ExecValue
+    Dim savedReturnHasValue As Integer
+    Dim savedRoutineName As String
+    Dim savedRoutineNodeIdx As Integer
+    savedReturnValue = es.runtime.callReturnValue
+    savedReturnValueEx = es.runtime.callReturnValueEx
+    savedReturnHasValue = es.runtime.callReturnHasValue
+    savedRoutineName = es.runtime.currentRoutineName
+    savedRoutineNodeIdx = es.runtime.currentRoutineNodeIdx
+    es.runtime.callReturnValue = 0
+    es.runtime.callReturnValueEx.valueType = EXEC_VT_INTEGER
+    es.runtime.callReturnValueEx.intValue = 0
+    es.runtime.callReturnValueEx.floatValue = 0.0
+    es.runtime.callReturnValueEx.stringValue = ""
+    es.runtime.callReturnHasValue = 0
+    es.runtime.currentRoutineName = callName
+    es.runtime.currentRoutineNodeIdx = routineNodeIdx
+    Dim bodyNode As Integer
+    bodyNode = bodyStart
+    Do While bodyNode <> -1
+        If ExecIsRoutineMetadataNode(ps, bodyNode) <> 0 Then
+            bodyNode = ps.ast.nodes(bodyNode).nextSibling
+            Continue Do
+        End If
+
+        If ExecRunStmt(ps, es, bodyNode, errText) = 0 Then
+            es.runtime.callContextDepth -= 1
+            es.runtime.callReturnValue = savedReturnValue
+            es.runtime.callReturnValueEx = savedReturnValueEx
+            es.runtime.callReturnHasValue = savedReturnHasValue
+            es.runtime.currentRoutineName = savedRoutineName
+            es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+            ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+            Return 0
+        End If
+
+        If es.runtime.exitRequest <> "" Then
+            Dim callReq As String
+            callReq = UCase(es.runtime.exitRequest)
+
+            ' S-566: rutinin KENDI govdesindeki bir etikete GOTO burada cozulur; bulunamazsa istek eskisi gibi cagirana tasinir.
+            If Left(callReq, 5) = "GOTO:" Then
+                Dim bodyGotoNode As Integer
+                bodyGotoNode = ExecFindBodyLabel(ps, bodyStart, Trim(Mid(callReq, 6)))
+                If bodyGotoNode <> -1 Then
+                    es.runtime.exitRequest = ""
+                    bodyNode = bodyGotoNode
+                    Continue Do
+                End If
+            End If
+
+            If callReq = "RETURN_CALL" Then
+                es.runtime.exitRequest = ""
+                Exit Do
+            End If
+
+            If callReq = "RETURN" Then
+                es.runtime.exitRequest = "RETURN_CALL"
+                Exit Do
+            End If
+
+            ' GOTO/GOSUB/EXIT/END requests are intentionally bubbled to caller scope.
+            Exit Do
+        End If
+
+        bodyNode = ps.ast.nodes(bodyNode).nextSibling
+    Loop
+
+    ' S-156: END deger ureten bir rutinden (FUNCTION; PRINT Say(5)) geldiyse ifadenin geri kalani
+    ' degerlendirilmemeli -- eskiden PRINT, cagrinin varsayilan donusunu (0) basiyordu. Basarisiz
+    ' yoldan donulur. Deger degerlendiricisi (ExecEvalNode) hatayi errText'in DOLU olmasindan anlar;
+    ' bos metin gorunmez kalip 0 basiliyordu -- bu yuzden isaret metni. exitRequest="END" korunur,
+    ' en ust dongu bunu hata degil normal bitis sayar.
+    If hasReturnValue <> 0 AndAlso UCase(es.runtime.exitRequest) = "END" Then
+        es.runtime.callContextDepth -= 1
+        es.runtime.callReturnValue = savedReturnValue
+        es.runtime.callReturnValueEx = savedReturnValueEx
+        es.runtime.callReturnHasValue = savedReturnHasValue
+        es.runtime.currentRoutineName = savedRoutineName
+        es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+        ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+        errText = UXB_EXEC_END_SIGNAL_TEXT
+        Return 0
+    End If
+
+    If hasReturnValue <> 0 Then
+        Dim routineResultEx As ExecValue
+        If es.runtime.callReturnHasValue <> 0 Then
+            routineResultEx = es.runtime.callReturnValueEx
+        ElseIf ExecGetVarValue(es, ps.ast.nodes(routineNodeIdx).value, routineResultEx) = 0 Then
+            ExecValueSetInteger routineResultEx, ExecGetVar(es, ps.ast.nodes(routineNodeIdx).value)
+        End If
+        valueOut = ExecValueToInteger(routineResultEx)
+        gExecLastCallValueEx = routineResultEx
+        gExecLastCallValueExValid = 1
+    Else
+        valueOut = 0
+    End If
+
+    es.runtime.callContextDepth -= 1
+    es.runtime.callReturnValue = savedReturnValue
+    es.runtime.callReturnValueEx = savedReturnValueEx
+    es.runtime.callReturnHasValue = savedReturnHasValue
+    es.runtime.currentRoutineName = savedRoutineName
+    es.runtime.currentRoutineNodeIdx = savedRoutineNodeIdx
+    ExecRestoreRoutineVars es, snapshotVars(), snapshotCount, snapshotNextAddr
+    Return 1
+End Function
+
+
+Private Function ExecInvokeRoutineByIndex(ByRef ps As ParseState, ByRef es As ExecState, ByVal routineIdx As Integer, ByVal callNodeIdx As Integer, ByVal expectValue As Integer, ByVal prependReceiver As Integer, ByVal receiverAddr As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    Return ExecInvokeRoutineByIndexOffset(ps, es, routineIdx, callNodeIdx, 0, expectValue, prependReceiver, receiverAddr, valueOut, errText)
+End Function
+
+Private Function ExecInvokeTaskRoutineByIndex(ByRef ps As ParseState, ByRef es As ExecState, ByVal routineIdx As Integer, ByVal triggerNodeIdx As Integer, ByVal expectValue As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    Return ExecInvokeRoutineByIndexOffset(ps, es, routineIdx, triggerNodeIdx, 1, expectValue, 0, 0, valueOut, errText)
+End Function
+
+
+' HAMLE-2 / 2026-06-06
+' Zincirli nesne-metot runtime cozumu.
+' Hamle-1 parser yamasinin urettigi CALL_EXPR.left alanini gerçek receiver AST olarak kullanir.
+' Böylece alici sadece isim olmak zorunda kalmaz:
+'   obj.child.method()
+'   factory().method()
+'   obj.method().next()
+'   a.b.c()
+' Eski string tabanli ExecEvalMethodCall korunur ve statik Class.method()/SUPER.method() icin geri uyumluluk saglar.
+Private Function ExecMethodLeafName(ByRef callNameRaw As String) As String
+    Dim s As String
+    s = UCase(Trim(callNameRaw))
+    If s = "" Then Return ""
+
+    Dim i As Integer
+    For i = Len(s) To 1 Step -1
+        If Mid(s, i, 1) = "." Then
+            If i >= Len(s) Then Return ""
+            Return UCase(Trim(Mid(s, i + 1)))
+        End If
+    Next i
+
+    Return s
+End Function
+
+' receiverTypeOut = class that DISPATCHES virtual calls (the real class read from the object header); staticTypeOut = class that
+' binds NON-virtual calls (the declared class); directBindOut = 1 for THIS (never through the vtable) - S-484 / S-596.
+Private Function ExecResolveReceiverExpr(ByRef ps As ParseState, ByRef es As ExecState, ByVal receiverNodeIdx As Integer, ByRef receiverTypeOut As String, ByRef staticTypeOut As String, ByRef directBindOut As Integer, ByRef receiverAddrOut As Integer, ByRef errText As String) As Integer
+    receiverTypeOut = ""
+    staticTypeOut = ""
+    directBindOut = 0
+    receiverAddrOut = 0
+
+    If receiverNodeIdx < 0 Or receiverNodeIdx >= ps.ast.count Then
+        errText = "exec: method receiver expression invalid"
+        Return 0
+    End If
+
+    Dim rk As String
+    rk = UCase(Trim(ps.ast.nodes(receiverNodeIdx).kind))
+
+    ' Class.method() ve SUPER.method() eski statik/SUPER yoluna dusmelidir.
+    ' Hamle-1 bu ifadelerde de left=IDENT/KEYWORD_REF uretir; degisken yoksa burada hata vermeyip fallback isteriz.
+    If rk = "IDENT" Or rk = "KEYWORD_REF" Then
+        Dim receiverName As String
+        receiverName = UCase(Trim(ps.ast.nodes(receiverNodeIdx).value))
+        If receiverName = "" Then receiverName = UCase(Trim(ps.ast.nodes(receiverNodeIdx).symbolName))
+
+        If receiverName = "SUPER" Then Return -1
+
+        Dim receiverIdx As Integer
+        receiverIdx = ExecFindVar(es, receiverName)
+        If receiverIdx = -1 Then
+            If ExecFindClassDeclNode(ps, receiverName) <> -1 Then Return -1
+            If ExecIsNamedRoutineContainer(ps, receiverName) <> 0 Then Return -1
+            errText = "exec: unknown method receiver " & receiverName
+            Return 0
+        End If
+
+        If ExecVarAt(es, receiverIdx).runtimeClassType <> "" Then
+            receiverTypeOut = UCase(Trim(ExecVarAt(es, receiverIdx).runtimeClassType))
+        Else
+            receiverTypeOut = UCase(Trim(ExecVarAt(es, receiverIdx).declType))
+        End If
+
+        receiverAddrOut = ExecValueToInteger(ExecVarAt(es, receiverIdx).value)
+        ' S-108: a class variable's value IS the object address; 0 = NULL reference (the old fallback
+        ' to the variable's own slot address served the removed "DIM allocates a default object" model)
+        If receiverAddrOut = 0 Then
+            errText = "exec: method call on a null object reference: " & receiverName
+            Return 0
+        End If
+        ' S-574 / S-472: an alias of an object DELETE has destroyed (header dword zeroed) is not a live receiver
+        If ExecObjectIsDead(CUInt(receiverAddrOut)) <> 0 Then
+            errText = "exec: method call on a null object reference: " & receiverName
+            Return 0
+        End If
+
+        If receiverTypeOut = "" Or receiverTypeOut = "OBJECT" Or ExecFindClassDeclNode(ps, receiverTypeOut) = -1 Then
+            Dim inferredIdentType As String
+            inferredIdentType = ""
+            If ExecTryResolveRuntimeClassByObjectAddr(ps, es, CUInt(receiverAddrOut), inferredIdentType) <> 0 Then
+                receiverTypeOut = inferredIdentType
+            End If
+        End If
+
+        If receiverTypeOut = "" Or ExecFindClassDeclNode(ps, receiverTypeOut) = -1 Then
+            errText = "exec: method receiver is not class instance " & receiverName
+            Return 0
+        End If
+
+        ' S-596: the object header, not the variable's tracked type, tells the real class. A SUB parameter declared as the base
+        ' class (or any alias that never went through `= NEW X`) used to dispatch to the base implementation. The declared
+        ' class (when it is a class) binds the non-virtual calls, exactly like the other engines.
+        Dim headerClass As String
+        headerClass = ""
+        If ExecTryResolveRuntimeClassByObjectAddr(ps, es, CUInt(receiverAddrOut), headerClass) <> 0 Then
+            If headerClass <> "" Then receiverTypeOut = headerClass
+        End If
+        staticTypeOut = receiverTypeOut
+        Dim declaredClassText As String
+        declaredClassText = UCase(Trim(ExecVarAt(es, receiverIdx).declType))
+        If declaredClassText <> "" And declaredClassText <> "OBJECT" Then
+            If ExecFindClassDeclNode(ps, declaredClassText) <> -1 Then staticTypeOut = declaredClassText
+        End If
+        ' S-484: THIS.m() is a DIRECT call of the implementation visible from the class whose method is running (THIS is declared
+        ' as that class); ME.m() and the bare m() the front end rewrites to ME.m() dispatch on the real class above.
+        If receiverName = "THIS" Then directBindOut = 1
+        Return 1
+    End If
+
+    ' Alan zinciri alicisi: obj.child.method() / a.b.c()
+    If rk = "FIELD_EXPR" Or rk = "MEMBER_EXPR" Then
+        Dim fieldValue As ExecValue
+        If ExecEvalExpression(ps, receiverNodeIdx, es, fieldValue, errText) = 0 Then Return 0
+
+        If ExecTryResolveBinaryReceiver(ps, es, receiverNodeIdx, fieldValue, receiverTypeOut, receiverAddrOut) = 0 Then
+            If errText = "" Then errText = "exec: method receiver field is not class instance"
+            Return 0
+        End If
+
+        If receiverAddrOut = 0 OrElse ExecObjectIsDead(CUInt(receiverAddrOut)) <> 0 Then
+            errText = "exec: method call on a null object reference: field receiver"
+            Return 0
+        End If
+        If receiverTypeOut = "" Or ExecFindClassDeclNode(ps, receiverTypeOut) = -1 Then
+            errText = "exec: method receiver field type unresolved"
+            Return 0
+        End If
+        staticTypeOut = receiverTypeOut
+        Return 1
+    End If
+
+    ' Fonksiyon/metot/NEW donusu alicisi: factory().method(), obj.method().next(), NEW T().method()
+    Select Case rk
+    Case "CALL_EXPR", "NEW_EXPR", "PAREN_EXPR", "GROUP_EXPR", "EXPR_GROUP", "CAST_EXPR"
+        Dim receiverValue As ExecValue
+        If ExecEvalExpression(ps, receiverNodeIdx, es, receiverValue, errText) = 0 Then Return 0
+
+        receiverAddrOut = ExecValueToInteger(receiverValue)
+        If receiverAddrOut = 0 OrElse ExecObjectIsDead(CUInt(receiverAddrOut)) <> 0 Then
+            errText = "exec: method call on a null object reference: receiver expression"
+            Return 0
+        End If
+
+        Dim inferredExprType As String
+        inferredExprType = ""
+        If ExecTryResolveRuntimeClassByObjectAddr(ps, es, CUInt(receiverAddrOut), inferredExprType) = 0 Then
+            errText = "exec: method receiver expression type unresolved"
+            Return 0
+        End If
+
+        receiverTypeOut = inferredExprType
+        staticTypeOut = receiverTypeOut
+        If rk = "CALL_EXPR" Then
+            Dim indexedStaticVar As Integer = ExecFindVar(es, ps.ast.nodes(receiverNodeIdx).value)
+            If indexedStaticVar >= 0 Then
+                If ExecVarAt(es, indexedStaticVar).isArray <> 0 Then
+                    Dim indexedStaticType As String = UCase(Trim(ExecVarAt(es, indexedStaticVar).declType))
+                    If ExecFindClassDeclNode(ps, indexedStaticType) <> -1 Then staticTypeOut = indexedStaticType
+                End If
+            End If
+        End If
+        Return 1
+    End Select
+
+    errText = "exec: unsupported method receiver expression kind " & rk
+    Return 0
+End Function
+
+Private Function ExecResolveReceiverMethodRoutineIndex(ByRef ps As ParseState, ByRef es As ExecState, ByRef receiverTypeRaw As String, ByRef staticTypeRaw As String, ByVal directBind As Integer, ByRef methodNameRaw As String, ByRef routineIdxOut As Integer, ByRef errText As String) As Integer
+    Dim receiverType As String
+    Dim staticType As String
+    Dim methodUpper As String
+    receiverType = UCase(Trim(receiverTypeRaw))
+    staticType = UCase(Trim(staticTypeRaw))
+    If staticType = "" Then staticType = receiverType
+    methodUpper = UCase(Trim(methodNameRaw))
+    routineIdxOut = -1
+
+    If receiverType = "" Or methodUpper = "" Then
+        errText = "exec: receiver method resolve missing type or method"
+        Return 0
+    End If
+
+    If ExecFindClassDeclNode(ps, receiverType) = -1 Then
+        errText = "exec: receiver type is not class " & receiverType
+        Return 0
+    End If
+
+    ' Runtime vtable dispatch once denenir; override zincirleri icin onceliklidir. THIS.m() (directBind) never goes through the vtable.
+    If directBind = 0 AndAlso ExecFindVTableRoutineIdx(ps, es, receiverType, methodUpper, routineIdxOut) <> 0 Then
+        If routineIdxOut = -1 Then
+            errText = "exec: method body missing for vtable entry " & receiverType & "_" & methodUpper
+            Return 0
+        End If
+
+        Dim declClass As String
+        declClass = ExecInferReceiverClassType(ps, es.runtime.routineDefs(routineIdxOut).nameText)
+        If declClass = "" Then
+            errText = "exec: vtable entry declares unknown class " & es.runtime.routineDefs(routineIdxOut).nameText
+            Return 0
+        End If
+
+        Dim declNode As Integer
+        declNode = ExecFindClassDeclNode(ps, declClass)
+        If declNode = -1 Then
+            errText = "exec: class metadata missing " & declClass
+            Return 0
+        End If
+
+        Dim methodDeclNode As Integer
+        methodDeclNode = ExecFindClassMethodDecl(ps, declNode, methodUpper)
+        If methodDeclNode = -1 Then
+            errText = "exec: vtable method metadata missing " & declClass & "." & methodUpper
+            Return 0
+        End If
+
+        If ExecCanAccessMethod(ps, es, declNode, declClass, methodDeclNode, errText) = 0 Then Return 0
+        Return 1
+    End If
+
+    Dim declaringClass As String
+    Dim methodDecl As Integer
+    ' S-037: not in the vtable = non-virtual: inherited methods are callable (see the
+    ' receiver-variable path above).
+    If ExecFindClassDeclNode(ps, staticType) = -1 Then staticType = receiverType
+    If ExecResolveMethodRoutineInHierarchy(ps, es, staticType, methodUpper, routineIdxOut, declaringClass, methodDecl, 0, errText) = 0 Then
+        If errText = "" Then errText = "exec: unsupported call " & staticType & "_" & methodUpper
+        Return 0
+    End If
+
+    Dim classNode As Integer
+    classNode = ExecFindClassDeclNode(ps, declaringClass)
+    If classNode = -1 Then
+        errText = "exec: class metadata missing " & declaringClass
+        Return 0
+    End If
+
+    If ExecCanAccessMethod(ps, es, classNode, declaringClass, methodDecl, errText) = 0 Then Return 0
+    Return 1
+End Function
+
+Private Function ExecTryEvalReceiverMethodCall(ByRef ps As ParseState, ByRef es As ExecState, ByVal callNameRaw As String, ByVal callNodeIdx As Integer, ByVal expectValue As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    If callNodeIdx < 0 Or callNodeIdx >= ps.ast.count Then Return -1
+    If UCase(Trim(ps.ast.nodes(callNodeIdx).kind)) <> "CALL_EXPR" Then Return -1
+
+    Dim receiverNodeIdx As Integer
+    receiverNodeIdx = ps.ast.nodes(callNodeIdx).left
+    If receiverNodeIdx = -1 Then Return -1
+
+    Dim methodName As String
+    methodName = ExecMethodLeafName(callNameRaw)
+    If methodName = "" Then
+        errText = "exec: method name missing in chained call"
+        Return 0
+    End If
+
+    ' S-146 Model D: ATOMIC .LOAD()/.STORE()/.ADD()/.SUB()/.EXCHANGE()/.CAS().
+    Dim atomicResult As ExecValue
+    Dim atomicRv As Integer
+    atomicRv = ExecInvokeAtomicMember(ps, es, receiverNodeIdx, methodName, callNodeIdx, atomicResult, errText)
+    If atomicRv = 0 Then Return 0
+    If atomicRv > 0 Then
+        gExecLastCallValueEx = atomicResult
+        gExecLastCallValueExValid = 1
+        valueOut = ExecValueToInteger(atomicResult)
+        Return 1
+    End If
+
+    ' S-030: TASK/TASKGROUP .WAIT()/.JOIN()/.CANCEL()/.ADD()/.JOINALL() --
+    ' gercek bir CLASS metodu degildir, asagidaki CLASS alici cozumleyicisinden
+    ' once ozel tutamac yolundan gecer.
+    Dim taskKind As String
+    Dim taskHandleId As Integer
+    Dim taskRecvRv As Integer
+    taskRecvRv = ExecTaskReceiverInfo(ps, es, receiverNodeIdx, taskKind, taskHandleId, errText)
+    If taskRecvRv = 0 Then Return 0
+    If taskRecvRv > 0 Then
+        Dim taskCallResult As ExecValue
+        If ExecInvokeTaskMember(ps, es, taskKind, taskHandleId, methodName, callNodeIdx, taskCallResult, errText) = 0 Then Return 0
+        gExecLastCallValueEx = taskCallResult
+        gExecLastCallValueExValid = 1
+        valueOut = ExecValueToInteger(taskCallResult)
+        Return 1
+    End If
+
+    Dim receiverType As String
+    Dim receiverStaticType As String
+    Dim receiverDirectBind As Integer
+    Dim receiverAddr As Integer
+    Dim receiverRv As Integer
+    receiverRv = ExecResolveReceiverExpr(ps, es, receiverNodeIdx, receiverType, receiverStaticType, receiverDirectBind, receiverAddr, errText)
+    If receiverRv < 0 Then Return -1
+    If receiverRv = 0 Then Return 0
+
+    Dim routineIdx As Integer
+    If ExecResolveReceiverMethodRoutineIndex(ps, es, receiverType, receiverStaticType, receiverDirectBind, methodName, routineIdx, errText) = 0 Then Return 0
+
+    Return ExecInvokeRoutineByIndex(ps, es, routineIdx, callNodeIdx, expectValue, 1, receiverAddr, valueOut, errText)
+End Function
+
+Private Function ExecTryEvalMagicCall(ByRef ps As ParseState, ByRef es As ExecState, ByVal callNameRaw As String, ByVal callNodeIdx As Integer, ByVal expectValue As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    Dim receiverName As String
+    receiverName = UCase(Trim(callNameRaw))
+    If receiverName = "" Then Return -1
+
+    Dim receiverIdx As Integer
+    receiverIdx = ExecFindVar(es, receiverName)
+    If receiverIdx = -1 Then Return -1
+
+    Dim receiverType As String
+    If ExecVarAt(es, receiverIdx).runtimeClassType <> "" Then
+        receiverType = UCase(Trim(ExecVarAt(es, receiverIdx).runtimeClassType))
+    Else
+        receiverType = UCase(Trim(ExecVarAt(es, receiverIdx).declType))
+    End If
+
+    ' A FUNCTION invocation can have a same-named numeric result variable in
+    ' the current frame. Never reinterpret that scalar variable's storage as an
+    ' object header. Callable-object dispatch is eligible only for a declared
+    ' class/interface/OBJECT value or an explicit runtime class binding.
+    If Trim(ExecVarAt(es, receiverIdx).runtimeClassType) = "" Then
+        If receiverType <> "OBJECT" Then
+            If ExecFindClassDeclNode(ps, receiverType) = -1 And ExecFindInterfaceDeclNode(ps, receiverType) = -1 Then
+                Return -1
+            End If
+        End If
+    End If
+
+    Dim receiverAddr As Integer
+    receiverAddr = ExecValueToInteger(ExecVarAt(es, receiverIdx).value)
+    If receiverAddr = 0 Then receiverAddr = CInt(ExecVarAt(es, receiverIdx).addr)
+    If receiverAddr = 0 Then
+        If receiverType = "OBJECT" Or ExecFindClassDeclNode(ps, receiverType) <> -1 Or ExecFindInterfaceDeclNode(ps, receiverType) <> -1 Then
+            errText = "exec: MAGIC_CALL receiver is null " & receiverName
+            Return 0
+        End If
+        Return -1
+    End If
+
+    If receiverType = "" Or receiverType = "OBJECT" Or ExecFindClassDeclNode(ps, receiverType) = -1 Then
+        Dim inferredType As String
+        inferredType = ""
+        If ExecTryResolveRuntimeClassByObjectAddr(ps, es, CUInt(receiverAddr), inferredType) <> 0 Then receiverType = inferredType
+    End If
+
+    If receiverType = "" Or ExecFindClassDeclNode(ps, receiverType) = -1 Then Return -1
+
+    Dim routineIdx As Integer
+    If ExecResolveMagicRoutineInHierarchy(ps, es, receiverType, "MAGIC_CALL", routineIdx) = 0 Then
+        errText = "exec: object is not callable; MAGIC_CALL missing " & receiverType
+        Return 0
+    End If
+
+    Dim argCount As Integer
+    argCount = ExecChildCount(ps, callNodeIdx)
+
+    Dim preparedArgs(Any) As Integer
+    If argCount > 0 Then
+        ReDim preparedArgs(argCount - 1)
+    Else
+        ReDim preparedArgs(0)
+    End If
+
+    Dim ai As Integer
+    For ai = 0 To argCount - 1
+        Dim argNode As Integer
+        argNode = ExecChildAt(ps, callNodeIdx, ai)
+        If argNode = -1 Then
+            errText = "exec: MAGIC_CALL argument missing"
+            Return 0
+        End If
+        preparedArgs(ai) = ExecEvalNode(ps, es, argNode, errText)
+        If errText <> "" Then Return 0
+    Next ai
+
+    If ExecInvokeRoutineByPreparedArgs(ps, es, routineIdx, preparedArgs(), argCount, expectValue, 1, receiverAddr, valueOut, errText) = 0 Then
+        If errText = "" Then errText = "exec: MAGIC_CALL invocation failed " & receiverType
+        Return 0
+    End If
+
+    Return 1
+End Function
+
+Private Function ExecEvalMethodCall(ByRef ps As ParseState, ByRef es As ExecState, ByVal callNameRaw As String, ByVal callNodeIdx As Integer, ByVal expectValue As Integer, ByRef valueOut As Integer, ByRef errText As String) As Integer
+    Dim ownerName As String
+    Dim methodName As String
+    If ExecSplitMethodCallName(callNameRaw, ownerName, methodName) = 0 Then
+        errText = "exec: invalid method call name " & UCase(Trim(callNameRaw))
+        Return 0
+    End If
+
+    Dim routineIdx As Integer
+    Dim prependReceiver As Integer
+    Dim receiverAddr As Integer
+    If ExecResolveMethodRoutineIndex(ps, es, ownerName, methodName, routineIdx, prependReceiver, receiverAddr, errText) = 0 Then Return 0
+
+    Return ExecInvokeRoutineByIndex(ps, es, routineIdx, callNodeIdx, expectValue, prependReceiver, receiverAddr, valueOut, errText)
+End Function

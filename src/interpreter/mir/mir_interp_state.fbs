@@ -1,0 +1,245 @@
+#ifndef UXB_MIR_INTERP_STATE_FBS
+#define UXB_MIR_INTERP_STATE_FBS
+
+#include once "../../mir/mir_instruction.fbs"
+#include once "../common/interp_context.fbs"
+
+Type UXBMIRInterpVar
+    nameText As String
+    ' upper-cased/trimmed copy of nameText, computed once at creation: lookups used
+    ' to UCase(Trim()) EVERY variable name on EVERY lookup (thousands of temporaries
+    ' in a long program => milliseconds per interpreter step)
+    nameKey As String
+    value As UXBInterpValue
+    scopeDepth As Integer
+    ' S-071: once a scalar's address escapes through VARPTR, its value is kept
+    ' in this raw, declared-width cell (the address VARPTR hands out) instead
+    ' of only in the multi-field `value` struct. `value` holds separate
+    ' intValue/floatValue fields, so its own addresses are not the variable's
+    ' typed storage (an F64's bytes are NOT at &intValue, an F32 needs a 4-byte
+    ' single, a 32-bit POKE must not disturb neighbouring bytes). See
+    ' UXBMIRInterpPinStore/PinLoad below: FindVar refreshes `value` from the
+    ' cell before any read, and every write stores back into it.
+    pinned As Integer = 0
+    pinWidth As Integer = 0
+    pinType As String
+    pinCell(0 To 15) As UByte
+    ' S-442: a UNION value owns one raw overlay cell. Keeping it on the
+    ' variable (rather than in a single interpreter-global scratch cell) makes
+    ' two UNION variables independent while preserving the canonical MIR ABI.
+    recordCellBytes As Integer = 0
+    recordCell(0 To 255) As UByte
+    ' R2/S-113: values of inline arrays inside scalar TYPE records. These
+    ' cells stay attached to the root variable, avoiding a synthetic heap copy.
+    inlineFieldCount As Integer = 0
+    inlineFieldNames(0 To 7) As String
+    inlineFieldItems(0 To 7, 0 To 255) As UXBInterpValue
+    inlineFieldItemCounts(0 To 7) As Integer
+    ' S-167: BYREF parametre cagiranin deposunun takma adidir (kopya degil). Sifir degilse bu
+    ' hucre yalniz bir ad tasir; tum okuma/yazmalar hedef hucreye gider (UXBMIRInterpFindVar /
+    ' UXBMIRInterpSetVar). Hedef daima daha dis bir kapsamdadir, bu hucreden once silinmez.
+    aliasOf As UXBMIRInterpVar Ptr = 0
+End Type
+
+Type UXBMIRInterpLabel
+    nameText As String
+    nameKey As String
+    indexValue As Integer
+End Type
+
+' K3 iterator handle table.  A handle is an index into this table, not a
+' collection heap id; CLOSE can therefore be idempotent without invalidating
+' the user collection itself.
+Type UXBMIRIteratorState
+    active As Integer
+    closed As Integer
+    sourceKind As String
+    sourceText As String
+    sourceId As Integer
+    cursor As Integer
+    limit As Integer
+    policy As String
+    ownsSnapshot As Integer
+    lastAuxValue As UXBInterpValue
+End Type
+
+' S-071: each variable lives in its own heap cell and vars() holds only
+' POINTERS to them. With the old by-value vars(Any) As UXBMIRInterpVar, any
+' ReDim (a new variable or compiler temporary appearing) relocated every
+' variable, so a VARPTR address taken earlier silently went stale. Now
+' ReDim moves only the pointer table; a variable's own storage keeps one
+' stable address for its whole scope, which is what NATIVE PEEK/POKE/MEMCOPY
+' through VARPTR need (the locked "one real backing storage" model) -- no
+' mirror copy required. The destructor releases whatever is still alive when
+' the interpreter run ends.
+#include once "../../common/uxb_stackdepth.fbs"
+
+' S-543: kullanici rutin cagri derinligi ust siniri (AST ile ayni deger). Gercek sinir UXBMirCallDepthLimit(): yigin
+' boyutundan hesaplanir. Asilinca "MIR: call stack limit exceeded". Onceden sayac yoktu: derinlik ~50'yi asan
+' ozyineleme iletisiz erisim ihlaliydi (MIR bir seviyede ~20-26 KB yigin tuketir).
+Const UXB_MIR_MAX_CALL_DEPTH As Integer = 1000
+Const UXB_MIR_BYTES_PER_CALL_LEVEL As Integer = 28672
+
+Function UXBMirCallDepthLimit() As Integer
+    Return UXBStackSafeCallDepth(UXB_MIR_BYTES_PER_CALL_LEVEL, UXB_MIR_MAX_CALL_DEPTH)
+End Function
+
+Type UXBMIRInterpState
+    invokeDepth As Integer = 0
+    libraryHeap As UXBInterpHeap Ptr = 0
+    vars(Any) As UXBMIRInterpVar Ptr
+    varCount As Integer = 0
+    Declare Destructor()
+    labels(Any) As UXBMIRInterpLabel
+    labelCount As Integer
+    iterators(Any) As UXBMIRIteratorState
+    iteratorCount As Integer
+    gosubReturns(Any) As Integer
+    gosubDepth As Integer
+    gosubMaxDepth As Integer
+    nextIndex As Integer
+    jumpRequested As Integer
+    returnRequested As Integer
+    returnValue As UXBInterpValue
+    currentScopeDepth As Integer
+    visibleRoutineScope As Integer
+    shellNowait As Integer
+    shellTimeoutMs As Integer
+    shellRunPath As String
+    shellOutPath As String
+    shellErrPath As String
+    shellOutVar As String
+    shellErrVar As String
+    shellCodeVar As String
+    filePrintRuntimeHandle As Integer
+    filePrintBuffer As String
+    filePrintTrailingSep As String
+    filePrintActive As Integer
+    ' PERF-1: calisma basinda bir kez cozulen talimat tablosu ve satir ici onbellekler. Boyutlar talimat/isleneni
+    ' sayisindan bir kez hesaplanir (calisirken buyume yok). insBase, onbellegin hangi talimat dizisine ait oldugunu
+    ' belirler; dizi disindan gelen (kopya ya da sentetik) bir kayit her zaman eski arama yolunu kullanir.
+    ' varGen: degisken tablosunun yapisi (yeni hucre, takma ad, kapsam giris/cikis, gorunur rutin kapsami) her
+    ' degistiginde artar; bir isleneni onbellegi yalniz kaydedildigi nesilde gecerlidir.
+    insBase As UXBMIRInstructionRecord Ptr = 0
+    insCount As Integer = 0
+    varGen As Integer = 1
+    decCanon(Any) As String
+    decGroup(Any) As String
+    decVerify(Any) As Integer        ' 0 = henuz yok, 1 = gecerli, 2 = gecersiz (decVerifyErr)
+    decVerifyErr(Any) As String
+    decDecision(Any) As String
+    decFnLabel(Any) As Integer
+    decJump(Any) As Integer          ' sicrama hedefi; -2 = cozulmedi
+    opBase(Any) As Integer
+    opGen(Any) As Integer
+    opIdx(Any) As Integer
+    resGen(Any) As Integer
+    resIdx(Any) As Integer
+    decConstState(Any) As Integer    ' LOAD_CONST: 0 = cozulmedi, 1 = deger, 2 = deger + hucreye yaz
+    decConst(Any) As UXBInterpValue
+    ' PERF-3: sicak yol sinifi (UXB_MIR_FAST_*), U32 sonuc daraltmasi ve isleneni sabit/literal onbellegi.
+    decFast(Any) As Integer
+    decU32(Any) As Integer
+    ' PERF-5: isaretli makine tamsayisi ikili islemi (1 ADD 2 SUB 3 MUL 4 LT 5 LE 6 GT 7 GE; 0 = yok). Yalniz sonuc turu
+    ' U32/U64 olmayan talimatlar; anlam UXBMIRInterpExecArith'in tamsayi dali ile ayni.
+    decArith(Any) As Byte
+    opLitGen(Any) As Integer
+    opLit(Any) As UXBInterpValue
+    scratchL As UXBInterpValue
+    scratchR As UXBInterpValue
+    scratchRes As UXBInterpValue
+End Type
+
+Const UXB_MIR_FAST_NONE As Integer = 0
+Const UXB_MIR_FAST_BINARY As Integer = 1      ' ARITH (bilesik atama degil) / EXPR: iki isleneni -> sonuc
+Const UXB_MIR_FAST_STORE As Integer = 2       ' STORE_VAR [hedef, deger]
+Const UXB_MIR_FAST_NOP As Integer = 3         ' LABEL / LOOP_BEGIN / ... (kontrol, etkisiz)
+Const UXB_MIR_FAST_JMP As Integer = 4
+Const UXB_MIR_FAST_JZ As Integer = 5
+Const UXB_MIR_FAST_JNZ As Integer = 6
+Const UXB_MIR_FAST_STORE_RES As Integer = 7   ' STORE_VAR hedef = resultName, deger = isleneni 0 (MIR'nin olagan STORE bicimi)
+
+' Byte width of a declared scalar type's raw representation, 0 = no native
+' scalar layout (strings, objects, F80/EXTENDED, ...): VARPTR fails closed there.
+Private Function UXBMIRInterpPinWidth(ByVal typeText As String) As Integer
+    Select Case typeText
+    Case "I8", "BYTE", "SBYTE", "U8", "UBYTE", "BOOL", "BOOLEAN"
+        Return 1
+    Case "I16", "SHORT", "U16", "USHORT"
+        Return 2
+    Case "I32", "INTEGER", "INT", "LONG", "U32", "UINTEGER", "UINT", "ULONG", "F32", "SINGLE"
+        Return 4
+    Case "I64", "LONGINT", "U64", "ULONGINT", "F64", "DOUBLE", "PTR", "STRPTR", "WSTRPTR", "POINTER"
+        Return 8
+    End Select
+    Return 0
+End Function
+
+Private Sub UXBMIRInterpPinStore(ByRef pv As UXBMIRInterpVar)
+    Dim cellPtr As UByte Ptr = @pv.pinCell(0)
+    Select Case pv.pinType
+    Case "F32", "SINGLE"
+        *CPtr(Single Ptr, cellPtr) = CSng(pv.value.floatValue)
+    Case "F64", "DOUBLE"
+        *CPtr(Double Ptr, cellPtr) = pv.value.floatValue
+    Case Else
+        Dim storeBits As ULongInt = CULngInt(pv.value.intValue)
+        Select Case pv.pinWidth
+        Case 1
+            cellPtr[0] = CUByte(storeBits And &hFFULL)
+        Case 2
+            *CPtr(UShort Ptr, cellPtr) = CUShort(storeBits And &hFFFFULL)
+        Case 4
+            *CPtr(ULong Ptr, cellPtr) = CULng(storeBits And &hFFFFFFFFULL)
+        Case Else
+            *CPtr(ULongInt Ptr, cellPtr) = storeBits
+        End Select
+    End Select
+End Sub
+
+Private Sub UXBMIRInterpPinLoad(ByRef pv As UXBMIRInterpVar)
+    Dim cellPtr As UByte Ptr = @pv.pinCell(0)
+    Dim loaded As UXBInterpValue
+    Select Case pv.pinType
+    Case "F32", "SINGLE"
+        loaded = UXBInterpValueFloat(CDbl(*CPtr(Single Ptr, cellPtr)))
+    Case "F64", "DOUBLE"
+        loaded = UXBInterpValueFloat(*CPtr(Double Ptr, cellPtr))
+    Case Else
+        Dim loadBits As ULongInt
+        Select Case pv.pinWidth
+        Case 1
+            loadBits = cellPtr[0]
+        Case 2
+            loadBits = *CPtr(UShort Ptr, cellPtr)
+        Case 4
+            loadBits = *CPtr(ULong Ptr, cellPtr)
+        Case Else
+            loadBits = *CPtr(ULongInt Ptr, cellPtr)
+        End Select
+        loaded = UXBInterpValueUInt(loadBits)
+    End Select
+    pv.value = UXBInterpApplyDeclaredType(loaded, pv.pinType)
+End Sub
+
+Destructor UXBMIRInterpState()
+    Dim i As Integer
+    For i = 0 To varCount - 1
+        If vars(i) <> 0 Then Delete vars(i)
+    Next i
+End Destructor
+
+Declare Sub UXBMIRInterpStateInit(ByRef st As UXBMIRInterpState)
+Declare Sub UXBMIRInterpEnterScope(ByRef st As UXBMIRInterpState)
+Declare Sub UXBMIRInterpLeaveScope(ByRef st As UXBMIRInterpState)
+Declare Sub UXBMIRInterpSetVar(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByRef v As UXBInterpValue)
+Declare Sub UXBMIRInterpAssignVar(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByRef v As UXBInterpValue)
+Declare Sub UXBMIRInterpBindAlias(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByVal targetIdx As Integer)
+Declare Function UXBMIRInterpGetOperand(ByRef st As UXBMIRInterpState, ByVal operandText As String) As UXBInterpValue
+Declare Function UXBMIRInterpFindVar(ByRef st As UXBMIRInterpState, ByVal nameText As String) As Integer
+Declare Sub UXBMIRInterpAddLabel(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByVal indexValue As Integer)
+Declare Function UXBMIRInterpFindLabel(ByRef st As UXBMIRInterpState, ByVal nameText As String) As Integer
+Declare Sub UXBMIRInterpBuildLabels(ByRef st As UXBMIRInterpState, instructions() As UXBMIRInstructionRecord, ByVal instructionCount As Integer)
+Declare Function UXBMIRInterpDispatch(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState) As UXBInterpValue
+
+#endif

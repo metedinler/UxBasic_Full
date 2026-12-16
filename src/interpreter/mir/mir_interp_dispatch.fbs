@@ -1,0 +1,1002 @@
+#ifndef UXB_MIR_INTERP_DISPATCH_FBS
+#define UXB_MIR_INTERP_DISPATCH_FBS
+
+#include once "../../mir/mir_instruction.fbs"
+#include once "../../mir/verify/mir_verify.fbs"
+#include once "../common/interp_context.fbs"
+#include once "mir_interp_state.fbs"
+#include once "mir_interp_registry.fbs"
+#include once "mir_interp_arith.fbs"
+#include once "mir_interp_string.fbs"
+#include once "mir_interp_array_object.fbs"
+#include once "mir_interp_memory.fbs"
+#include once "mir_interp_file.fbs"
+#include once "mir_interp_runtime_call.fbs"
+#include once "mir_interp_call.fbs"
+#include once "mir_interp_ffi.fbs"
+#include once "mir_interp_fail_closed.fbs"
+#include once "mir_interp_iterator.fbs"
+#include once "../../runtime/runtime_service_dispatch.fbs"
+
+Sub UXBMIRInterpStateInit(ByRef st As UXBMIRInterpState)
+    Dim initFreeIdx As Integer
+    For initFreeIdx = 0 To st.varCount - 1
+        If st.vars(initFreeIdx) <> 0 Then Delete st.vars(initFreeIdx)
+    Next initFreeIdx
+    st.varCount = 0
+    st.varGen += 1
+    st.insBase = 0
+    st.insCount = 0
+    st.labelCount = 0
+    st.gosubDepth = 0
+    st.iteratorCount = 0
+    st.gosubMaxDepth = 4096
+    st.invokeDepth = 0   ' S-543
+    st.nextIndex = 0
+    st.jumpRequested = 0
+    st.returnRequested = 0
+    st.returnValue = UXBInterpValueVoid()
+    st.currentScopeDepth = 0
+    st.visibleRoutineScope = 0
+    st.shellNowait = 0
+    st.shellTimeoutMs = 0
+    st.shellRunPath = ""
+    st.shellOutPath = ""
+    st.shellErrPath = ""
+    st.shellOutVar = ""
+    st.shellErrVar = ""
+    st.shellCodeVar = ""
+    st.filePrintRuntimeHandle = 0
+    st.filePrintBuffer = ""
+    st.filePrintTrailingSep = ""
+    st.filePrintActive = 0
+    Erase st.vars
+    Erase st.labels
+    Erase st.iterators
+    Erase st.gosubReturns
+End Sub
+
+Private Function UXBMIRInterpNormName(ByVal nameText As String) As String
+    Return UCase(Trim(nameText))
+End Function
+
+Private Function UXBMIRInterpIsReferenceName(ByVal textValue As String) As Integer
+    Dim s As String = Trim(textValue)
+    If s = "" Then Return 0
+    If Left(s, 1) = Chr(34) Then Return 0
+    If UCase(s) = "TRUE" Or UCase(s) = "FALSE" Then Return 0
+    If Asc(Left(s, 1)) >= Asc("0") And Asc(Left(s, 1)) <= Asc("9") Then Return 0
+    If Left(s, 1) = "-" And Len(s) > 1 Then
+        Dim c As String = Mid(s, 2, 1)
+        If Asc(c) >= Asc("0") And Asc(c) <= Asc("9") Then Return 0
+    End If
+    Return 1
+End Function
+
+' S-167: takma ad hucresinin (BYREF parametre) hedef hucresinin indeksi; takma ad degilse idx.
+Private Function UXBMIRInterpResolveAliasIdx(ByRef st As UXBMIRInterpState, ByVal idx As Integer) As Integer
+    If idx < 0 Or idx >= st.varCount Then Return idx
+    Dim target As UXBMIRInterpVar Ptr = st.vars(idx)->aliasOf
+    If target = 0 Then Return idx
+    Dim j As Integer
+    For j = idx - 1 To 0 Step -1
+        If st.vars(j) = target Then Return j
+    Next j
+    Return idx
+End Function
+
+Function UXBMIRInterpFindVar(ByRef st As UXBMIRInterpState, ByVal nameText As String) As Integer
+    Dim key As String = UXBMIRInterpNormName(nameText)
+    Dim i As Integer
+    For i = st.varCount - 1 To 0 Step -1
+        If st.vars(i)->scopeDepth <> 0 And st.vars(i)->scopeDepth <> st.visibleRoutineScope Then Continue For
+        If st.vars(i)->nameKey = key Then
+            i = UXBMIRInterpResolveAliasIdx(st, i)
+            ' S-071: a pinned scalar's truth is its raw cell (a POKE through
+            ' VARPTR may have changed it) -- refresh before anyone reads it.
+            If st.vars(i)->pinned <> 0 Then UXBMIRInterpPinLoad *st.vars(i)
+            Return i
+        End If
+    Next i
+    Return -1
+End Function
+
+Declare Function UXBMIRInterpFindCurrentVar(ByRef st As UXBMIRInterpState, ByVal nameText As String) As Integer
+
+' S-167: `nameText` adli, mevcut kapsamda `targetIdx` hucresinin takma adi olan bir hucre kurar.
+Sub UXBMIRInterpBindAlias(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByVal targetIdx As Integer)
+    If Trim(nameText) = "" Or targetIdx < 0 Or targetIdx >= st.varCount Then Exit Sub
+    Dim target As UXBMIRInterpVar Ptr = st.vars(targetIdx)
+    Dim idx As Integer = UXBMIRInterpFindCurrentVar(st, nameText)
+    If idx < 0 Then
+        If st.varCount = 0 Then
+            ReDim st.vars(0)
+        Else
+            ReDim Preserve st.vars(st.varCount)
+        End If
+        idx = st.varCount
+        st.varCount += 1
+        st.vars(idx) = New UXBMIRInterpVar
+        st.vars(idx)->nameText = Trim(nameText)
+        st.vars(idx)->nameKey = UXBMIRInterpNormName(nameText)
+        st.vars(idx)->scopeDepth = st.currentScopeDepth
+    End If
+    st.varGen += 1
+    If st.vars(idx) = target Then Exit Sub
+    st.vars(idx)->aliasOf = target
+End Sub
+
+Private Function UXBMIRInterpFindCurrentVar(ByRef st As UXBMIRInterpState, ByVal nameText As String) As Integer
+    Dim key As String = UXBMIRInterpNormName(nameText)
+    Dim i As Integer
+    For i = st.varCount - 1 To 0 Step -1
+        If st.vars(i)->scopeDepth = st.currentScopeDepth And st.vars(i)->nameKey = key Then Return i
+    Next i
+    Return -1
+End Function
+
+Sub UXBMIRInterpEnterScope(ByRef st As UXBMIRInterpState)
+    st.currentScopeDepth += 1
+    st.varGen += 1
+End Sub
+
+Sub UXBMIRInterpLeaveScope(ByRef st As UXBMIRInterpState)
+    If st.currentScopeDepth <= 0 Then Exit Sub
+    st.varGen += 1
+    If st.libraryHeap <> 0 Then UXBInterpHeapReleaseLibraryScope *st.libraryHeap, st.currentScopeDepth
+    Dim writePos As Integer
+    Dim readPos As Integer
+    writePos = 0
+    For readPos = 0 To st.varCount - 1
+        If st.vars(readPos)->scopeDepth <> st.currentScopeDepth Then
+            If writePos <> readPos Then st.vars(writePos) = st.vars(readPos)
+            writePos += 1
+        Else
+            Delete st.vars(readPos)
+        End If
+    Next readPos
+    st.varCount = writePos
+    If st.varCount <= 0 Then
+        Erase st.vars
+    Else
+        ReDim Preserve st.vars(st.varCount - 1)
+    End If
+    st.currentScopeDepth -= 1
+End Sub
+
+Sub UXBMIRInterpSetVar(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByRef v As UXBInterpValue)
+    If Trim(nameText) = "" Then Exit Sub
+    Dim idx As Integer = UXBMIRInterpFindCurrentVar(st, nameText)
+    If idx < 0 Then
+        If st.varCount = 0 Then
+            ReDim st.vars(0)
+        Else
+            ReDim Preserve st.vars(st.varCount)
+        End If
+        idx = st.varCount
+        st.varCount += 1
+        st.vars(idx) = New UXBMIRInterpVar
+        st.vars(idx)->nameText = Trim(nameText)
+        st.vars(idx)->nameKey = UXBMIRInterpNormName(nameText)
+        st.vars(idx)->scopeDepth = st.currentScopeDepth
+        st.varGen += 1
+    End If
+    idx = UXBMIRInterpResolveAliasIdx(st, idx)
+    st.vars(idx)->value = v
+    If st.vars(idx)->pinned <> 0 Then UXBMIRInterpPinStore *st.vars(idx)
+End Sub
+
+' S-031/K9: keep the legacy flat aggregate member cells synchronized when a
+' TYPE value is copied from an iterator result into a local TYPE variable.
+' Some older lowering records still read ITEM.FIELD as a storage operand;
+' copying the object fields here preserves that ABI while the object handle
+' remains the authoritative aggregate value.
+Private Sub UXBMIRInterpSyncAggregateFields(ByRef st As UXBMIRInterpState, ByVal targetName As String, ByRef valueIn As UXBInterpValue)
+    If st.libraryHeap = 0 Or valueIn.kind <> UXB_VAL_OBJECT Then Exit Sub
+    Dim id As Integer = valueIn.objectId
+    If id < 0 Or id >= st.libraryHeap->slotCount Then Exit Sub
+    If st.libraryHeap->slots(id).active = 0 Then Exit Sub
+    If UCase(st.libraryHeap->slots(id).slotKind) <> "OBJECT" Then Exit Sub
+    Dim i As Integer
+    For i = 0 To st.libraryHeap->slots(id).count - 1
+        Dim fieldValue As UXBInterpValue = st.libraryHeap->slots(id).values(i)
+        UXBMIRInterpSetVar st, targetName & "." & st.libraryHeap->slots(id).names(i), fieldValue
+    Next i
+End Sub
+
+Sub UXBMIRInterpAssignVar(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByRef v As UXBInterpValue)
+    If Trim(nameText) = "" Then Exit Sub
+    Dim idx As Integer = UXBMIRInterpFindVar(st, nameText)
+    If idx >= 0 Then
+        Dim declaredType As String = st.vars(idx)->value.typeName
+        ' S-160: istisna degeri her THROW'da kendi tipini tasir (sayi ya da metin).
+        If UCase(Trim(nameText)) = "__MIR_EXC_VALUE" Then declaredType = ""
+        If declaredType <> "" And declaredType <> "VOID" Then
+            If UXBInterpApplyDeclaredNumericFast(st.vars(idx)->value, v, declaredType) = 0 Then st.vars(idx)->value = UXBInterpApplyDeclaredType(v, declaredType)
+        Else
+            st.vars(idx)->value = v
+        End If
+        If st.vars(idx)->pinned <> 0 Then UXBMIRInterpPinStore *st.vars(idx)
+        UXBMIRInterpSyncAggregateFields st, nameText, st.vars(idx)->value
+        Exit Sub
+    End If
+    UXBMIRInterpSetVar st, nameText, v
+    UXBMIRInterpSyncAggregateFields st, nameText, v
+End Sub
+
+Function UXBMIRInterpGetOperand(ByRef st As UXBMIRInterpState, ByVal operandText As String) As UXBInterpValue
+    Dim key As String = Trim(operandText)
+    If key = "" Then Return UXBInterpValueVoid()
+    ' S-031/K9: a TYPE element copied out of an ARRAY iterator is a real
+    ' aggregate value (a heap OBJECT handle).  The lowering of a member read
+    ' can still arrive here as the compact name ITEM.FIELD when the source
+    ' expression is a local aggregate.  Treat that spelling as a field path
+    ' before falling back to literal parsing; otherwise every field silently
+    ' read as the default zero value (the old flat-variable lookup).
+    Dim dotPos As Integer = InStr(key, ".")
+    If dotPos > 1 And st.libraryHeap <> 0 Then
+        Dim rootName As String = Left(key, dotPos - 1)
+        Dim rootIdx As Integer = UXBMIRInterpFindVar(st, rootName)
+        If rootIdx >= 0 Then
+            Dim current As UXBInterpValue = st.vars(rootIdx)->value
+            Dim rest As String = Mid(key, dotPos + 1)
+            Dim partStart As Integer = 1
+            Dim partEnd As Integer
+            Dim resolved As Integer = 1
+            Do
+                partEnd = InStr(partStart, rest, ".")
+                Dim fieldPart As String
+                If partEnd > 0 Then
+                    fieldPart = Mid(rest, partStart, partEnd - partStart)
+                Else
+                    fieldPart = Mid(rest, partStart)
+                End If
+                fieldPart = Trim(fieldPart)
+                ' Aggregate values may arrive from a legacy TYPE cell with the
+                ' declared type tag but a non-OBJECT kind.  If its handle slot
+                ' is a live OBJECT, normalize it before walking the path.
+                If current.kind <> UXB_VAL_OBJECT And current.objectId >= 0 And current.objectId < st.libraryHeap->slotCount Then
+                    If st.libraryHeap->slots(current.objectId).active <> 0 And UCase(st.libraryHeap->slots(current.objectId).slotKind) = "OBJECT" Then
+                        current = UXBInterpValueHandle("OBJECT", current.objectId)
+                    End If
+                End If
+                If fieldPart = "" Or current.kind <> UXB_VAL_OBJECT Then
+                    resolved = 0
+                    Exit Do
+                End If
+                Dim nextValue As UXBInterpValue = UXBInterpValueVoid()
+                If UXBInterpHeapGetField(*st.libraryHeap, current.objectId, fieldPart, nextValue) = 0 Then
+                    resolved = 0
+                    Exit Do
+                End If
+                current = nextValue
+                If partEnd <= 0 Then Exit Do
+                partStart = partEnd + 1
+            Loop
+            If resolved <> 0 Then Return current
+        End If
+    End If
+    Dim idx As Integer = UXBMIRInterpFindVar(st, key)
+    If idx >= 0 Then Return st.vars(idx)->value
+    If Left(key, 1) = Chr(34) And Right(key, 1) = Chr(34) And Len(key) >= 2 Then Return UXBInterpValueString(Mid(key, 2, Len(key) - 2))
+    Return UXBInterpValueFromLiteral(key)
+End Function
+
+' PERF-1: talimat kaydinin cozulmus tablodaki sirasi; kayit bu calismanin dizisinde degilse -1.
+Function UXBMIRInterpDecIdx(ByRef st As UXBMIRInterpState, ByRef ins As UXBMIRInstructionRecord) As Integer
+    If st.insBase = 0 Then Return -1
+    Dim d As Integer = @ins - st.insBase
+    If d < 0 Or d >= st.insCount Then Return -1
+    Return d
+End Function
+
+' PERF-1: isleneni k'nin degeri. Ayni nesilde ayni talimatin isleneni ayni hucreye cozulur (UXBMIRInterpFindVar ile
+' birebir ayni kural: takma ad cozulmus, gorunurluk dahil); nesil degistiyse yeniden aranir ve kaydedilir.
+Function UXBMIRInterpGetOperandAt(ByRef st As UXBMIRInterpState, ByRef ins As UXBMIRInstructionRecord, ByVal k As Integer, ByVal d As Integer) As UXBInterpValue
+    If k < 0 Or k >= ins.operandCount Then Return UXBInterpValueVoid()
+    If d < 0 Then Return UXBMIRInterpGetOperand(st, ins.operands(k))
+    Dim slot As Integer = st.opBase(d) + k
+    Dim vi As Integer
+    If st.opGen(slot) = st.varGen Then
+        vi = st.opIdx(slot)
+        If vi >= 0 Then
+            If st.vars(vi)->pinned <> 0 Then UXBMIRInterpPinLoad *st.vars(vi)
+            Return st.vars(vi)->value
+        End If
+        Return UXBMIRInterpGetOperand(st, ins.operands(k))
+    End If
+    vi = -1
+    If Trim(ins.operands(k)) <> "" Then vi = UXBMIRInterpFindVar(st, ins.operands(k))
+    st.opGen(slot) = st.varGen
+    st.opIdx(slot) = vi
+    If vi >= 0 Then Return st.vars(vi)->value
+    Return UXBMIRInterpGetOperand(st, ins.operands(k))
+End Function
+
+'' PERF-3: isleneni k'nin degerine isaretci (kopyasiz). Hucre ise hucrenin degeri; degilse (literal ya da henuz
+' olmayan ad) UXBMIRInterpGetOperand sonucu isleneni yuvasinda nesil boyunca saklanir. Isaretci yalniz degisken
+' tablosu degismeden kullanilir (tek talimatin yurutulmesi suresince).
+Function UXBMIRInterpOperandPtrAt(ByRef st As UXBMIRInterpState, ByRef ins As UXBMIRInstructionRecord, ByVal k As Integer, ByVal d As Integer, ByRef scratch As UXBInterpValue) As UXBInterpValue Ptr
+    If d < 0 Or k >= ins.operandCount Then
+        scratch = UXBMIRInterpGetOperandAt(st, ins, k, d)
+        Return @scratch
+    End If
+    Dim slot As Integer = st.opBase(d) + k
+    If st.opGen(slot) <> st.varGen Then
+        Dim fi As Integer = -1
+        If Trim(ins.operands(k)) <> "" Then fi = UXBMIRInterpFindVar(st, ins.operands(k))
+        st.opIdx(slot) = fi
+        st.opGen(slot) = st.varGen
+    End If
+    Dim vi As Integer = st.opIdx(slot)
+    If vi >= 0 Then
+        If st.vars(vi)->pinned <> 0 Then UXBMIRInterpPinLoad *st.vars(vi)
+        Return @st.vars(vi)->value
+    End If
+    If st.opLitGen(slot) <> st.varGen Then
+        st.opLit(slot) = UXBMIRInterpGetOperand(st, ins.operands(k))
+        st.opLitGen(slot) = st.varGen
+    End If
+    Return @st.opLit(slot)
+End Function
+
+' PERF-1: UXBMIRInterpSetVar(st, ins.resultName, v) ile ayni anlam; hucre (mevcut kapsam + takma ad cozumu) nesil
+' boyunca onbellekte tutulur.
+Sub UXBMIRInterpSetResultAt(ByRef st As UXBMIRInterpState, ByRef ins As UXBMIRInstructionRecord, ByRef v As UXBInterpValue, ByVal d As Integer)
+    If d < 0 Then
+        UXBMIRInterpSetVar st, ins.resultName, v
+        Exit Sub
+    End If
+    If st.resGen(d) = st.varGen Then
+        Dim p As UXBMIRInterpVar Ptr = st.vars(st.resIdx(d))
+        p->value = v
+        If p->pinned <> 0 Then UXBMIRInterpPinStore *p
+        Exit Sub
+    End If
+    UXBMIRInterpSetVar st, ins.resultName, v
+    Dim ri As Integer = UXBMIRInterpFindCurrentVar(st, ins.resultName)
+    If ri < 0 Then Exit Sub
+    st.resIdx(d) = UXBMIRInterpResolveAliasIdx(st, ri)
+    st.resGen(d) = st.varGen
+End Sub
+
+Sub UXBMIRInterpAddLabel(ByRef st As UXBMIRInterpState, ByVal nameText As String, ByVal indexValue As Integer)
+    If Trim(nameText) = "" Then Exit Sub
+    If st.labelCount = 0 Then
+        ReDim st.labels(0)
+    Else
+        ReDim Preserve st.labels(st.labelCount)
+    End If
+    st.labels(st.labelCount).nameText = Trim(nameText)
+    st.labels(st.labelCount).nameKey = UXBMIRInterpNormName(nameText)
+    st.labels(st.labelCount).indexValue = indexValue
+    st.labelCount += 1
+End Sub
+
+Function UXBMIRInterpFindLabel(ByRef st As UXBMIRInterpState, ByVal nameText As String) As Integer
+    Dim key As String = UXBMIRInterpNormName(nameText)
+    Dim i As Integer
+    For i = 0 To st.labelCount - 1
+        If st.labels(i).nameKey = key Then Return st.labels(i).indexValue
+    Next i
+    Return -1
+End Function
+
+Sub UXBMIRInterpBuildLabels(ByRef st As UXBMIRInterpState, instructions() As UXBMIRInstructionRecord, ByVal instructionCount As Integer)
+    Dim i As Integer
+    For i = 0 To instructionCount - 1
+        Dim op As String = UXBMIRStep4CanonicalOpcode(instructions(i).opcode)
+        If op = "MIR_LABEL" Or op = "MIR_LOOP_BEGIN" Or op = "MIR_SELECT_BEGIN" Then
+            Dim labelName As String = instructions(i).resultName
+            If labelName = "" And instructions(i).operandCount > 0 Then labelName = instructions(i).operands(0)
+            UXBMIRInterpAddLabel st, labelName, i
+        End If
+    Next i
+End Sub
+
+' PERF-1: talimat dizisini bir kez coz (kanonik opkod, grup, karar, islev etiketi) ve onbellek tablolarini kur.
+' Dogrulama ve sicrama hedefi ilk calismada bir kez yapilir (hata zamanlamasi degismez: hatali talimat ancak
+' calistiginda raporlanir).
+Sub UXBMIRInterpPredecode(ByRef st As UXBMIRInterpState, instructions() As UXBMIRInstructionRecord, ByVal instructionCount As Integer)
+    st.insBase = 0
+    st.insCount = 0
+    If instructionCount <= 0 Then Exit Sub
+    ReDim st.decCanon(0 To instructionCount - 1)
+    ReDim st.decGroup(0 To instructionCount - 1)
+    ReDim st.decVerify(0 To instructionCount - 1)
+    ReDim st.decVerifyErr(0 To instructionCount - 1)
+    ReDim st.decDecision(0 To instructionCount - 1)
+    ReDim st.decFnLabel(0 To instructionCount - 1)
+    ReDim st.decJump(0 To instructionCount - 1)
+    ReDim st.opBase(0 To instructionCount - 1)
+    ReDim st.resGen(0 To instructionCount - 1)
+    ReDim st.resIdx(0 To instructionCount - 1)
+    ReDim st.decConstState(0 To instructionCount - 1)
+    ReDim st.decConst(0 To instructionCount - 1)
+    ReDim st.decFast(0 To instructionCount - 1)
+    ReDim st.decU32(0 To instructionCount - 1)
+    ReDim st.decArith(0 To instructionCount - 1)
+    Dim i As Integer, total As Integer = 0, n As Integer
+    For i = 0 To instructionCount - 1
+        st.decCanon(i) = UXBMIRStep4CanonicalOpcode(instructions(i).opcode)
+        st.decGroup(i) = UXBMIRStep4OpcodeGroup(instructions(i).opcode)
+        st.decDecision(i) = UXBMIRInterpDecisionForOpcode(instructions(i).opcode)
+        st.decFnLabel(i) = IIf(st.decCanon(i) = "MIR_LABEL" AndAlso UCase(Trim(instructions(i).sourceAstKind)) = "MIR_FUNCTION_LABEL", 1, 0)
+        st.decJump(i) = -2
+        st.decU32(i) = IIf(UXBStep3TypeIsU32(instructions(i).resultType) <> 0, 1, 0)
+        Select Case st.decCanon(i)
+        Case "MIR_LABEL", "MIR_LOOP_BEGIN", "MIR_LOOP_END", "MIR_SELECT_BEGIN", "MIR_CASE", "MIR_CASE_ELSE", "MIR_SELECT_END"
+            st.decFast(i) = IIf(st.decFnLabel(i) = 0, UXB_MIR_FAST_NOP, UXB_MIR_FAST_NONE)
+        Case "MIR_JMP", "MIR_GOTO": st.decFast(i) = UXB_MIR_FAST_JMP
+        Case "MIR_JMP_IF_FALSE": st.decFast(i) = UXB_MIR_FAST_JZ
+        Case "MIR_JMP_IF_TRUE": st.decFast(i) = UXB_MIR_FAST_JNZ
+        Case "MIR_STORE_LOCAL", "MIR_STORE_GLOBAL", "MIR_STORE"
+            If instructions(i).resultName = "" And instructions(i).operandCount >= 2 Then
+                st.decFast(i) = UXB_MIR_FAST_STORE
+            ElseIf instructions(i).resultName <> "" And instructions(i).operandCount >= 1 Then
+                ' PERF-5: `STORE_VAR i [__t9]` bicimi eskiden her seferinde UXBMIRInterpAssignVar -> ada gore FindVar
+                st.decFast(i) = UXB_MIR_FAST_STORE_RES
+            End If
+        Case Else
+            If (st.decGroup(i) = "MIR_ARITH" And Right(st.decCanon(i), 7) <> "_ASSIGN") Or st.decGroup(i) = "MIR_EXPR" Then st.decFast(i) = UXB_MIR_FAST_BINARY
+        End Select
+        If st.decFast(i) = UXB_MIR_FAST_BINARY AndAlso st.decU32(i) = 0 Then
+            Dim rtU As String = UCase(Trim(instructions(i).resultType))
+            If Left(rtU, 5) = "TYPE_" Then rtU = Mid(rtU, 6)
+            If rtU <> "U64" And rtU <> "ULONGINT" Then
+                Select Case st.decCanon(i)
+                Case "MIR_ADD": st.decArith(i) = 1
+                Case "MIR_SUB": st.decArith(i) = 2
+                Case "MIR_MUL": st.decArith(i) = 3
+                Case "MIR_LT": st.decArith(i) = 4
+                Case "MIR_LE": st.decArith(i) = 5
+                Case "MIR_GT": st.decArith(i) = 6
+                Case "MIR_GE": st.decArith(i) = 7
+                End Select
+            End If
+        End If
+        ' Basarisiz-kapali karar (native-only/missing/...) yavas yolda raporlanir.
+        Select Case st.decDecision(i)
+        Case MIR_EXEC_NATIVE_ONLY, MIR_EXEC_WASM_UNSUPPORTED, MIR_EXEC_MISSING, MIR_EXEC_BROKEN
+            If st.decFast(i) = UXB_MIR_FAST_BINARY Or st.decFast(i) = UXB_MIR_FAST_STORE Or st.decFast(i) = UXB_MIR_FAST_STORE_RES Then st.decFast(i) = UXB_MIR_FAST_NONE
+        End Select
+        ' Sicrama hedefi etiket tablosundan bir kez (bulunamazsa -2 kalir: hata yavas yolda, sicrama gerceklestiginde).
+        Dim jumpName As String = ""
+        Select Case st.decFast(i)
+        Case UXB_MIR_FAST_JMP
+            If instructions(i).resultName <> "" Then
+                jumpName = instructions(i).resultName
+            ElseIf instructions(i).operandCount > 0 Then
+                jumpName = instructions(i).operands(0)
+            End If
+        Case UXB_MIR_FAST_JZ, UXB_MIR_FAST_JNZ
+            If instructions(i).operandCount > 1 Then jumpName = instructions(i).operands(1) Else jumpName = instructions(i).resultName
+        End Select
+        If jumpName <> "" Then
+            Dim jumpIdx As Integer = UXBMIRInterpFindLabel(st, jumpName)
+            If jumpIdx >= 0 Then st.decJump(i) = jumpIdx
+        End If
+        st.opBase(i) = total
+        n = instructions(i).operandCount
+        If n < 0 Then n = 0
+        If n > 16 Then n = 16
+        total += n
+    Next i
+    If total < 1 Then total = 1
+    ReDim st.opGen(0 To total - 1)
+    ReDim st.opIdx(0 To total - 1)
+    ReDim st.opLitGen(0 To total - 1)
+    ReDim st.opLit(0 To total - 1)
+    st.insBase = @instructions(0)
+    st.insCount = instructionCount
+End Sub
+
+' PERF-1: dogrulama sonucu talimat basina bir kez (UXBMIRStep4VerifyInstructionRecord yalniz kaydin alanlarina bakar).
+Function UXBMIRInterpVerifyAt(ByRef st As UXBMIRInterpState, ByRef ins As UXBMIRInstructionRecord, ByVal d As Integer, ByRef errText As String) As Integer
+    If d < 0 Then Return UXBMIRStep4VerifyInstructionRecord(ins, errText)
+    If st.decVerify(d) = 0 Then
+        Dim e As String
+        st.decVerify(d) = IIf(UXBMIRStep4VerifyInstructionRecord(ins, e) <> 0, 1, 2)
+        st.decVerifyErr(d) = e
+    End If
+    errText = st.decVerifyErr(d)
+    Return IIf(st.decVerify(d) = 1, 1, 0)
+End Function
+
+Sub UXBMIRInterpBuildArgs(ByRef st As UXBMIRInterpState, ByRef ins As UXBMIRInstructionRecord, ByRef args As UXBRuntimeArgList)
+    UXBRuntimeArgListInit args
+    Dim i As Integer
+    For i = 0 To ins.operandCount - 1
+        Dim v As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(i))
+        UXBRuntimeArgListAdd args, v
+    Next i
+End Sub
+
+
+Private Function UXBMIRInterpCompoundTargetName(ByRef ins As UXBMIRInstructionRecord) As String
+    If ins.resultName <> "" Then Return ins.resultName
+    If ins.operandCount > 0 Then Return ins.operands(0)
+    Return ""
+End Function
+
+Private Function UXBMIRInterpCompoundRightValue(ByRef ins As UXBMIRInstructionRecord, ByRef st As UXBMIRInterpState) As UXBInterpValue
+    If ins.operandCount > 1 Then Return UXBMIRInterpGetOperand(st, ins.operands(1))
+    If ins.operandCount > 0 And ins.resultName <> "" Then Return UXBMIRInterpGetOperand(st, ins.operands(0))
+    Return UXBInterpValueInt(1)
+End Function
+
+Function UXBMIRInterpExecCompoundAssign(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState) As UXBInterpValue
+    Dim op As String = UXBMIRStep4CanonicalOpcode(ins.opcode)
+    Dim targetName As String = UXBMIRInterpCompoundTargetName(ins)
+    If targetName = "" Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "compound assignment target missing")
+    Dim oldValue As UXBInterpValue = UXBMIRInterpGetOperand(st, targetName)
+    Dim rightValue As UXBInterpValue = UXBMIRInterpCompoundRightValue(ins, st)
+    Dim baseIns As UXBMIRInstructionRecord = ins
+    Select Case op
+    Case "MIR_ADD_ASSIGN": baseIns.opcode = "MIR_ADD"
+    Case "MIR_SUB_ASSIGN": baseIns.opcode = "MIR_SUB"
+    Case "MIR_MUL_ASSIGN": baseIns.opcode = "MIR_MUL"
+    Case "MIR_DIV_ASSIGN": baseIns.opcode = "MIR_DIV"
+    Case "MIR_IDIV_ASSIGN": baseIns.opcode = "MIR_IDIV"
+    Case "MIR_MOD_ASSIGN": baseIns.opcode = "MIR_MOD"
+    Case "MIR_SHL_ASSIGN": baseIns.opcode = "MIR_SHL"
+    Case "MIR_SHR_ASSIGN": baseIns.opcode = "MIR_SHR"
+    Case "MIR_AND_ASSIGN": baseIns.opcode = "MIR_AND"
+    Case "MIR_OR_ASSIGN": baseIns.opcode = "MIR_OR"
+    Case "MIR_XOR_ASSIGN": baseIns.opcode = "MIR_XOR"
+    Case "MIR_POW_ASSIGN": baseIns.opcode = "MIR_POW"
+    Case Else
+        Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, "compound assignment opcode not executable: " & ins.opcode)
+    End Select
+    Dim newValue As UXBInterpValue = UXBMIRInterpExecArith(baseIns, ctx, oldValue, rightValue)
+    If UXBInterpIsError(newValue) = 0 Then UXBMIRInterpAssignVar st, targetName, newValue
+    Return newValue
+End Function
+
+Function UXBMIRInterpExecStorage(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState) As UXBInterpValue
+    Dim d As Integer = UXBMIRInterpDecIdx(st, ins)
+    Dim op As String
+    If d >= 0 Then op = st.decCanon(d) Else op = UXBMIRStep4CanonicalOpcode(ins.opcode)
+    Select Case op
+    Case "MIR_CONST", "MIR_LOAD_CONST"
+        ' PERF-1: sabitin degeri yalniz kayit alanlarina baglidir; talimat basina bir kez cozulur.
+        If d >= 0 AndAlso st.decConstState(d) <> 0 Then
+            If st.decConstState(d) = 2 Then UXBMIRInterpSetResultAt st, ins, st.decConst(d), d
+            Return st.decConst(d)
+        End If
+        Dim sourceText As String = ""
+        If ins.operandCount > 0 Then sourceText = ins.operands(0) Else sourceText = ins.resultName
+        Dim v As UXBInterpValue = UXBInterpValueFromLiteral(sourceText, ins.resultType)
+        Dim constWrites As Integer = IIf(ins.resultName <> "" AndAlso UXBMIRInterpIsReferenceName(ins.resultName) <> 0, 1, 0)
+        If d >= 0 Then
+            st.decConst(d) = v
+            st.decConstState(d) = 1 + constWrites
+        End If
+        If constWrites <> 0 Then UXBMIRInterpSetResultAt st, ins, v, d
+        Return v
+    Case "MIR_LOCAL_DECL", "MIR_GLOBAL_DECL", "MIR_PARAM_DECL"
+        If ins.resultName = "" And ins.operandCount >= 3 Then
+            Dim arrayName As String = Trim(ins.operands(0))
+            Dim lowerValue As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(1))
+            Dim upperValue As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(2))
+            ' S-033 follow-up: MIR_OP_DIM (mir_lower_stmt_core_split.fbs) emits
+            ' 5 operands (name,lower,upper,elemBytes,typeName) -- the element
+            ' type text lives in operands(4), NOT ins.resultType (which this
+            ' instruction never actually sets). Reading resultType here always
+            ' produced "" (interpreted as native-scalar by coincidence for the
+            ' isNativeScalar check but with elemStride=0, so isNativeScalar
+            ' got forced back off in UXBInterpHeapAlloc) -- meaning canonical-
+            ' MIR arrays never got a real rawData buffer at all until now,
+            ' breaking MIR_MEMORY_REF/VARPTR-on-array/MEMCOPY of a bare array.
+            Dim arrayElemType As String = ins.resultType
+            If ins.operandCount >= 5 Then arrayElemType = ins.operands(4)
+            Dim arrayId As Integer = UXBInterpHeapAlloc(ctx.heap, "ARRAY", arrayElemType)
+            If UXBLibraryTypeNeedsManagedCopy(arrayElemType) <> 0 Then ctx.heap.slots(arrayId).libraryScopeDepth = st.currentScopeDepth
+            ctx.heap.slots(arrayId).ownerName = "array " & arrayName
+            If ins.operandCount >= 6 AndAlso ins.operands(5) = "UNALLOCATED" Then
+                ctx.heap.slots(arrayId).boundsDeclared = 1
+                ' UXBInterpHeapAlloc already initializes count=0, lower=0, upper=-1.
+            Else
+                If UXBInterpHeapSetArrayBounds(ctx.heap, arrayId, CInt(lowerValue.intValue), CInt(upperValue.intValue)) = 0 Then
+                    Return UXBInterpValueError(UXB_INTERP_ERR_BAD_ARGUMENT, "invalid array bounds")
+                End If
+            End If
+            ' S-765 (2026-12-12): ERASE(a) arrives here as an UNALLOCATED DIM of an existing array variable. The
+            ' generation it replaces is retired (as REDIM does), so a REF / array parameter still holding the old
+            ' handle fails with "array index out of bounds A" instead of writing into storage nobody can see.
+            ' Only when the DIM really overwrote that same variable: a first `DIM a()` in a routine creates a
+            ' new local and must not touch a global of the same name.
+            Dim eraseOldIdx As Integer = -1
+            Dim eraseOldArrayId As Integer = -1
+            If ins.operandCount >= 6 AndAlso ins.operands(5) = "UNALLOCATED" Then
+                eraseOldIdx = UXBMIRInterpFindVar(st, arrayName)
+                If eraseOldIdx >= 0 AndAlso st.vars(eraseOldIdx)->value.kind = UXB_VAL_ARRAY Then eraseOldArrayId = st.vars(eraseOldIdx)->value.arrayId
+            End If
+            Dim arrayValue As UXBInterpValue = UXBInterpValueHandle("ARRAY", arrayId)
+            UXBMIRInterpSetVar st, arrayName, arrayValue
+            If eraseOldArrayId >= 0 AndAlso eraseOldArrayId <> arrayId AndAlso UXBMIRInterpFindVar(st, arrayName) = eraseOldIdx Then
+                UXBInterpHeapRetireArray ctx.heap, eraseOldArrayId
+            End If
+            Return UXBInterpValueVoid()
+        End If
+        Dim declValue As UXBInterpValue = UXBInterpValueDefaultForType(ins.resultType)
+        If ins.operandCount > 0 Then
+            declValue = UXBMIRInterpGetOperand(st, ins.operands(0))
+            ' S-564 (2026-10-17): a declaration whose type is a CLASS / INTERFACE name keeps a plain number as it is - that number is the NULL
+            ' reference. The generic declared-type rule knows no class names (every unknown name canonicalizes to VARIANT), so it turned the 0
+            ' passed for an empty object parameter into an empty VARIANT tagged with the class name, which equals nothing - not even NOTHING.
+            ' (MIR interpreter only: AST, native x64, JS and WASM compared the empty parameter with 0 correctly.)
+            Dim declKeepPlain As Integer = 0
+            Dim declaredTypeText As String = UCase(Trim(ins.declaredResultType))
+            If declaredTypeText = "" Then declaredTypeText = UCase(Trim(ins.resultType))
+            If UXBInterpCanonicalType(ins.resultType) = UXB_VAL_VARIANT Then
+                Dim declNameUpper As String = declaredTypeText
+                If Left(declNameUpper, 5) = "TYPE_" Then declNameUpper = Mid(declNameUpper, 6)
+                If declNameUpper <> "" And declNameUpper <> "VARIANT" And declNameUpper <> "VAR" Then declKeepPlain = 1
+            End If
+            If declKeepPlain = 0 Then declValue = UXBInterpApplyDeclaredType(declValue, declaredTypeText)
+        End If
+        UXBMIRInterpSetVar st, ins.resultName, declValue
+        Return UXBInterpValueVoid()
+    Case "MIR_LOAD_LOCAL", "MIR_LOAD_GLOBAL", "MIR_LOAD"
+        Dim v As UXBInterpValue
+        If ins.operandCount > 0 Then
+            v = UXBMIRInterpGetOperandAt(st, ins, 0, d)
+        Else
+            v = UXBMIRInterpGetOperand(st, ins.resultName)
+        End If
+        If ins.resultName <> "" Then UXBMIRInterpSetResultAt st, ins, v, d
+        Return v
+    Case "MIR_STORE_LOCAL", "MIR_STORE_GLOBAL", "MIR_STORE"
+        Dim targetName As String = ins.resultName
+        Dim valueIndex As Integer = 0
+        If targetName = "" And ins.operandCount > 0 Then
+            targetName = ins.operands(0)
+            valueIndex = 1
+        End If
+        Dim v As UXBInterpValue = UXBInterpValueVoid()
+        If ins.operandCount > valueIndex Then v = UXBMIRInterpGetOperandAt(st, ins, valueIndex, d)
+        ' PERF-1: hedef isleneni 0 ise hucresi isleneni onbelleginden (UXBMIRInterpFindVar kurali) alinir; govde
+        ' UXBMIRInterpAssignVar'in bulunan-hucre yoluyla birebir aynidir.
+        If d >= 0 AndAlso valueIndex = 1 AndAlso Trim(targetName) <> "" Then
+            Dim tslot As Integer = st.opBase(d)
+            If st.opGen(tslot) <> st.varGen Then
+                st.opIdx(tslot) = UXBMIRInterpFindVar(st, targetName)
+                st.opGen(tslot) = st.varGen
+            End If
+            Dim ti As Integer = st.opIdx(tslot)
+            If ti >= 0 Then
+                Dim tv As UXBMIRInterpVar Ptr = st.vars(ti)
+                If tv->pinned <> 0 Then UXBMIRInterpPinLoad *tv
+                Dim declaredType As String = tv->value.typeName
+                If tv->nameKey = "__MIR_EXC_VALUE" Then declaredType = ""
+                If declaredType <> "" And declaredType <> "VOID" Then
+                    If UXBInterpApplyDeclaredNumericFast(tv->value, v, declaredType) = 0 Then tv->value = UXBInterpApplyDeclaredType(v, declaredType)
+                Else
+                    tv->value = v
+                End If
+                If tv->pinned <> 0 Then UXBMIRInterpPinStore *tv
+                UXBMIRInterpSyncAggregateFields st, targetName, tv->value
+                Return UXBInterpValueVoid()
+            End If
+        End If
+        ' A declaration lowers to STORE_LOCAL before a state cell exists.  In
+        ' that first-store path there is no destination typeName to drive
+        ' UXBInterpApplyDeclaredType, so managed values such as WSTRING were
+        ' silently installed as the numeric zero initializer.  The MIR store
+        ' carries the declared type explicitly; apply it before creating the
+        ' cell, preserving the same contract as the existing-cell fast path.
+        If UXBMIRInterpFindVar(st, targetName) < 0 Then
+            Dim firstStoreType As String = UCase(Trim(ins.declaredResultType))
+            If firstStoreType = "" Then firstStoreType = UCase(Trim(ins.resultType))
+            If firstStoreType <> "" And firstStoreType <> "TYPE_VOID" And firstStoreType <> "TYPE_RUNTIME" Then
+                v = UXBInterpApplyDeclaredType(v, firstStoreType)
+            End If
+        End If
+        UXBMIRInterpAssignVar st, targetName, v
+        Return UXBInterpValueVoid()
+    End Select
+    Return UXBInterpValueVoid()
+End Function
+
+Function UXBMIRInterpExecRuntimeResolved(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState) As UXBInterpValue
+    Dim firstOperand As String = ""
+    If ins.operandCount > 0 Then firstOperand = ins.operands(0)
+    Dim dataOpA2 As String = UCase(Trim(firstOperand))
+    If dataOpA2 = "__UXB_DATA_APPEND" Then
+        Dim labelA2 As String = ""
+        If ins.operandCount > 1 Then labelA2 = UCase(Trim(ins.operands(1)))
+        If Len(labelA2) >= 2 And Left(labelA2, 1) = Chr(34) And Right(labelA2, 1) = Chr(34) Then labelA2 = Mid(labelA2, 2, Len(labelA2) - 2)
+        If labelA2 <> "" Then
+            If ctx.dataLabelCount = 0 Then ReDim ctx.dataLabels(0) Else ReDim Preserve ctx.dataLabels(ctx.dataLabelCount)
+            ctx.dataLabels(ctx.dataLabelCount).nameText = labelA2
+            ctx.dataLabels(ctx.dataLabelCount).itemIndex = ctx.dataCount
+            ctx.dataLabelCount += 1
+        End If
+        Dim dataArgA2 As Integer
+        For dataArgA2 = 2 To ins.operandCount - 1
+            If ctx.dataCount = 0 Then ReDim ctx.dataItems(0) Else ReDim Preserve ctx.dataItems(ctx.dataCount)
+            ctx.dataItems(ctx.dataCount) = UXBMIRInterpGetOperand(st, ins.operands(dataArgA2))
+            ctx.dataCount += 1
+        Next dataArgA2
+        Return UXBInterpValueVoid()
+    ElseIf dataOpA2 = "__UXB_DATA_READ" Then
+        ' Preflight the complete target list so an exhausted READ is atomic and
+        ' never leaves a partially assigned MIR frame before returning its
+        ' stable diagnostic.
+        If ins.operandCount - 1 > ctx.dataCount - ctx.dataCursor Then Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "UXB_DATA_EXHAUSTED")
+        Dim readArgA2 As Integer
+        For readArgA2 = 1 To ins.operandCount - 1
+            If ctx.dataCursor >= ctx.dataCount Then Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "UXB_DATA_EXHAUSTED")
+            UXBMIRInterpSetVar st, ins.operands(readArgA2), ctx.dataItems(ctx.dataCursor)
+            ctx.dataCursor += 1
+        Next readArgA2
+        Return UXBInterpValueVoid()
+    ElseIf dataOpA2 = "__UXB_DATA_RESTORE" Then
+        Dim restoreA2 As String = ""
+        If ins.operandCount > 1 Then restoreA2 = UCase(Trim(ins.operands(1)))
+        If Len(restoreA2) >= 2 And Left(restoreA2, 1) = Chr(34) And Right(restoreA2, 1) = Chr(34) Then restoreA2 = Mid(restoreA2, 2, Len(restoreA2) - 2)
+        If restoreA2 = "" Then
+            ctx.dataCursor = 0
+            Return UXBInterpValueVoid()
+        End If
+        Dim restoreIdxA2 As Integer
+        For restoreIdxA2 = 0 To ctx.dataLabelCount - 1
+            If ctx.dataLabels(restoreIdxA2).nameText = restoreA2 Then ctx.dataCursor = ctx.dataLabels(restoreIdxA2).itemIndex: Return UXBInterpValueVoid()
+        Next restoreIdxA2
+        Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "UXB_DATA_LABEL_UNKNOWN: " & restoreA2)
+    End If
+    Dim sid As String = UXBMIRInterpRuntimeServiceForOpcode(ins.opcode, firstOperand)
+    If sid = "" Then Return UXBInterpValueError(UXB_INTERP_ERR_RUNTIME_SERVICE, "MIR runtime service not bound: " & ins.opcode)
+    Dim args As UXBRuntimeArgList
+    UXBMIRInterpBuildArgs st, ins, args
+    Dim r As UXBInterpValue = UXBRuntimeDispatch(ctx.runtime, sid, args)
+    ctx.result.runtimeServiceCalls = ctx.runtime.serviceCallCount
+    If UXBInterpIsError(r) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, r
+    Return r
+End Function
+
+#include once "mir_interp_builtin.fbs"
+
+' S-088: an arithmetic/expression result whose instruction carries the static type U32
+' wraps modulo 2^32 (the temporary too, not only a later store).
+Private Function UXBMIRInterpNarrowU32Result(ByRef ins As UXBMIRInstructionRecord, ByRef v As UXBInterpValue) As UXBInterpValue
+    If UXBInterpIsError(v) <> 0 Then Return v
+    If UXBStep3TypeIsU32(ins.resultType) = 0 Then Return v
+    Return UXBInterpApplyDeclaredType(v, "U32")
+End Function
+
+Function UXBMIRInterpDispatch(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState) As UXBInterpValue
+    Dim errText As String = ""
+    Dim d As Integer = UXBMIRInterpDecIdx(st, ins)
+    If UXBMIRInterpVerifyAt(st, ins, d, errText) = 0 Then Return UXBInterpValueError(UXB_INTERP_ERR_MIR_OPCODE, errText)
+    Dim decisionText As String
+    Dim groupText As String
+    If d >= 0 Then
+        decisionText = st.decDecision(d)
+        groupText = st.decGroup(d)
+    Else
+        decisionText = UXBMIRInterpDecisionForOpcode(ins.opcode)
+        groupText = UXBMIRStep4OpcodeGroup(ins.opcode)
+    End If
+    If decisionText = MIR_EXEC_NATIVE_ONLY Or decisionText = MIR_EXEC_WASM_UNSUPPORTED Or decisionText = MIR_EXEC_MISSING Or decisionText = MIR_EXEC_BROKEN Then Return UXBMIRInterpFailClosed(ctx, ins.opcode, decisionText)
+    Select Case groupText
+    Case "MIR_ARITH"
+        If d >= 0 Then
+            If Right(st.decCanon(d), 7) = "_ASSIGN" Then Return UXBMIRInterpExecCompoundAssign(ins, ctx, st)
+        ElseIf Right(UXBMIRStep4CanonicalOpcode(ins.opcode), 7) = "_ASSIGN" Then
+            Return UXBMIRInterpExecCompoundAssign(ins, ctx, st)
+        End If
+        Dim lv0 As UXBInterpValue = UXBMIRInterpGetOperandAt(st, ins, 0, d)
+        Dim rv0 As UXBInterpValue = UXBMIRInterpGetOperandAt(st, ins, 1, d)
+        Dim ar0 As UXBInterpValue = UXBMIRInterpNarrowU32Result(ins, UXBMIRInterpExecArith(ins, ctx, lv0, rv0))
+        If UXBInterpIsError(ar0) = 0 And ins.resultName <> "" Then UXBMIRInterpSetResultAt st, ins, ar0, d
+        Return ar0
+    Case "MIR_STORAGE"
+        Return UXBMIRInterpExecStorage(ins, ctx, st)
+    Case "MIR_EXPR"
+        Dim lv As UXBInterpValue = UXBMIRInterpGetOperandAt(st, ins, 0, d)
+        Dim rv As UXBInterpValue = UXBMIRInterpGetOperandAt(st, ins, 1, d)
+        Dim ar As UXBInterpValue = UXBMIRInterpNarrowU32Result(ins, UXBMIRInterpExecArith(ins, ctx, lv, rv))
+        If UXBInterpIsError(ar) = 0 And ins.resultName <> "" Then UXBMIRInterpSetResultAt st, ins, ar, d
+        Return ar
+    Case "MIR_BUILTIN"
+        Dim br As UXBInterpValue = UXBMIRInterpExecBuiltin(ins, ctx, st)
+        If UXBInterpIsError(br) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, br
+        Return br
+    Case "MIR_STRING"
+        Dim sv As UXBInterpValue = UXBMIRInterpGetOperand(st, IIf(ins.operandCount > 0, ins.operands(0), ""))
+        Dim tv As UXBInterpValue = UXBMIRInterpGetOperand(st, IIf(ins.operandCount > 1, ins.operands(1), ""))
+        Dim sr As UXBInterpValue = UXBMIRInterpExecString(ins, ctx, sv, tv)
+        If UXBInterpIsError(sr) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, sr
+        Return sr
+    Case "MIR_OBJECT"
+        Dim ov As UXBInterpValue = UXBMIRInterpExecArrayObject(ins, ctx, st)
+        If UXBInterpIsError(ov) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, ov
+        Return ov
+    Case "MIR_MEMORY"
+        Dim mv As UXBInterpValue = UXBMIRInterpExecMemory(ins, ctx, st)
+        If UXBInterpIsError(mv) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, mv
+        Return mv
+    Case "MIR_FILE"
+        Dim fv As UXBInterpValue = UXBMIRInterpExecFile(ins, ctx)
+        If UXBInterpIsError(fv) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, fv
+        Return fv
+    Case "MIR_RUNTIME", "MIR_TARGET"
+        Return UXBMIRInterpExecRuntimeResolved(ins, ctx, st)
+    Case "MIR_ITERATOR"
+        Dim ir As UXBInterpValue = UXBMIRInterpExecIterator(ins, ctx, st)
+        If UXBInterpIsError(ir) = 0 And ins.resultName <> "" And UXBMIRStep4CanonicalOpcode(ins.opcode) = "MIR_ITER_CREATE" Then UXBMIRInterpSetVar st, ins.resultName, ir
+        Return ir
+    Case "MIR_CALL"
+        Dim op As String = UXBMIRStep4CanonicalOpcode(ins.opcode)
+        Dim builtinOp As String = UXBMIRInterpBuiltinOpcodeFromCall(ins)
+        If op = "MIR_CALL_BUILTIN" Or builtinOp <> "" Then
+            Dim br As UXBInterpValue = UXBMIRInterpExecBuiltin(ins, ctx, st)
+            If UXBInterpIsError(br) = 0 And ins.resultName <> "" Then UXBMIRInterpSetVar st, ins.resultName, br
+            Return br
+        End If
+        Dim libraryTypeHandled As Integer
+        Dim libraryTypeValue As UXBInterpValue
+        libraryTypeValue = UXBMIRInterpExecLibraryTypeCall(ins, ctx, st, libraryTypeHandled)
+        If libraryTypeHandled <> 0 Then Return libraryTypeValue
+        If UXBMIRInterpIsFfiCall(ins) <> 0 Then Return UXBMIRInterpExecFfi(ins, ctx, st)
+        Return UXBMIRInterpExecRuntimeResolved(ins, ctx, st)
+    Case "MIR_META"
+        UXBRuntimeOutputEventAdd ctx.runtime, "META", UXBMIRStep4CanonicalOpcode(ins.opcode), ins.opcode
+        Return UXBInterpValueVoid()
+    Case "MIR_EXCEPTION"
+        UXBRuntimeOutputEventAdd ctx.runtime, "DIAGNOSTIC", UXBMIRStep4CanonicalOpcode(ins.opcode), ins.opcode
+        Return UXBInterpValueVoid()
+    End Select
+    Return UXBMIRInterpFailClosed(ctx, ins.opcode, decisionText)
+End Function
+
+' PERF-3: STORE hedefine yazilacak deger UXBInterpApplyDeclaredType(v, beyan) ile bitbit ayni kalacaksa 1. Yalniz
+' kosullari tam bilinen olcekli turler: I32 (aralikta, ikizleri tutarli), I64, F64; kutuphane yuku yok.
+Private Function UXBMIRInterpStoreIsIdentity(ByRef v As UXBInterpValue, ByRef declaredType As String) As Integer
+    If v.libraryPayload.node <> 0 Then Return 0
+    Select Case v.kind
+    Case UXB_VAL_I32
+        If declaredType <> "I32" OrElse v.typeName <> "I32" Then Return 0
+        If v.intValue < -2147483648LL OrElse v.intValue > 2147483647LL Then Return 0
+        If v.uintValue <> CULngInt(v.intValue) OrElse v.floatValue <> CDbl(v.intValue) Then Return 0
+        Return 1
+    Case UXB_VAL_I64
+        If declaredType <> "I64" OrElse v.typeName <> "I64" Then Return 0
+        If v.uintValue <> CULngInt(v.intValue) OrElse v.floatValue <> CDbl(v.intValue) Then Return 0
+        Return 1
+    Case UXB_VAL_F64
+        If declaredType <> "F64" OrElse v.typeName <> "F64" Then Return 0
+        Return 1
+    End Select
+    Return 0
+End Function
+
+' PERF-3: sicak yol. 0 = sinif disi (cagiran UXBMIRInterpDispatch kullanir), 1 = tamamlandi, 2 = hata (outErr).
+' Anlam UXBMIRInterpDispatch'in ARITH/EXPR ve UXBMIRInterpExecStorage'in STORE yoluyla aynidir; fark yalniz
+' isleneni/sonuc kopyalarinin ve metin aramalarinin kalkmasidir.
+Function UXBMIRInterpStepFast(ByRef ins As UXBMIRInstructionRecord, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState, ByVal d As Integer, ByRef outErr As UXBInterpValue) As Integer
+    If st.decVerify(d) <> 1 Then Return 0
+    Select Case st.decFast(d)
+    Case UXB_MIR_FAST_BINARY
+        Dim lp As UXBInterpValue Ptr = UXBMIRInterpOperandPtrAt(st, ins, 0, d, st.scratchL)
+        Dim rp As UXBInterpValue Ptr = UXBMIRInterpOperandPtrAt(st, ins, 1, d, st.scratchR)
+        ' PERF-5: I32/I64 x I32/I64 -> sonuc hucresine YERINDE (ExecArith'in ByVal sonuc + SetResultAt kopyasi yok).
+        Dim aop As Integer = st.decArith(d)
+        If aop <> 0 AndAlso ins.resultName <> "" AndAlso st.resGen(d) = st.varGen Then
+            Dim lk As Integer = lp->kind, rk As Integer = rp->kind
+            If (lk = UXB_VAL_I32 Or lk = UXB_VAL_I64) AndAlso (rk = UXB_VAL_I32 Or rk = UXB_VAL_I64) AndAlso lp->libraryPayload.node = 0 AndAlso rp->libraryPayload.node = 0 Then
+                Dim li As LongInt = lp->intValue, rI As LongInt = rp->intValue
+                If li = 0 Then li = CLngInt(lp->floatValue)   ' UXBMIRInterpAsInt kurali
+                If rI = 0 Then rI = CLngInt(rp->floatValue)
+                Dim rv As UXBMIRInterpVar Ptr = st.vars(st.resIdx(d))
+                If rv->pinned = 0 AndAlso rv->value.libraryPayload.node = 0 Then
+                    Dim ov As UXBInterpValue Ptr = @rv->value
+                    If aop <= 3 Then
+                        Dim bits As LongInt
+                        Select Case aop
+                        Case 1: bits = li + rI
+                        Case 2: bits = li - rI
+                        Case Else: bits = li * rI
+                        End Select
+                        ov->kind = UXB_VAL_I64
+                        If ov->typeName <> "I64" Then ov->typeName = "I64"
+                        ov->intValue = bits: ov->uintValue = CULngInt(bits): ov->floatValue = CDbl(bits)
+                        ov->boolValue = 0
+                    Else
+                        Dim b As Integer
+                        Select Case aop
+                        Case 4: b = IIf(li < rI, 1, 0)
+                        Case 5: b = IIf(li <= rI, 1, 0)
+                        Case 6: b = IIf(li > rI, 1, 0)
+                        Case Else: b = IIf(li >= rI, 1, 0)
+                        End Select
+                        ov->kind = UXB_VAL_BOOL
+                        If ov->typeName <> "BOOLEAN" Then ov->typeName = "BOOLEAN"
+                        ov->boolValue = b: ov->intValue = IIf(b <> 0, -1, 0): ov->uintValue = CULngInt(b): ov->floatValue = CDbl(b)
+                    End If
+                    ' UXBInterpValueInt/Bool'un varsayilan alanlari
+                    ov->ptrValue = 0: ov->externalPrecision = 0: ov->handleId = 0: ov->objectId = 0: ov->arrayId = 0: ov->errorCode = 0
+                    If Len(ov->stringValue) <> 0 Then ov->stringValue = ""
+                    If Len(ov->errorText) <> 0 Then ov->errorText = ""
+                    Return 1
+                End If
+            End If
+        End If
+        st.scratchRes = UXBMIRInterpExecArith(ins, ctx, *lp, *rp)
+        If st.decU32(d) <> 0 Then st.scratchRes = UXBMIRInterpNarrowU32Result(ins, st.scratchRes)
+        If UXBInterpIsError(st.scratchRes) <> 0 Then
+            outErr = st.scratchRes
+            Return 2
+        End If
+        If ins.resultName <> "" Then UXBMIRInterpSetResultAt st, ins, st.scratchRes, d
+        Return 1
+    Case UXB_MIR_FAST_STORE_RES
+        ' Anlam: UXBMIRInterpExecStorage STORE (valueIndex 0) -> UXBMIRInterpAssignVar'in bulunan-hucre yolu.
+        ' Hucre bulunamazsa (ilk yazim / yeni hucre) yavas yol olusturur.
+        Dim ri As Integer
+        If st.resGen(d) = st.varGen Then
+            ri = st.resIdx(d)
+        Else
+            ri = UXBMIRInterpFindVar(st, ins.resultName)
+            If ri < 0 Then Return 0
+            st.resIdx(d) = ri
+            st.resGen(d) = st.varGen
+        End If
+        Dim rvp As UXBInterpValue Ptr = UXBMIRInterpOperandPtrAt(st, ins, 0, d, st.scratchR)
+        Dim rtv As UXBMIRInterpVar Ptr = st.vars(ri)
+        If rtv->pinned <> 0 Then UXBMIRInterpPinLoad *rtv
+        If rvp <> @rtv->value Then
+            If rtv->nameKey = "__MIR_EXC_VALUE" OrElse rtv->value.typeName = "" OrElse rtv->value.typeName = "VOID" Then
+                rtv->value = *rvp
+            ElseIf UXBMIRInterpStoreIsIdentity(*rvp, rtv->value.typeName) <> 0 Then
+                rtv->value = *rvp
+            ElseIf UXBInterpApplyDeclaredNumericFast(rtv->value, *rvp, rtv->value.typeName) = 0 Then
+                rtv->value = UXBInterpApplyDeclaredType(*rvp, rtv->value.typeName)
+            End If
+        ElseIf rtv->nameKey <> "__MIR_EXC_VALUE" AndAlso rtv->value.typeName <> "" AndAlso rtv->value.typeName <> "VOID" Then
+            If UXBMIRInterpStoreIsIdentity(*rvp, rtv->value.typeName) = 0 AndAlso UXBInterpApplyDeclaredNumericFast(rtv->value, rtv->value, rtv->value.typeName) = 0 Then
+                st.scratchRes = UXBInterpApplyDeclaredType(*rvp, rtv->value.typeName)
+                rtv->value = st.scratchRes
+            End If
+        End If
+        If rtv->pinned <> 0 Then UXBMIRInterpPinStore *rtv
+        UXBMIRInterpSyncAggregateFields st, ins.resultName, rtv->value
+        Return 1
+    Case UXB_MIR_FAST_STORE
+        If Trim(ins.operands(0)) = "" Then Return 0
+        Dim tslot As Integer = st.opBase(d)
+        If st.opGen(tslot) <> st.varGen Then
+            st.opIdx(tslot) = UXBMIRInterpFindVar(st, ins.operands(0))
+            st.opGen(tslot) = st.varGen
+        End If
+        Dim ti As Integer = st.opIdx(tslot)
+        If ti < 0 Then Return 0
+        Dim vp As UXBInterpValue Ptr = UXBMIRInterpOperandPtrAt(st, ins, 1, d, st.scratchR)
+        Dim tv As UXBMIRInterpVar Ptr = st.vars(ti)
+        If tv->pinned <> 0 Then UXBMIRInterpPinLoad *tv
+        If vp <> @tv->value Then
+            If tv->nameKey = "__MIR_EXC_VALUE" OrElse tv->value.typeName = "" OrElse tv->value.typeName = "VOID" Then
+                tv->value = *vp
+            ElseIf UXBMIRInterpStoreIsIdentity(*vp, tv->value.typeName) <> 0 Then
+                tv->value = *vp
+            ElseIf UXBInterpApplyDeclaredNumericFast(tv->value, *vp, tv->value.typeName) = 0 Then
+                tv->value = UXBInterpApplyDeclaredType(*vp, tv->value.typeName)
+            End If
+        Else
+            If tv->nameKey <> "__MIR_EXC_VALUE" AndAlso tv->value.typeName <> "" AndAlso tv->value.typeName <> "VOID" Then
+                If UXBMIRInterpStoreIsIdentity(*vp, tv->value.typeName) = 0 AndAlso UXBInterpApplyDeclaredNumericFast(tv->value, tv->value, tv->value.typeName) = 0 Then
+                    st.scratchRes = UXBInterpApplyDeclaredType(*vp, tv->value.typeName)
+                    tv->value = st.scratchRes
+                End If
+            End If
+        End If
+        If tv->pinned <> 0 Then UXBMIRInterpPinStore *tv
+        UXBMIRInterpSyncAggregateFields st, ins.operands(0), tv->value
+        Return 1
+    End Select
+    Return 0
+End Function
+
+#endif

@@ -1,0 +1,244 @@
+#ifndef UXB_COMMON_ARTIFACT_STANDARD_FBS
+#define UXB_COMMON_ARTIFACT_STANDARD_FBS
+
+#include once "json_builder.fbs"
+#include once "report_writer.fbs"
+#include once "uxb_version.fbs"
+
+Const UXB_ARTIFACT_SCHEMA_VERSION As String = "uxb-artifact-standard-1"
+Const UXB_ARTIFACT_TOOL_VERSION As String = "uXBasic " & UXB_VERSION_TEXT
+
+Function UXBArtifactSafeToken(ByRef rawText As String) As String
+    Dim outText As String
+    outText = ""
+    Dim i As Integer
+    For i = 1 To Len(rawText)
+        Dim ch As String
+        ch = Mid(rawText, i, 1)
+        If (ch >= "0" And ch <= "9") Or (ch >= "A" And ch <= "Z") Or (ch >= "a" And ch <= "z") Then
+            outText &= ch
+        Else
+            outText &= "_"
+        End If
+    Next i
+    If outText = "" Then outText = "run"
+    Return outText
+End Function
+
+' R2 (Ç17): varsayilan run-id saniye cozunurlugundeydi; ayni saniyede baslayan iki derleme (paralel test
+' kosuculari) ayni build/<run_id> klasorune yazip birbirinin artefaktlarini eziyordu. Milisaniye + surec
+' numarasi eklenir; kimlik yine okunur kalir (tarih_saat_ms_pPID).
+Extern "C"
+    Declare Function uxb_crt_getpid Alias "_getpid" () As Long
+End Extern
+
+Function UXBArtifactDefaultRunId() As String
+    Dim t As Double = Timer
+    Dim ms As Long = CLng((t - Int(t)) * 1000)
+    If ms > 999 Then ms = 999
+    Dim msText As String = Right("00" & LTrim(Str(ms)), 3)
+    Return UXBArtifactSafeToken(Date$ & "_" & Time$ & "_" & msText & "_p" & LTrim(Str(uxb_crt_getpid())))
+End Function
+
+Function UXBArtifactDefaultBuildRoot() As String
+    Return "build"
+End Function
+
+' S-773 (Mete 2026-12-11: "sabit klasor isimleri kalsin, dosyalari zaman damgali klasorde degil zaman damgali
+' belge ile uretelim"): --run-id verilmeyen her calisma eskiden build/<tarih_saat_ms_pPID> klasoru aciyordu
+' (2026-12-11 sayimi: 8 617 klasor, 13,9 GB). Artik kalici yuva klasorleri kullanilir: build/son, build/son_2,
+' ... Yuvayi bir surec tutar; yuva kilidi <kok>/<yuva>.kilit dosyasi paylasimsiz (share mode 0) acilarak alinir
+' ve surec bitince (cokse bile) isletim sistemi tarafindan birakilir. Ayni anda calisan derleme sayisi kadar
+' yuva olusur. Zaman damgali kimlik (UXBArtifactDefaultRunId) belgelerin icindeki run_id alaninda ve
+' <kok>/calisma_gunlugu.tsv satirinda kalir. --run-id verilirse eski davranis: klasor adi = kimlik.
+Extern "Windows"
+    Declare Function uxb_artifact_CreateFileA Alias "CreateFileA" (ByVal fileName As ZString Ptr, ByVal desiredAccess As ULong, ByVal shareMode As ULong, ByVal securityAttributes As Any Ptr, ByVal creationDisposition As ULong, ByVal flagsAndAttributes As ULong, ByVal templateFile As Any Ptr) As Any Ptr
+End Extern
+
+Const UXB_ARTIFACT_SLOT_MAX As Integer = 64
+Const UXB_ARTIFACT_SLOT_BASE_NAME As String = "son"
+Dim Shared gUxbArtifactSlotLockHandle As Any Ptr
+
+Function UXBArtifactSlotFolderName(ByVal slotNo As Integer) As String
+    If slotNo <= 1 Then Return UXB_ARTIFACT_SLOT_BASE_NAME
+    Return UXB_ARTIFACT_SLOT_BASE_NAME & "_" & LTrim(Str(slotNo))
+End Function
+
+Function UXBArtifactTrimRoot(ByRef baseRoot As String) As String
+    Dim b As String
+    b = Trim(baseRoot)
+    If b = "" Then b = UXBArtifactDefaultBuildRoot()
+
+    Do While Len(b) > 0 And (Right(b, 1) = "/" Or Right(b, 1) = Chr(92))
+        b = Left(b, Len(b) - 1)
+    Loop
+
+    If b = "" Then b = UXBArtifactDefaultBuildRoot()
+    Return b
+End Function
+
+' Bos ilk yuvayi kilitleyip adini dondurur; hic yuva alinamazsa "" (cagiran zaman damgali klasore duser).
+' Bir surec en fazla bir yuva tutar: ikinci cagri ayni adi dondurmez, onceki kilit acik kalir.
+Function UXBArtifactAcquireSlot(ByRef baseRoot As String, ByRef runId As String) As String
+    Dim b As String = UXBArtifactTrimRoot(baseRoot)
+    UXBReportEnsureDir b
+    Dim slotNo As Integer
+    For slotNo = 1 To UXB_ARTIFACT_SLOT_MAX
+        Dim folderName As String = UXBArtifactSlotFolderName(slotNo)
+        Dim lockPath As String = b & "/" & folderName & ".kilit"
+        ' GENERIC_WRITE, paylasim yok, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL
+        Dim h As Any Ptr = uxb_artifact_CreateFileA(StrPtr(lockPath), &h40000000UL, 0UL, 0, 4UL, &h80UL, 0)
+        If h <> Cast(Any Ptr, -1) AndAlso h <> 0 Then
+            gUxbArtifactSlotLockHandle = h
+            Dim logNo As Long = FreeFile
+            If Open(b & "/calisma_gunlugu.tsv" For Append As #logNo) = 0 Then
+                Print #logNo, Date$ & " " & Time$ & Chr(9) & folderName & Chr(9) & runId & Chr(9) & CurDir() & Chr(9) & Command()
+                Close #logNo
+            End If
+            Return folderName
+        End If
+    Next slotNo
+    Return ""
+End Function
+
+Function UXBArtifactBuildRootForBaseAndRun(ByRef baseRoot As String, ByRef runId As String) As String
+    Dim b As String
+    Dim r As String
+    b = UXBArtifactTrimRoot(baseRoot)
+    r = UXBArtifactSafeToken(runId)
+    Return b & "/" & r
+End Function
+
+Function UXBArtifactJsonRootForBuildAndRun(ByRef buildRoot As String, ByRef runId As String) As String
+    Return UXBArtifactBuildRootForBaseAndRun(buildRoot, runId) & "/json"
+End Function
+
+Function UXBArtifactRootForRun(ByRef runId As String) As String
+    Return UXBArtifactJsonRootForBuildAndRun(UXBArtifactDefaultBuildRoot(), runId)
+End Function
+
+Function UXBArtifactRootForBaseAndRun(ByRef baseRoot As String, ByRef runId As String) As String
+    Return UXBArtifactJsonRootForBuildAndRun(baseRoot, runId)
+End Function
+
+Function UXBArtifactSubRootForBaseAndRun(ByRef baseRoot As String, ByRef subDir As String, ByRef runId As String) As String
+    Dim s As String
+    s = UXBArtifactSafeToken(subDir)
+    Return UXBArtifactBuildRootForBaseAndRun(baseRoot, runId) & "/" & s
+End Function
+
+Function UXBArtifactHashText32(ByRef textValue As String) As String
+    Dim h As UInteger
+    h = &h811C9DC5
+    Dim i As Integer
+    For i = 1 To Len(textValue)
+        h = h Xor CUInt(Asc(Mid(textValue, i, 1)))
+        h = h * CUInt(&h01000193)
+    Next i
+    Return Hex(h, 8)
+End Function
+
+Function UXBArtifactStandardHeaderJson(ByRef runId As String, ByRef sourceText As String, ByRef layerName As String, ByRef statusText As String, ByVal diagnosticsCount As Integer, ByRef startedAtText As String, ByRef endedAtText As String) As String
+    Dim q As String
+    q = Chr(34)
+    Dim j As String
+    j = ""
+    j &= q & "schema_version" & q & ":" & q & UXBJsonEscape(UXB_ARTIFACT_SCHEMA_VERSION) & q & ","
+    j &= q & "run_id" & q & ":" & q & UXBJsonEscape(UXBArtifactSafeToken(runId)) & q & ","
+    j &= q & "source_hash" & q & ":" & q & UXBArtifactHashText32(sourceText) & q & ","
+    j &= q & "tool_version" & q & ":" & q & UXBJsonEscape(UXB_ARTIFACT_TOOL_VERSION) & q & ","
+    j &= q & "layer_name" & q & ":" & q & UXBJsonEscape(layerName) & q & ","
+    j &= q & "status" & q & ":" & q & UXBJsonEscape(statusText) & q & ","
+    j &= q & "diagnostics_count" & q & ":" & LTrim(Str(diagnosticsCount)) & ","
+    j &= q & "started_at" & q & ":" & q & UXBJsonEscape(startedAtText) & q & ","
+    j &= q & "ended_at" & q & ":" & q & UXBJsonEscape(endedAtText) & q
+    Return j
+End Function
+
+Function UXBArtifactWriteStandardJson(ByRef outPath As String, ByRef runId As String, ByRef sourceText As String, ByRef layerName As String, ByRef statusText As String, ByVal diagnosticsCount As Integer, ByRef payloadJson As String, ByRef errText As String) As Integer
+    Dim stamp As String
+    stamp = Date$ & " " & Time$
+    Dim j As String
+    j = "{"
+    j &= UXBArtifactStandardHeaderJson(runId, sourceText, layerName, statusText, diagnosticsCount, stamp, stamp)
+    If Trim(payloadJson) <> "" Then j &= "," & payloadJson
+    j &= "}"
+    Return UXBReportWriteText(outPath, j, errText)
+End Function
+
+Function UXBArtifactWriteStandardEnvelopeJson(ByRef outPath As String, ByRef runId As String, ByRef sourceText As String, ByRef layerName As String, ByRef statusText As String, ByVal diagnosticsCount As Integer, ByRef payloadJson As String, ByRef errText As String) As Integer
+    Return UXBArtifactWriteStandardJson(outPath, runId, sourceText, layerName, statusText, diagnosticsCount, payloadJson, errText)
+End Function
+
+Private Function UXBArtifactReadTextFile(ByRef inPath As String, ByRef textOut As String, ByRef errText As String) As Integer
+    textOut = ""
+    errText = ""
+    If Trim(inPath) = "" Then
+        errText = "artifact read path is empty"
+        Return 0
+    End If
+    If Dir(inPath) = "" Then
+        errText = "artifact json file not found: " & inPath
+        Return 0
+    End If
+    Dim f As Integer
+    f = FreeFile
+    On Error GoTo _readErr
+    If Open(inPath For Input As #f) <> 0 Then GoTo _readErr
+    Do While Not Eof(f)
+        Dim lineText As String
+        Line Input #f, lineText
+        textOut &= lineText & Chr(10)
+    Loop
+    Close #f
+    On Error GoTo 0
+    Return 1
+_readErr:
+    errText = "artifact json file read failed: " & inPath
+    On Error GoTo 0
+    Return 0
+End Function
+
+Function UXBArtifactWrapExistingJsonFile(ByRef filePath As String, ByRef runId As String, ByRef sourceText As String, ByRef layerName As String, ByRef statusText As String, ByVal diagnosticsCount As Integer, ByRef errText As String) As Integer
+    Dim payloadText As String
+    If UXBArtifactReadTextFile(filePath, payloadText, errText) = 0 Then Return 0
+    Dim payloadJson As String
+    payloadJson = Chr(34) & "payload" & Chr(34) & ":" & Trim(payloadText)
+    Return UXBArtifactWriteStandardEnvelopeJson(filePath, runId, sourceText, layerName, statusText, diagnosticsCount, payloadJson, errText)
+End Function
+
+' S-768 (karar B, varsayilan): the run manifest (run_manifest.json, alias
+' --run-report-json-out, and the artifact report written beside it) carries the
+' nine standard header fields at its top level; every other JSON artifact names
+' its own format with a "schema" (or schema_version/trace_version/ir_version)
+' field. started_at is the first manifest write of this process; ended_at stays
+' empty while the run is RUNNING; diagnostics_count is the size of the last
+' diagnostic list written to all_diagnostics.json (UXBOutputContractWriteDiagnosticList).
+Dim Shared gUxbArtifactRunStartedAt As String
+Dim Shared gUxbArtifactRunDiagnosticsCount As Integer
+
+Private Function UXBArtifactReadSourceBytes(ByRef inPath As String) As String
+    If Trim(inPath) = "" OrElse Dir(inPath) = "" Then Return ""
+    Dim f As Integer = FreeFile
+    If Open(inPath For Binary Access Read As #f) <> 0 Then Return ""
+    Dim n As LongInt = Lof(f)
+    Dim bytesText As String
+    If n > 0 Then
+        bytesText = String(CInt(n), 0)
+        Get #f, 1, bytesText
+    End If
+    Close #f
+    Return bytesText
+End Function
+
+' Header fields (no braces) for a run manifest; the caller must not write its own
+' "status" or "run_id" keys next to it.
+Function UXBArtifactRunManifestHeaderJson(ByRef runId As String, ByRef sourcePath As String, ByRef layerName As String, ByRef statusText As String) As String
+    Dim stamp As String = Date$ & " " & Time$
+    If gUxbArtifactRunStartedAt = "" Then gUxbArtifactRunStartedAt = stamp
+    Dim endedAt As String = ""
+    If UCase(Trim(statusText)) <> "RUNNING" Then endedAt = stamp
+    Return UXBArtifactStandardHeaderJson(runId, UXBArtifactReadSourceBytes(sourcePath), layerName, statusText, gUxbArtifactRunDiagnosticsCount, gUxbArtifactRunStartedAt, endedAt)
+End Function
+
+#endif

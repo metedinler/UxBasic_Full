@@ -1,0 +1,2235 @@
+' Extracted from code_generator.fbs for wave-14 modular split (phase 4)
+
+#include once "../../../parser/ast_enum_lookup.fbs"
+
+Private Function X64FindLocal(ByRef cg As X64CodegenContext, ByRef varName As String) As Integer
+    Dim keyText As String
+    keyText = X64Upper(Trim(varName))
+    If keyText = "" Then Return -1
+
+    Dim i As Integer
+    For i = 0 To cg.localCount - 1
+        If gX64LocalKeys(i) = keyText Then Return i
+    Next i
+    Return -1
+End Function
+
+Private Function X64EnsureLocalSlot(ByRef cg As X64CodegenContext, ByRef varName As String, ByVal elemCount As Integer, ByVal elemBytes As Integer) As Integer
+    If elemCount < 1 Then elemCount = 1
+    If elemBytes <= 0 Then elemBytes = 8
+
+    Dim keyText As String
+    keyText = X64Upper(Trim(varName))
+    If keyText = "" Then keyText = "__UXB_LOCAL"
+
+    Dim existing As Integer
+    existing = X64FindLocal(cg, keyText)
+    If existing <> -1 Then Return gX64LocalOffsets(existing)
+
+    Dim totalBytes As Integer
+    totalBytes = elemCount * elemBytes
+
+    If cg.localCount > 2047 Then
+        cg.localFrameBytes += totalBytes
+        Return -cg.localFrameBytes
+    End If
+
+    gX64LocalKeys(cg.localCount) = keyText
+    cg.localFrameBytes += totalBytes
+    gX64LocalOffsets(cg.localCount) = -cg.localFrameBytes
+    gX64LocalSlots(cg.localCount) = elemCount
+    gX64LocalElemBytes(cg.localCount) = elemBytes
+    cg.localCount += 1
+
+    Return gX64LocalOffsets(cg.localCount - 1)
+End Function
+
+Sub X64MarkLocalByRef(ByRef cg As X64CodegenContext, ByRef varName As String)
+    Dim idx As Integer = X64FindLocal(cg, varName)
+    If idx >= 0 Then gX64LocalByRef(idx) = 1
+End Sub
+
+Function X64LocalIsByRef(ByRef cg As X64CodegenContext, ByRef varName As String) As Integer
+    Dim idx As Integer = X64FindLocal(cg, varName)
+    If idx < 0 Then Return 0
+    Return gX64LocalByRef(idx)
+End Function
+
+Private Function X64ByRefValueBytes(ByRef typeName As String) As Integer
+    Select Case X64Upper(Trim(typeName))
+    Case "I8", "U8", "BYTE", "UBYTE": Return 1
+    Case "I16", "U16", "SHORT", "USHORT": Return 2
+    Case "I32", "U32", "INTEGER", "UINTEGER", "LONG", "ULONG", "F32": Return 4
+    Case Else: Return 8
+    End Select
+End Function
+
+' S-097/TUR7: array parameters hold a descriptor pointer (data/lower/upper),
+' shared with MIR-x64, preserving bounds across forwarding and recursion.
+Private Function X64ParamArrayElemBytes(ByRef cg As X64CodegenContext, ByRef varName As String, ByRef elemBytesOut As Integer) As Integer
+    elemBytesOut = 0
+    Dim keyText As String
+    keyText = X64Upper(Trim(varName))
+    If keyText = "" Then Return 0
+    Dim i As Integer
+    For i = 0 To cg.paramCount - 1
+        If i > 255 Then Exit For
+        If X64Upper(Trim(gX64ParamNames(i))) = keyText Then
+            Dim ptype As String
+            ptype = X64Upper(Trim(gX64ParamTypes(i)))
+            If Right(ptype, 2) <> "[]" Then Return 0
+            Dim abiStride As Integer
+            Dim storageType As String = UXBStep3StorageType(Left(ptype, Len(ptype) - 2))
+            If TypeLayoutStrideOfGlobal(storageType, abiStride) = 0 Then Return 0
+            elemBytesOut = abiStride
+            Return 1
+        End If
+    Next i
+    Return 0
+End Function
+
+' Lower bound to subtract for an indexed access to a LOCAL array: none for an array
+' parameter (its base helper subtracts the descriptor lower bound), the DIM's for a real local array.
+Private Function X64LocalArrayLowerBoundOf(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef varName As String) As LongInt
+    Dim paramStride As Integer
+    If X64ParamArrayElemBytes(cg, varName, paramStride) <> 0 Then Return 0
+    Return X64ArrayLowerBoundOf(ps, varName)
+End Function
+
+Private Function X64LocalArrayLowerBoundAt(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef varName As String, ByVal useNode As Integer) As LongInt
+    Dim paramStride As Integer
+    If X64ParamArrayElemBytes(cg, varName, paramStride) <> 0 Then Return 0
+    Return X64ArrayLowerBoundAt(ps, varName, useNode)
+End Function
+
+' rcx = base address of a LOCAL array: the frame slot's own address for a real local
+' array, the pointer stored in the slot for an array parameter.
+Private Sub X64EmitLocalArrayBaseToRcx(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef varName As String, ByVal baseOffset As Integer)
+    If X64DcaDescriptor(ps, cg, varName, "rcx") <> 0 Then
+        X64EmitText cg, "    mov rcx, [rcx]"
+        Exit Sub
+    End If
+    Dim paramStride As Integer
+    If X64ParamArrayElemBytes(cg, varName, paramStride) <> 0 Then
+        X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(baseOffset)
+        X64EmitText cg, "    mov r11, [rcx + 8]"
+        X64EmitText cg, "    imul r11, " & X64ToStr(paramStride)
+        X64EmitText cg, "    mov rcx, [rcx]"
+        X64EmitText cg, "    sub rcx, r11"
+    Else
+        X64EmitText cg, "    lea rcx, " & X64FormatRbpRef(baseOffset)
+    End If
+End Sub
+
+Private Function X64TryGetLocalElemBytes(ByRef cg As X64CodegenContext, ByRef varName As String, ByRef elemBytesOut As Integer) As Integer
+    Dim paramArrayBytes As Integer
+    If X64ParamArrayElemBytes(cg, varName, paramArrayBytes) <> 0 Then
+        elemBytesOut = paramArrayBytes
+        Return 1
+    End If
+    Dim i As Integer
+    i = X64FindLocal(cg, varName)
+    If i = -1 Then
+        elemBytesOut = 8
+        Return 0
+    End If
+    elemBytesOut = gX64LocalElemBytes(i)
+    If elemBytesOut <= 0 Then elemBytesOut = 8
+    Return 1
+End Function
+
+
+Private Function X64TryFindLocalOffset(ByRef cg As X64CodegenContext, ByRef varName As String, ByRef offsetOut As Integer) As Integer
+    Dim i As Integer
+    i = X64FindLocal(cg, varName)
+    If i = -1 Then
+        offsetOut = 0
+        Return 0
+    End If
+
+    offsetOut = gX64LocalOffsets(i)
+    Return 1
+End Function
+
+Private Function X64TryFindLocalInfo(ByRef cg As X64CodegenContext, ByRef varName As String, ByRef offsetOut As Integer, ByRef slotCountOut As Integer) As Integer
+    Dim i As Integer
+    i = X64FindLocal(cg, varName)
+    If i = -1 Then
+        offsetOut = 0
+        slotCountOut = 0
+        Return 0
+    End If
+
+    offsetOut = gX64LocalOffsets(i)
+    slotCountOut = gX64LocalSlots(i)
+    Return 1
+End Function
+
+Private Function X64FormatRbpRef(ByVal offset As Integer) As String
+    If offset < 0 Then
+        Return "[rbp - " & X64ToStr(-offset) & "]"
+    ElseIf offset > 0 Then
+        Return "[rbp + " & X64ToStr(offset) & "]"
+    End If
+    Return "[rbp]"
+End Function
+
+Private Function X64EnsureVar(ByRef cg As X64CodegenContext, ByRef varName As String) As String
+    If cg.currentRoutineLabel <> "" Then
+        Dim declType As String
+        declType = ""
+        Dim elemBytes As Integer
+        elemBytes = 8
+        If X64TryGetVarType(cg, varName, declType) <> 0 Then
+            Select Case X64TypeToFloatKind(declType)
+            Case UXF_F80
+                elemBytes = 10
+            Case UXF_F32
+                elemBytes = 4
+            Case Else
+                elemBytes = 8
+            End Select
+        End If
+        X64EnsureLocalSlot(cg, varName, 1, elemBytes)
+        Return ""
+    End If
+
+    Dim scopeText As String
+    If cg.currentRoutineLabel = "" Then scopeText = "global" Else scopeText = cg.currentRoutineLabel
+    Return X64EnsureSymbol(cg, scopeText, varName, 1)
+End Function
+
+Private Sub X64EmitLoadVar(ByRef cg As X64CodegenContext, ByRef varName As String)
+    Dim localOffset As Integer
+    Dim globalIdx As Integer
+    Dim loadBytes As Integer
+    Dim loadType As String
+    Dim loadUnsigned As Integer
+    loadType = ""
+    If X64TryGetVarType(cg, varName, loadType) <> 0 Then loadUnsigned = X64TypeNameIsUnsignedInteger(loadType)
+    If cg.currentRoutineLabel <> "" Then
+        If X64TryFindLocalOffset(cg, varName, localOffset) <> 0 Then
+            loadBytes = 8
+            If X64TryGetLocalElemBytes(cg, varName, loadBytes) = 0 Then loadBytes = 8
+            If X64LocalIsByRef(cg, varName) <> 0 Then
+                loadBytes = X64ByRefValueBytes(loadType)
+                X64EmitText cg, "    mov r10, qword " & X64FormatRbpRef(localOffset)
+                X64EmitLoadIntegerMemory cg, "[r10]", loadBytes, loadUnsigned
+            Else
+                X64EmitLoadIntegerMemory cg, X64FormatRbpRef(localOffset), loadBytes, loadUnsigned
+            End If
+            Exit Sub
+        End If
+
+        globalIdx = X64FindGlobalSymbol(cg, varName)
+        If globalIdx <> -1 Then
+            loadBytes = 8
+            If X64TryGetGlobalElemBytes(cg, varName, loadBytes) = 0 Then loadBytes = 8
+            X64EmitLoadIntegerMemory cg, "[rel " & gX64GlobalLabels(globalIdx) & "]", loadBytes, loadUnsigned
+            Exit Sub
+        End If
+    End If
+
+    loadBytes = 8
+    If X64TryGetGlobalElemBytes(cg, varName, loadBytes) = 0 Then loadBytes = 8
+
+    Dim labelText As String
+    If X64TryFindSymbolLabel(cg, cg.currentRoutineLabel, varName, labelText) = 0 Then
+        If cg.currentRoutineLabel <> "" Then
+            Dim vbElemBytes As Integer
+            vbElemBytes = 8
+            Dim vbType As String
+            vbType = ""
+            If X64TryGetVarType(cg, varName, vbType) <> 0 Then
+                Select Case X64TypeToFloatKind(vbType)
+                Case UXF_F80
+                    vbElemBytes = 10
+                Case UXF_F32
+                    vbElemBytes = 4
+                Case Else
+                    vbElemBytes = 8
+                End Select
+            End If
+            localOffset = X64EnsureLocalSlot(cg, varName, 1, vbElemBytes)
+            X64EmitLoadIntegerMemory cg, X64FormatRbpRef(localOffset), vbElemBytes, loadUnsigned
+            Exit Sub
+        End If
+        labelText = X64EnsureVar(cg, varName)
+    End If
+    X64EmitLoadIntegerMemory cg, "[rel " & labelText & "]", loadBytes, loadUnsigned
+End Sub
+
+' S-528 / S-157-L: a STRING variable keeps its own copy of the text. The value in rax is a pointer into one of the run
+' time's temporary text slots (STR(...) has ONE slot, concatenation / LEFT / MID a ring of 32) and those slots are reused by
+' the next text operation, so a variable that merely kept the pointer silently turned into whatever text was produced next
+' (`a = STR(111) : b = STR(222)` made a = 222). The run time already owns the answer (S-157): __uxb_rt_str_store(slot, text)
+' copies the text WITH ITS LENGTH (S-630: embedded zero bytes survive), registers the copy under the slot's address and frees
+' only the copy that same slot owned before - never another variable's text, never a literal or a temporary. Reading the
+' slot back leaves the stored pointer in rax, so the plain store that follows rewrites the same value.
+Private Sub X64EmitStringAssignCopy(ByRef cg As X64CodegenContext, ByRef varName As String)
+    Dim stringVarType As String = ""
+    If X64TryGetVarType(cg, varName, stringVarType) = 0 Then Exit Sub
+    If X64TypeNameIsStringLike(stringVarType) = 0 Then Exit Sub
+    Dim stringSlotErr As String = ""
+    X64EmitText cg, "    push rax"
+    If X64EmitAddrOfVar(cg, varName, stringSlotErr) = 0 Then
+        X64EmitText cg, "    pop rax"
+        Exit Sub
+    End If
+    X64EmitText cg, "    mov rcx, rax"
+    X64EmitText cg, "    pop rdx"
+    X64EmitText cg, "    push rcx"
+    X64EmitCall0 cg, "__uxb_rt_str_store"
+    X64EmitText cg, "    pop rcx"
+    X64EmitText cg, "    mov rax, [rcx]"
+End Sub
+
+Private Sub X64EmitStoreVar(ByRef cg As X64CodegenContext, ByRef varName As String)
+    Dim localOffset As Integer
+    Dim globalIdx As Integer
+    Dim storeBytes As Integer
+    X64EmitStringAssignCopy cg, varName
+    If cg.currentRoutineLabel <> "" Then
+        If X64TryFindLocalOffset(cg, varName, localOffset) <> 0 Then
+            storeBytes = 8
+            If X64TryGetLocalElemBytes(cg, varName, storeBytes) = 0 Then storeBytes = 8
+            If X64LocalIsByRef(cg, varName) <> 0 Then
+                Dim byRefStoreType As String = ""
+                X64TryGetVarType(cg, varName, byRefStoreType)
+                storeBytes = X64ByRefValueBytes(byRefStoreType)
+                X64EmitText cg, "    mov r10, qword " & X64FormatRbpRef(localOffset)
+                Select Case storeBytes
+                Case 1
+                    X64EmitText cg, "    mov byte [r10], al"
+                Case 2
+                    X64EmitText cg, "    mov word [r10], ax"
+                Case 4
+                    X64EmitText cg, "    mov dword [r10], eax"
+                Case Else
+                    X64EmitText cg, "    mov [r10], rax"
+                End Select
+                Exit Sub
+            End If
+            Select Case storeBytes
+            Case 1
+                X64EmitText cg, "    mov byte " & X64FormatRbpRef(localOffset) & ", al"
+            Case 2
+                X64EmitText cg, "    mov word " & X64FormatRbpRef(localOffset) & ", ax"
+            Case 4
+                X64EmitText cg, "    mov dword " & X64FormatRbpRef(localOffset) & ", eax"
+            Case Else
+                X64EmitText cg, "    mov " & X64FormatRbpRef(localOffset) & ", rax"
+            End Select
+            Exit Sub
+        End If
+
+        globalIdx = X64FindGlobalSymbol(cg, varName)
+        If globalIdx <> -1 Then
+            storeBytes = 8
+            If X64TryGetGlobalElemBytes(cg, varName, storeBytes) = 0 Then storeBytes = 8
+            Select Case storeBytes
+            Case 1
+                X64EmitText cg, "    mov byte [rel " & gX64GlobalLabels(globalIdx) & "], al"
+            Case 2
+                X64EmitText cg, "    mov word [rel " & gX64GlobalLabels(globalIdx) & "], ax"
+            Case 4
+                X64EmitText cg, "    mov dword [rel " & gX64GlobalLabels(globalIdx) & "], eax"
+            Case Else
+                X64EmitText cg, "    mov [rel " & gX64GlobalLabels(globalIdx) & "], rax"
+            End Select
+            Exit Sub
+        End If
+
+        Dim sbElemBytes As Integer
+        sbElemBytes = 8
+        Dim sbTypeName As String
+        sbTypeName = ""
+        If X64TryGetVarType(cg, varName, sbTypeName) <> 0 Then
+            Select Case X64TypeToFloatKind(sbTypeName)
+            Case UXF_F80
+                sbElemBytes = 10
+            Case UXF_F32
+                sbElemBytes = 4
+            Case Else
+                sbElemBytes = 8
+            End Select
+        End If
+
+        localOffset = X64EnsureLocalSlot(cg, varName, 1, sbElemBytes)
+        Select Case sbElemBytes
+        Case 1
+            X64EmitText cg, "    mov byte " & X64FormatRbpRef(localOffset) & ", al"
+        Case 2
+            X64EmitText cg, "    mov word " & X64FormatRbpRef(localOffset) & ", ax"
+        Case 4
+            X64EmitText cg, "    mov dword " & X64FormatRbpRef(localOffset) & ", eax"
+        Case Else
+            X64EmitText cg, "    mov " & X64FormatRbpRef(localOffset) & ", rax"
+        End Select
+        Exit Sub
+    End If
+
+    storeBytes = 8
+    If X64TryGetGlobalElemBytes(cg, varName, storeBytes) = 0 Then storeBytes = 8
+    Dim labelText As String
+    labelText = X64EnsureVar(cg, varName)
+    Select Case storeBytes
+    Case 1
+        X64EmitText cg, "    mov byte [rel " & labelText & "], al"
+    Case 2
+        X64EmitText cg, "    mov word [rel " & labelText & "], ax"
+    Case 4
+        X64EmitText cg, "    mov dword [rel " & labelText & "], eax"
+    Case Else
+        X64EmitText cg, "    mov [rel " & labelText & "], rax"
+    End Select
+End Sub
+
+Private Function X64EmitAddrOfVar(ByRef cg As X64CodegenContext, ByRef varName As String, ByRef errText As String) As Integer
+    Dim localOffset As Integer
+    Dim globalIdx As Integer
+    If cg.currentRoutineLabel <> "" Then
+        If X64TryFindLocalOffset(cg, varName, localOffset) <> 0 Then
+            If X64LocalIsByRef(cg, varName) <> 0 Then
+                X64EmitText cg, "    mov rax, qword " & X64FormatRbpRef(localOffset)
+            Else
+                X64EmitText cg, "    lea rax, " & X64FormatRbpRef(localOffset)
+            End If
+            Return 1
+        End If
+
+        globalIdx = X64FindGlobalSymbol(cg, varName)
+        If globalIdx <> -1 Then
+            X64EmitText cg, "    lea rax, [rel " & gX64GlobalLabels(globalIdx) & "]"
+            Return 1
+        End If
+
+        Dim aElemBytes As Integer
+        aElemBytes = 8
+        Dim aTypeName As String
+        aTypeName = ""
+        If X64TryGetVarType(cg, varName, aTypeName) <> 0 Then
+            Select Case X64TypeToFloatKind(aTypeName)
+            Case UXF_F80
+                aElemBytes = 10
+            Case UXF_F32
+                aElemBytes = 4
+            Case Else
+                aElemBytes = 8
+            End Select
+        End If
+        localOffset = X64EnsureLocalSlot(cg, varName, 1, aElemBytes)
+        X64EmitText cg, "    lea rax, " & X64FormatRbpRef(localOffset)
+        Return 1
+    End If
+
+    Dim labelText As String
+    labelText = X64EnsureVar(cg, varName)
+    If Trim(labelText) = "" Then
+        errText = "x64-codegen: address target missing for " & varName
+        Return 0
+    End If
+
+    X64EmitText cg, "    lea rax, [rel " & labelText & "]"
+    Return 1
+End Function
+
+Private Function X64EmitPipeInvoke(ByRef ps As ParseState, ByVal targetNodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    If targetNodeIdx < 0 Or targetNodeIdx >= ps.ast.count Then
+        errText = "x64-codegen: pipe target missing"
+        Return 0
+    End If
+
+    Dim targetKind As String
+    targetKind = X64Upper(ps.ast.nodes(targetNodeIdx).kind)
+    If targetKind <> "IDENT" And targetKind <> "KEYWORD_REF" Then
+        errText = "x64-codegen: |> target must be identifier"
+        Return 0
+    End If
+
+    Dim targetName As String
+    targetName = Trim(ps.ast.nodes(targetNodeIdx).value)
+
+    Dim builtinSym As String
+    builtinSym = X64BuiltinCallSymbol(targetName)
+    If builtinSym <> "" Then
+        Dim upTarget As String
+        upTarget = X64Upper(targetName)
+        ' Float builtins: accept integer input in rax (pipe source) -> convert to xmm0, call, return double in xmm0
+        If upTarget = "SQR" Or upTarget = "SIN" Or upTarget = "COS" Or upTarget = "TAN" Or upTarget = "ATN" Or upTarget = "EXP" Or upTarget = "LOG" Then
+            X64EmitText cg, "    cvtsi2sd xmm0, rax"
+            X64EmitText cg, "    sub rsp, 40"
+            X64EmitText cg, "    call " & builtinSym
+            X64EmitText cg, "    add rsp, 40"
+            Return 1
+        End If
+
+        X64EmitCall1 cg, builtinSym
+        Return 1
+    End If
+
+    Dim argCount As Integer
+    Dim isFunction As Integer
+    If X64TryGetRoutineSignature(cg, targetName, argCount, isFunction) = 0 Then
+        errText = "x64-codegen: |> unknown target " & targetName
+        Return 0
+    End If
+    If argCount <> 1 Then
+        errText = "x64-codegen: |> target must accept exactly 1 argument"
+        Return 0
+    End If
+
+    X64EmitText cg, "    mov rcx, rax"
+    X64EmitText cg, "    xor rdx, rdx"
+    X64EmitText cg, "    xor r8, r8"
+    X64EmitText cg, "    xor r9, r9"
+    X64EmitCall0 cg, targetName
+    Return 1
+End Function
+
+Private Function X64ModeCodeFromText(ByRef rawMode As String) As Integer
+    Select Case X64Upper(Trim(rawMode))
+    Case "INPUT", "IN", "I"
+        Return 1
+    Case "OUTPUT", "OUT", "O"
+        Return 2
+    Case "APPEND", "A"
+        Return 3
+    Case "BINARY", "BIN", "B"
+        Return 4
+    Case "RANDOM", "RAND", "R"
+        Return 5
+    End Select
+
+    Return 0
+End Function
+
+Private Function X64EmitAddrOfIndexedLocal(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef varName As String, ByVal indexExpr As Integer, ByVal elemStrideBytes As Integer, ByRef errText As String) As Integer
+    Dim baseOffset As Integer
+    Dim slotCount As Integer
+    If X64TryFindLocalInfo(cg, varName, baseOffset, slotCount) = 0 Then Return 0
+    ' S-529: a dynamic scalar array is addressed through its descriptor (the caller's stride argument is the table's 8)
+    If X64SdaKind(ps, varName) <> 0 Then
+        If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
+        If X64EmitSdaElementAddr(ps, cg, varName) = 0 Then Return 0
+        X64EmitText cg, "    mov rax, rcx"
+        Return 1
+    End If
+
+    If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
+    Dim addrLowerBound As LongInt
+    addrLowerBound = X64LocalArrayLowerBoundAt(ps, cg, varName, indexExpr)
+    If addrLowerBound <> 0 Then X64EmitText cg, "    sub rax, " & LTrim(Str(addrLowerBound))
+    X64EmitClassArrayIndexCheck ps, cg, varName, slotCount
+
+    Dim strideBytes As Integer
+    strideBytes = elemStrideBytes
+    If strideBytes <= 0 Then strideBytes = 8
+
+    X64EmitText cg, "    mov rbx, rax"
+    X64EmitText cg, "    imul rbx, " & X64ToStr(strideBytes)
+    X64EmitLocalArrayBaseToRcx ps, cg, varName, baseOffset
+    X64EmitText cg, "    add rcx, rbx"
+    X64EmitText cg, "    mov rax, rcx"
+    Return 1
+End Function
+
+Private Function X64EmitAddrOfIndexedGlobal(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef varName As String, ByVal indexExpr As Integer, ByVal elemStrideBytes As Integer, ByRef errText As String) As Integer
+    Dim keyText As String
+    keyText = X64Upper(Trim(varName))
+    If keyText = "" Then Return 0
+
+    Dim addrElementCount As Integer = 0
+    Dim labelText As String
+    labelText = ""
+
+    Dim i As Integer
+    For i = 0 To cg.globalCount - 1
+        If gX64GlobalKeys(i) = keyText Then
+            labelText = gX64GlobalLabels(i)
+            addrElementCount = gX64GlobalSlots(i)
+            Exit For
+        End If
+    Next i
+
+    If labelText = "" Then Return 0
+    If X64SdaKind(ps, varName) <> 0 Then
+        If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
+        If X64EmitSdaElementAddr(ps, cg, varName) = 0 Then Return 0
+        X64EmitText cg, "    mov rax, rcx"
+        Return 1
+    End If
+
+    If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
+    Dim addrLowerBoundG As LongInt
+    addrLowerBoundG = X64ArrayLowerBoundAt(ps, varName, indexExpr)
+    If addrLowerBoundG <> 0 Then X64EmitText cg, "    sub rax, " & LTrim(Str(addrLowerBoundG))
+    X64EmitClassArrayIndexCheck ps, cg, varName, addrElementCount
+
+    Dim strideBytes As Integer
+    strideBytes = elemStrideBytes
+    If strideBytes <= 0 Then strideBytes = 8
+
+    X64EmitText cg, "    mov rbx, rax"
+    X64EmitText cg, "    imul rbx, " & X64ToStr(strideBytes)
+    If X64DcaKind(ps, varName) <> 0 Then
+        X64EmitText cg, "    mov rcx, [rel " & labelText & "]"
+    Else
+        X64EmitText cg, "    lea rcx, [rel " & labelText & "]"
+    End If
+    X64EmitText cg, "    add rcx, rbx"
+    X64EmitText cg, "    mov rax, rcx"
+    Return 1
+End Function
+
+#include once "../stmt_emitters/x64_codegen_stmt_field_addr.fbs"
+
+Private Function X64TryParseInteger(ByRef textValue As String, ByRef outValue As LongInt) As Integer
+    Dim t As String
+    t = Trim(textValue)
+    If t = "" Then Return 0
+
+    Dim sign As LongInt
+    sign = 1
+    If Left(t, 1) = "+" Then
+        t = Mid(t, 2)
+    ElseIf Left(t, 1) = "-" Then
+        sign = -1
+        t = Mid(t, 2)
+    End If
+
+    If t = "" Then Return 0
+
+    ' S-078: &H / &O / &B literals are 64-bit integers too. Falling back to
+    ' CLng(Val()) truncated `&h00007FF812345678` to its low 32 bits.
+    Dim radix As Integer
+    radix = 10
+    If Left(t, 1) = "&" Then
+        If Len(t) < 3 Then Return 0
+        Select Case UCase(Mid(t, 2, 1))
+        Case "H": radix = 16
+        Case "O": radix = 8
+        Case "B": radix = 2
+        Case Else: Return 0
+        End Select
+        t = Mid(t, 3)
+    End If
+
+    Dim i As Integer
+    Dim acc As LongInt
+    acc = 0
+    For i = 1 To Len(t)
+        Dim ch As String
+        Dim digitValue As Integer
+        ch = UCase(Mid(t, i, 1))
+        digitValue = -1
+        If ch >= "0" And ch <= "9" Then
+            digitValue = Asc(ch) - Asc("0")
+        ElseIf ch >= "A" And ch <= "F" Then
+            digitValue = Asc(ch) - Asc("A") + 10
+        End If
+        If digitValue < 0 Or digitValue >= radix Then Return 0
+        acc = acc * radix + CLngInt(digitValue)
+    Next i
+
+    outValue = acc * sign
+    Return 1
+End Function
+
+Private Sub X64EmitLabel(ByRef cg As X64CodegenContext, ByRef labelText As String)
+    X64EmitText cg, labelText & ":"
+End Sub
+
+Private Function X64ChildAt(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByVal childPos As Integer) As Integer
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return -1
+
+    Dim i As Integer
+    Dim ch As Integer
+    ch = ps.ast.nodes(nodeIdx).firstChild
+
+    i = 0
+    Do While ch <> -1
+        If i = childPos Then Return ch
+        ch = ps.ast.nodes(ch).nextSibling
+        i += 1
+    Loop
+
+    Return -1
+End Function
+
+Private Function X64ChildCount(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
+
+    Dim count As Integer
+    Dim ch As Integer
+    ch = ps.ast.nodes(nodeIdx).firstChild
+
+    Do While ch <> -1
+        count += 1
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+
+    Return count
+End Function
+
+Private Function X64IsStmtKind(ByRef kindText As String) As Integer
+    Dim k As String
+    k = X64Upper(kindText)
+    If Right(k, 5) = "_STMT" Then Return 1
+
+    Select Case k
+    Case "PRINT", "IF", "FOR", "DO", "CALL", "RETURN", "EXIT", "LET", "DIM", "REDIM", "CLS", "COLOR", "LOCATE", "RANDOMIZE"
+        Return 1
+    End Select
+
+    Return 0
+End Function
+
+Private Function X64IsDllCallNode(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
+
+    Dim nodeKind As String
+    nodeKind = X64Upper(ps.ast.nodes(nodeIdx).kind)
+
+    ' X64_FFI_CODEGEN_RESOLVER_SYNC_FIX_20260712:
+    ' The standalone FFI resolver collector recognizes the lowered CALL_DLL_STMT /
+    ' CALL_API_STMT form.  The main x64 codegen planner must recognize exactly the
+    ' same surface, otherwise ffi_resolver.c may reference __uxb_ffi_symptr_N labels
+    ' that program.asm never emits.  That mismatch showed up as a linker error for
+    ' __uxb_ffi_symptr_7 in the ABI10 x64 build.
+    If nodeKind = "CALL_DLL_STMT" Or nodeKind = "CALL_API_STMT" Then Return 1
+
+    If nodeKind <> "CALL_STMT" And nodeKind <> "CALL_EXPR" And nodeKind <> "CALL" Then Return 0
+
+    Dim calleeName As String
+    calleeName = X64Upper(ps.ast.nodes(nodeIdx).value)
+    If calleeName = "DLL" Then Return 1
+    If calleeName = "API" Then Return 1
+
+    If calleeName = "CALL" Then
+        Dim firstArg As Integer
+        firstArg = X64ChildAt(ps, nodeIdx, 0)
+        If firstArg <> -1 Then
+            Dim firstKind As String
+            firstKind = X64Upper(ps.ast.nodes(firstArg).kind)
+            If firstKind = "IDENT" Or firstKind = "IDENTIFIER" Or firstKind = "KEYWORD_REF" Or firstKind = "TYPE_REF" Or firstKind = "VAR_REF" Then
+                Dim markerValue As String
+                markerValue = X64Upper(ps.ast.nodes(firstArg).value)
+                Return IIf(markerValue = "DLL" Or markerValue = "API", 1, 0)
+            End If
+        End If
+    End If
+
+    Return 0
+End Function
+
+Private Function X64DllCallArgStartPos(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    Dim argc As Integer
+    argc = X64ChildCount(ps, nodeIdx)
+
+    Dim callName As String
+    callName = X64Upper(ps.ast.nodes(nodeIdx).value)
+    Dim nodeKind As String
+    nodeKind = X64Upper(ps.ast.nodes(nodeIdx).kind)
+
+    Dim argStartPos As Integer
+    If callName = "CALL" Then
+        argStartPos = 4
+        If argc >= 5 Then
+            Dim convNode As Integer
+            convNode = X64ChildAt(ps, nodeIdx, 4)
+            If convNode <> -1 AndAlso X64Upper(ps.ast.nodes(convNode).kind) = "KEYWORD_REF" Then
+                Dim convCandidate As String
+                convCandidate = X64Upper(ps.ast.nodes(convNode).value)
+                If convCandidate = "CDECL" Or convCandidate = "STDCALL" Then argStartPos = 5
+            End If
+        End If
+    Else
+        argStartPos = 3
+
+        ' UXB_007_REL10_FIX_20260712:
+        ' Direct CALL_DLL/API also has a legacy short form:
+        '   CALL(DLL, lib, symbol, arg1, arg2)
+        ' and API route form:
+        '   CALL(API, lib, symbol, CDECL, arg1)
+        ' Detect these without misclassifying arg1 as a return signature.
+        If nodeKind = "CALL_DLL_STMT" Or nodeKind = "CALL_API_STMT" Then
+            Dim directSigNode As Integer
+            directSigNode = X64ChildAt(ps, nodeIdx, 2)
+            If directSigNode <> -1 Then
+                Dim directSigKind As String
+                Dim directSigValue As String
+                directSigKind = X64Upper(ps.ast.nodes(directSigNode).kind)
+                directSigValue = X64Upper(Trim(ps.ast.nodes(directSigNode).value))
+                If directSigKind = "KEYWORD_REF" And (directSigValue = "CDECL" Or directSigValue = "STDCALL") Then
+                    argStartPos = 3
+                ElseIf directSigKind <> "KEYWORD_REF" And directSigKind <> "IDENT" And directSigKind <> "IDENTIFIER" And directSigKind <> "TYPE_REF" And directSigKind <> "VAR_REF" Then
+                    argStartPos = 2
+                End If
+            End If
+        End If
+
+        If argStartPos = 3 And argc >= 4 Then
+            Dim convNode2 As Integer
+            convNode2 = X64ChildAt(ps, nodeIdx, 3)
+            If convNode2 <> -1 AndAlso X64Upper(ps.ast.nodes(convNode2).kind) = "KEYWORD_REF" Then
+                Dim convCandidate2 As String
+                convCandidate2 = X64Upper(ps.ast.nodes(convNode2).value)
+                If convCandidate2 = "CDECL" Or convCandidate2 = "STDCALL" Then argStartPos = 4
+            End If
+        End If
+    End If
+
+    Dim typeListNode As Integer
+    typeListNode = X64ChildAt(ps, nodeIdx, argStartPos)
+    If typeListNode <> -1 Then
+        If X64Upper(ps.ast.nodes(typeListNode).kind) = "STRING" Then
+            Dim typeListText As String
+            Dim typeListUpper As String
+            typeListText = Trim(ps.ast.nodes(typeListNode).value)
+            typeListUpper = X64Upper(typeListText)
+            If Instr(typeListText, ",") > 0 Then
+                argStartPos += 1
+            Else
+                Select Case typeListUpper
+                Case "I32", "U32", "I64", "U64", "F64", "PTR", "STRPTR", "BYREF"
+                    argStartPos += 1
+                End Select
+            End If
+        End If
+    End If
+
+    Return argStartPos
+End Function
+
+Private Function X64FfiArgCountAt(ByVal idx As Integer) As Integer
+    If idx < 0 Or idx > UBound(gX64FfiArgCounts) Then Return 0
+    If gX64FfiArgCounts(idx) < 0 Then Return 0
+    Return gX64FfiArgCounts(idx)
+End Function
+
+Private Sub X64ResetFfiArgCounts()
+    Dim i As Integer
+    For i = 0 To UBound(gX64FfiArgCounts)
+        gX64FfiArgCounts(i) = 0
+    Next i
+End Sub
+
+#include once "../stmt_emitters/x64_codegen_stmt_dll_ffi.fbs"
+
+Private Function X64ComputeDimSlotCount(ByRef ps As ParseState, ByVal declNode As Integer) As Integer
+    If declNode < 0 Or declNode >= ps.ast.count Then Return 1
+
+    Dim boundsNode As Integer
+    boundsNode = -1
+
+    Dim subNode As Integer
+    subNode = ps.ast.nodes(declNode).firstChild
+    Do While subNode <> -1
+        If X64Upper(ps.ast.nodes(subNode).kind) = "DIM_BOUNDS" Then
+            boundsNode = subNode
+            Exit Do
+        End If
+        subNode = ps.ast.nodes(subNode).nextSibling
+    Loop
+
+
+    If boundsNode >= 0 And X64DcaKind(ps, ps.ast.nodes(declNode).value) <> 0 Then Return 3
+
+    Dim slotCount As Integer
+    slotCount = 1
+
+    Dim typeNode As Integer
+    typeNode = -1
+    subNode = ps.ast.nodes(declNode).firstChild
+    Do While subNode <> -1
+        If X64Upper(ps.ast.nodes(subNode).kind) = "TYPE_REF" Then
+            typeNode = subNode
+            Exit Do
+        End If
+        subNode = ps.ast.nodes(subNode).nextSibling
+    Loop
+
+    ' Determine element byte size (aggSize). Default to 8 bytes.
+    Dim elemBytes As Integer
+    elemBytes = 8
+    If typeNode <> -1 Then
+        Dim declType As String
+        declType = X64Upper(Trim(ps.ast.nodes(typeNode).value))
+        Dim aggSize As Integer
+        Dim aggErr As String
+        If TypeLayoutSizeOf(ps, declType, aggSize, aggErr) <> 0 Then
+            If aggSize > 0 Then elemBytes = aggSize
+        End If
+    End If
+
+    ' If no bounds, this is a scalar - element count = 1
+    If boundsNode = -1 Then
+        slotCount = 1
+        Return slotCount
+    End If
+
+    Dim b As Integer
+    b = ps.ast.nodes(boundsNode).firstChild
+    Do While b <> -1
+        Dim k As String
+        k = X64Upper(ps.ast.nodes(b).kind)
+        If k = "RANGE_EXPR" Then
+            Dim lo As LongInt
+            Dim hi As LongInt
+            If ps.ast.nodes(b).left <> -1 And ps.ast.nodes(b).right <> -1 And _
+               X64TryParseInteger(ps.ast.nodes(ps.ast.nodes(b).left).value, lo) <> 0 And _
+               X64TryParseInteger(ps.ast.nodes(ps.ast.nodes(b).right).value, hi) <> 0 Then
+                Dim span As LongInt
+                span = hi - lo + 1
+                If span < 1 Then span = 1
+                slotCount *= CInt(span)
+            End If
+        ElseIf k = "NUMBER" Then
+            Dim n As LongInt
+            If X64TryParseInteger(ps.ast.nodes(b).value, n) <> 0 Then
+                ' S-093: `DIM a(N)` declares N+1 elements (indices 0..N) in every
+                ' engine. This used to allocate N, so `a(N)` aliased the NEXT variable
+                ' in the data segment (a pointer local in the reproduction).
+                n = n + 1
+                If n < 1 Then n = 1
+                slotCount *= CInt(n)
+            End If
+        End If
+        b = ps.ast.nodes(b).nextSibling
+    Loop
+    ' slotCount now holds element count
+    If slotCount < 1 Then slotCount = 1
+    Return slotCount
+End Function
+
+' A one-argument call with a DOTTED name (`obj.Bump(2)`) looks exactly like an indexed FIELD read
+' (`obj.arrField(2)`). X64TryExtractIndexedTarget used to report every such call as an indexed access,
+' so a method call with a single argument failed to build ("field resolve failed OFFSETOF unknown
+' field: BUMP"). It names a METHOD when the receiver is an expression chain (`.left` set), or when the
+' leaf is a method of the root variable's declared class hierarchy; when the root's type cannot be
+' determined here, when some class declares a method of that name and no class declares a field of it.
+' S-539 / S-541: `ns.arr(i)` (and `arr(i)` inside the namespace, which the front end qualifies the same way) names a DIM'd array
+' whose qualified store name is the dotted text itself - an index, never a field path or a method call.
+Private Function X64DottedNameIsDeclaredArray(ByRef ps As ParseState, ByRef nameText As String) As Integer
+    Dim qualifiedArrayName As String = X64Upper(Trim(nameText))
+    If InStr(qualifiedArrayName, ".") = 0 Then Return 0
+    Dim qa As Integer
+    For qa = 0 To ps.ast.count - 1
+        If X64Upper(ps.ast.nodes(qa).kind) <> "DIM_DECL" Then Continue For
+        If X64Upper(Trim(ps.ast.nodes(qa).value)) <> qualifiedArrayName Then Continue For
+        Dim qaChild As Integer = ps.ast.nodes(qa).firstChild
+        Do While qaChild >= 0
+            If X64Upper(ps.ast.nodes(qaChild).kind) = "DIM_BOUNDS" Then Return 1
+            qaChild = ps.ast.nodes(qaChild).nextSibling
+        Loop
+    Next qa
+    Return 0
+End Function
+
+Private Function X64DottedCallNamesMethod(ByRef ps As ParseState, ByVal nodeIdx As Integer) As Integer
+    Dim callName As String
+    callName = Trim(ps.ast.nodes(nodeIdx).value)
+    Dim dotPos As Integer
+    dotPos = InStr(callName, ".")
+    If dotPos <= 1 Then Return 0
+    If X64DottedNameIsDeclaredArray(ps, callName) <> 0 Then Return 0
+    If ps.ast.nodes(nodeIdx).left <> -1 Then Return 1
+
+    Dim leafName As String
+    leafName = X64MethodLeafName(callName)
+    If leafName = "" Then Return 0
+
+    If InStr(dotPos + 1, callName, ".") = 0 Then
+        Dim rootType As String
+        If X64FindDeclaredTypeName(ps, Left(callName, dotPos - 1), rootType) <> 0 Then
+            rootType = X64Upper(Trim(rootType))
+            If X64FindClassDeclNode(ps, rootType) <> -1 Then
+                Dim ownerType As String
+                Return IIf(X64ResolveMethodOwnerType(ps, rootType, leafName, ownerType) <> 0, 1, 0)
+            End If
+        End If
+    End If
+
+    Dim hasMethod As Integer
+    hasMethod = 0
+    Dim i As Integer
+    For i = 0 To ps.ast.count - 1
+        Dim memberKind As String
+        memberKind = X64Upper(ps.ast.nodes(i).kind)
+        If memberKind = "CLASS_FIELD" Then
+            If X64Upper(Trim(ps.ast.nodes(i).value)) = leafName Then Return 0
+        ElseIf memberKind = "CLASS_METHOD_DECL" Then
+            If X64Upper(Trim(ps.ast.nodes(i).value)) = leafName Then hasMethod = 1
+        End If
+    Next i
+    Return hasMethod
+End Function
+
+Private Function X64TryExtractIndexedTarget(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef baseNameOut As String, ByRef indexExprOut As Integer) As Integer
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
+
+    baseNameOut = ""
+    indexExprOut = -1
+
+    Dim nodeKind As String
+    nodeKind = X64Upper(ps.ast.nodes(nodeIdx).kind)
+
+    If nodeKind = "CALL_EXPR" Then
+        baseNameOut = Trim(ps.ast.nodes(nodeIdx).value)
+        indexExprOut = X64ChildAt(ps, nodeIdx, 0)
+        ' S-618: inside FUNCTION F the name F also names its scalar result slot (S-599), but `F(x)` there is a recursive call, not an index
+        If gX64ResultSlotName <> "" Then
+            If X64Upper(baseNameOut) = gX64ResultSlotName Then Return 0
+        End If
+        If baseNameOut <> "" And indexExprOut <> -1 And X64ChildCount(ps, nodeIdx) = 1 Then
+            If InStr(baseNameOut, ".") > 0 Then
+                If X64DottedCallNamesMethod(ps, nodeIdx) <> 0 Then Return 0
+            End If
+            Return 1
+        End If
+        Return 0
+    End If
+
+    If nodeKind = "INDEX_EXPR" Or nodeKind = "ARRAY_INDEX" Or nodeKind = "SUBSCRIPT_EXPR" Or nodeKind = "ARRAY_ACCESS" Then
+        Dim baseNode As Integer
+        baseNode = ps.ast.nodes(nodeIdx).left
+        If baseNode = -1 Then baseNode = X64ChildAt(ps, nodeIdx, 0)
+        If baseNode <> -1 Then
+            Dim baseKind As String
+            baseKind = X64Upper(ps.ast.nodes(baseNode).kind)
+            If baseKind = "IDENT" Or baseKind = "IDENTIFIER" Or baseKind = "VAR" Or baseKind = "VAR_REF" Then
+                baseNameOut = Trim(ps.ast.nodes(baseNode).value)
+            End If
+        End If
+
+        indexExprOut = ps.ast.nodes(nodeIdx).right
+        If indexExprOut = -1 Then indexExprOut = X64ChildAt(ps, nodeIdx, 1)
+        If indexExprOut = -1 Then indexExprOut = X64ChildAt(ps, nodeIdx, 0)
+
+        If baseNameOut <> "" And indexExprOut <> -1 Then Return 1
+    End If
+
+    Return 0
+End Function
+
+#include once "../stmt_emitters/x64_codegen_indexed_access.fbs"
+
+Private Function X64InferElemBytesForName(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef varName As String, ByVal fallbackBytes As Integer) As Integer
+    Dim elemBytes As Integer
+    elemBytes = fallbackBytes
+
+    Dim declType As String
+    declType = ""
+    If X64FindDeclaredTypeName(ps, varName, declType) <> 0 Then
+        If X64FindClassDeclNode(ps, declType) <> -1 Then Return 8
+        Dim sz As Integer
+        Dim e As String
+        If TypeLayoutSizeOf(ps, declType, sz, e) <> 0 Then
+            If sz > 0 Then elemBytes = sz
+        Else
+            Select Case X64TypeToFloatKind(declType)
+            Case UXF_F80
+                elemBytes = 16
+            Case UXF_F32
+                elemBytes = 4
+            Case Else
+                elemBytes = fallbackBytes
+            End Select
+        End If
+    Else
+        Dim tmpType As String
+        tmpType = ""
+        If X64TryGetVarType(cg, varName, tmpType) <> 0 Then
+            Select Case X64TypeToFloatKind(tmpType)
+            Case UXF_F80
+                elemBytes = 16
+            Case UXF_F32
+                elemBytes = 4
+            End Select
+        End If
+    End If
+
+    Return elemBytes
+End Function
+
+Private Sub X64CollectRoutineLocals(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext)
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Exit Sub
+
+    Dim kindText As String
+    kindText = X64Upper(ps.ast.nodes(nodeIdx).kind)
+
+    If kindText = "DIM_STMT" Or kindText = "DIM" Or kindText = "REDIM_STMT" Or kindText = "REDIM" Then
+        Dim decl As Integer
+        decl = ps.ast.nodes(nodeIdx).firstChild
+        Do While decl <> -1
+            Dim declName As String
+            declName = Trim(ps.ast.nodes(decl).value)
+            ' The dynamic normalizer emits executable DIM nodes for REDIM.
+            ' A normalized global binding keeps its descriptor in global storage.
+            If declName <> "" AndAlso X64SdaKind(ps, declName) <> 0 Then
+                ' S-529: a dynamic scalar array is a three-qword descriptor (a global one is not a frame slot at all); sizing it from
+                ' the first DIM's element count left the frame slot at 8 bytes and the descriptor overwrote the saved registers and the
+                ' return address (crash on SUB exit).
+                If X64HasTopLevelGlobalDecl(ps, declName) = 0 Then X64EnsureLocalSlot(cg, declName, 3, 8)
+            ElseIf declName <> "" AndAlso Not (X64DcaKind(ps, declName) <> 0 AndAlso X64HasTopLevelGlobalDecl(ps, declName) <> 0) Then
+                Dim elemCountL As Integer
+                elemCountL = X64ComputeDimSlotCount(ps, decl)
+                Dim elemBytesL As Integer
+                elemBytesL = X64InferElemBytesForName(ps, cg, declName, 8)
+                X64EnsureLocalSlot(cg, declName, elemCountL, elemBytesL)
+            End If
+            decl = ps.ast.nodes(decl).nextSibling
+        Loop
+    ElseIf kindText = "ASSIGN_STMT" Then
+        Dim lhs As Integer
+        lhs = ps.ast.nodes(nodeIdx).left
+        If lhs <> -1 Then
+            Dim lhsName As String
+            Dim lhsKind As String
+            lhsKind = X64Upper(ps.ast.nodes(lhs).kind)
+
+            If lhsKind = "IDENT" Or lhsKind = "IDENTIFIER" Then
+                lhsName = Trim(ps.ast.nodes(lhs).value)
+                If lhsName <> "" And X64HasTopLevelGlobalDecl(ps, lhsName) = 0 Then
+                    Dim lbElem As Integer
+                    lbElem = X64InferElemBytesForName(ps, cg, lhsName, 8)
+                    X64EnsureLocalSlot(cg, lhsName, 1, lbElem)
+                End If
+            Else
+                Dim idxName As String
+                Dim idxExpr As Integer
+                If X64TryExtractIndexedTarget(ps, lhs, idxName, idxExpr) <> 0 Then
+                    If idxName <> "" And X64HasTopLevelGlobalDecl(ps, idxName) = 0 Then
+                        Dim ibElem As Integer
+                        ibElem = X64InferElemBytesForName(ps, cg, idxName, 8)
+                        X64EnsureLocalSlot(cg, idxName, 1, ibElem)
+                    End If
+                End If
+            End If
+        End If
+    ElseIf kindText = "INCDEC_STMT" Then
+        Dim lhs As Integer
+        lhs = ps.ast.nodes(nodeIdx).left
+        If lhs <> -1 Then
+            Dim lhsName As String
+            lhsName = Trim(ps.ast.nodes(lhs).value)
+            If lhsName <> "" And X64HasTopLevelGlobalDecl(ps, lhsName) = 0 Then
+                Dim dElem As Integer
+                dElem = X64InferElemBytesForName(ps, cg, lhsName, 8)
+                X64EnsureLocalSlot(cg, lhsName, 1, dElem)
+            End If
+        End If
+    ElseIf kindText = "FOR_STMT" Or kindText = "FOR" Then
+        ' Loop limits and steps belong to the invocation, including recursion
+        ' and simultaneous task workers. Never put compiler temporaries in globals.
+        Dim forStepName As String = "__uxb_for_step_" & X64ToStr(nodeIdx)
+        Dim forLimitName As String = "__uxb_for_limit_" & X64ToStr(nodeIdx)
+        X64EnsureLocalSlot cg, forStepName, 1, 8
+        X64EnsureLocalSlot cg, forLimitName, 1, 8
+        Dim loopVar As String
+        loopVar = Trim(ps.ast.nodes(nodeIdx).value)
+        If loopVar <> "" And X64HasTopLevelGlobalDecl(ps, loopVar) = 0 Then
+            Dim lvElem As Integer
+            lvElem = X64InferElemBytesForName(ps, cg, loopVar, 8)
+            X64EnsureLocalSlot(cg, loopVar, 1, lvElem)
+        End If
+    ElseIf kindText = "FOR_EACH_STMT" Or kindText = "DO_EACH_STMT" Then
+        Dim eachValueName As String = Trim(ps.ast.nodes(nodeIdx).value)
+        Dim eachIndexName As String = Trim(ps.ast.nodes(nodeIdx).op)
+        If eachValueName <> "" And X64HasTopLevelGlobalDecl(ps, eachValueName) = 0 Then
+            X64EnsureLocalSlot(cg, eachValueName, 1, X64InferElemBytesForName(ps, cg, eachValueName, 8))
+        End If
+        If eachIndexName <> "" And X64HasTopLevelGlobalDecl(ps, eachIndexName) = 0 Then
+            X64EnsureLocalSlot(cg, eachIndexName, 1, X64InferElemBytesForName(ps, cg, eachIndexName, 8))
+        End If
+        If kindText = "FOR_EACH_STMT" Then
+            Dim eachItemsNode As Integer = X64ChildAt(ps, nodeIdx, 0)
+            Dim eachItemCount As Integer = X64ChildCount(ps, eachItemsNode)
+            For eachItem As Integer = 0 To eachItemCount - 1
+                Dim snapName As String = "__uxb_each_snapshot_" & X64ToStr(nodeIdx) & "_" & X64ToStr(eachItem)
+                X64EnsureLocalSlot(cg, snapName, 1, 8)
+                Dim snapExpr As Integer = X64ChildAt(ps, eachItemsNode, eachItem)
+                If snapExpr >= 0 And X64ExprIsStringLike(ps, snapExpr, cg) <> 0 Then X64RegisterVarType cg, snapName, "STRING"
+            Next eachItem
+        End If
+    ElseIf kindText = "CATCH_PART" Then
+        Dim catchLocalName As String
+        catchLocalName = Trim(ps.ast.nodes(nodeIdx).value)
+        If catchLocalName <> "" And X64HasTopLevelGlobalDecl(ps, catchLocalName) = 0 Then
+            X64EnsureLocalSlot(cg, catchLocalName, 1, 8)
+        End If
+
+        Dim catchSpecialPos As Integer
+        Dim catchSpecialName As String
+        For catchSpecialPos = 0 To 10
+            Select Case catchSpecialPos
+            Case 0: catchSpecialName = "__ERR_THROWN"
+            Case 1: catchSpecialName = "__ERR_CODE"
+            Case 2: catchSpecialName = "__ERR_LINE"
+            Case 3: catchSpecialName = "__ERR_COL"
+            Case 4: catchSpecialName = "__ERR_VALUE"
+            Case 5: catchSpecialName = "__ERR_IS_STRING"
+            Case 6: catchSpecialName = "__ERR_KIND"
+            Case 7: catchSpecialName = "__ERR_MESSAGE"
+            Case 8: catchSpecialName = "__ERR_ROUTINE"
+            Case 9: catchSpecialName = "__ERR_VALUE_TYPE"
+            Case Else: catchSpecialName = "__ERR_VALUE_TEXT"
+            End Select
+            If X64HasTopLevelGlobalDecl(ps, catchSpecialName) = 0 Then
+                X64EnsureLocalSlot(cg, catchSpecialName, 1, 8)
+            End If
+        Next catchSpecialPos
+    End If
+
+    If kindText = "SUB_STMT" Or kindText = "FUNCTION_STMT" Then Exit Sub
+
+    Dim ch As Integer
+    ch = ps.ast.nodes(nodeIdx).firstChild
+    Do While ch <> -1
+        X64CollectRoutineLocals(ps, ch, cg)
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+End Sub
+
+' S-485 / S-487 (P0.2, 2026-10-17): X64EmitImplicitBaseCtorChain used to live here and walk the base classes when NEW ran. The base constructors are now called
+' from inside the constructor bodies (SUPER.CONSTRUCTOR statements written by semantic_base_ctor.fbs), so NEW runs only its own class's constructor.
+
+Private Function X64EmitNewExpr(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    Dim classTypeName As String
+    classTypeName = UCase(Trim(ps.ast.nodes(nodeIdx).value))
+    If classTypeName = "" Then
+        errText = "x64-codegen: NEW_EXPR missing class type"
+        Return 0
+    End If
+
+    Dim classSize As Integer
+    Dim layoutErr As String
+    If TypeLayoutSizeOf(ps, classTypeName, classSize, layoutErr) = 0 Then
+        errText = "x64-codegen: NEW_EXPR layout resolve failed " & layoutErr
+        Return 0
+    End If
+    If classSize <= 0 Then
+        errText = "x64-codegen: unresolved class layout: " & classTypeName
+        Return 0
+    End If
+
+    X64EmitComment cg, "NEW_EXPR native allocation"
+    X64EmitText cg, "    mov rcx, 1"
+    X64EmitText cg, "    mov rdx, " & X64ToStr(classSize)
+    X64EmitText cg, "    sub rsp, 32"
+    X64EmitText cg, "    call calloc"
+    X64EmitText cg, "    add rsp, 32"
+
+    X64EmitText cg, "    lea rdx, [rel " & X64ClassVTableLabel(classTypeName) & "]"
+    X64EmitText cg, "    mov [rax], rdx"
+
+    ' S-485 / S-487 (P0.2, 2026-10-17): NEW runs ONLY the constructor of the class it creates; the base constructors are called from inside its body
+    ' (the front end writes `SUPER.CONSTRUCTOR(args)` as the first statement, semantic_base_ctor.fbs). X64EmitImplicitBaseCtorChain used to walk the bases here.
+
+    Dim ctorName As String
+    ctorName = classTypeName & "_CTOR"
+
+    Dim exactCtorSymbol As String
+    If X64FindRoutineSymbolName(ps, ctorName, exactCtorSymbol) <> 0 Then
+        ctorName = exactCtorSymbol
+    Else
+        ctorName = LCase(ctorName)
+    End If
+
+    Dim ctorArgCount As Integer
+    Dim ctorIsFunction As Integer
+    Dim ctorFound As Integer
+    ctorFound = X64TryGetRoutineSignature(cg, ctorName, ctorArgCount, ctorIsFunction)
+
+    If ctorFound <> 0 Then
+        Dim newArgCount As Integer
+        newArgCount = X64ChildCount(ps, nodeIdx)
+        Dim totalCtorArgs As Integer
+        totalCtorArgs = newArgCount + 1
+
+        If ctorArgCount <> totalCtorArgs Then
+            errText = "x64-codegen: constructor argument count mismatch for " & ctorName & " expected=" & X64ToStr(ctorArgCount) & " actual=" & X64ToStr(totalCtorArgs)
+            Return 0
+        End If
+
+        Dim skipCtorLabel As String
+        skipCtorLabel = X64NextLabel(cg, "new_ctor_skip")
+        X64EmitText cg, "    cmp rax, 0"
+        X64EmitText cg, "    je " & skipCtorLabel
+
+        Dim stackArgCount As Integer
+        stackArgCount = 0
+        If totalCtorArgs > 4 Then stackArgCount = totalCtorArgs - 4
+
+        Dim regSpillSlots As Integer
+        regSpillSlots = totalCtorArgs
+        If regSpillSlots > 4 Then regSpillSlots = 4
+
+        Dim reserveBytes As Integer
+        reserveBytes = 32
+        reserveBytes += stackArgCount * 8
+        reserveBytes += regSpillSlots * 8
+        If (reserveBytes Mod 16) <> 0 Then reserveBytes += 8
+
+        X64EmitText cg, "    sub rsp, " & X64ToStr(reserveBytes)
+
+        Dim selfSpillOffset As Integer
+        selfSpillOffset = 32 + (stackArgCount * 8)
+        X64EmitText cg, "    mov [rsp + " & X64ToStr(selfSpillOffset) & "], rax"
+
+        ' S-581 (2026-10-16): a typed F32/F64 constructor parameter is read by the constructor prologue from the xmm
+        ' register of its position (`movsd [rbp-8], xmm1`), exactly like every routine and method parameter. This
+        ' expression passed EVERY argument in an integer register, so `NEW T1(7.5)` handed the double's bit pattern to
+        ' rdx while the constructor read xmm1 (an unrelated register): the field held garbage (8.9e-308). The float
+        ' kinds now follow the same rule as X64EmitRoutineCall.
+        Dim argPos As Integer
+        For argPos = 0 To newArgCount - 1
+            Dim argNode As Integer
+            argNode = X64ChildAt(ps, nodeIdx, argPos)
+
+            Dim dstIndex As Integer
+            dstIndex = argPos + 1
+            Dim argSlotOffset As Integer
+            If dstIndex < 4 Then
+                argSlotOffset = 32 + (stackArgCount * 8) + (dstIndex * 8)
+            Else
+                argSlotOffset = 32 + ((dstIndex - 4) * 8)
+            End If
+
+            Dim ctorArgType As String
+            Dim ctorArgFloatKind As Integer
+            ctorArgType = ""
+            ctorArgFloatKind = 0
+            If X64TryGetRoutineParamType(cg, ctorName, dstIndex, ctorArgType) <> 0 Then ctorArgFloatKind = X64TypeToFloatKind(ctorArgType)
+
+            If argNode <> -1 And (ctorArgFloatKind = UXF_F32 Or ctorArgFloatKind = UXF_F64) Then
+                If X64EmitExprToXmm0As(ps, argNode, cg, ctorArgFloatKind, errText) = 0 Then Return 0
+                X64EmitText cg, "    mov qword [rsp + " & X64ToStr(argSlotOffset) & "], 0"
+                If ctorArgFloatKind = UXF_F32 Then
+                    X64EmitText cg, "    movss [rsp + " & X64ToStr(argSlotOffset) & "], xmm0"
+                Else
+                    X64EmitText cg, "    movsd [rsp + " & X64ToStr(argSlotOffset) & "], xmm0"
+                End If
+            Else
+                If argNode = -1 Then
+                    X64EmitText cg, "    xor rax, rax"
+                Else
+                    If X64EmitExprToRax(ps, argNode, cg, errText) = 0 Then Return 0
+                End If
+                X64EmitText cg, "    mov [rsp + " & X64ToStr(argSlotOffset) & "], rax"
+            End If
+        Next argPos
+
+        Dim regOrder(0 To 3) As String
+        regOrder(0) = "rcx"
+        regOrder(1) = "rdx"
+        regOrder(2) = "r8"
+        regOrder(3) = "r9"
+
+        Dim ctorXmmOrder(0 To 3) As String
+        ctorXmmOrder(0) = "xmm0"
+        ctorXmmOrder(1) = "xmm1"
+        ctorXmmOrder(2) = "xmm2"
+        ctorXmmOrder(3) = "xmm3"
+
+        Dim regIdx As Integer
+        For regIdx = 0 To regSpillSlots - 1
+            Dim loadOffset As Integer
+            loadOffset = 32 + (stackArgCount * 8) + (regIdx * 8)
+            Dim loadCtorType As String
+            Dim loadCtorFloatKind As Integer
+            loadCtorType = ""
+            loadCtorFloatKind = 0
+            If regIdx > 0 Then
+                If X64TryGetRoutineParamType(cg, ctorName, regIdx, loadCtorType) <> 0 Then loadCtorFloatKind = X64TypeToFloatKind(loadCtorType)
+            End If
+            If loadCtorFloatKind = UXF_F32 Then
+                X64EmitText cg, "    movss " & ctorXmmOrder(regIdx) & ", [rsp + " & X64ToStr(loadOffset) & "]"
+            ElseIf loadCtorFloatKind = UXF_F64 Then
+                X64EmitText cg, "    movsd " & ctorXmmOrder(regIdx) & ", [rsp + " & X64ToStr(loadOffset) & "]"
+            Else
+                X64EmitText cg, "    mov " & regOrder(regIdx) & ", [rsp + " & X64ToStr(loadOffset) & "]"
+            End If
+        Next regIdx
+
+        X64EmitText cg, "    call " & ctorName
+        X64EmitText cg, "    mov rax, [rsp + " & X64ToStr(selfSpillOffset) & "]"
+        X64EmitText cg, "    add rsp, " & X64ToStr(reserveBytes)
+        X64EmitLabel cg, skipCtorLabel
+    End If
+    Return 1
+End Function
+
+Private Function X64RuntimeTypeNameIsStringLike(ByRef typeName As String) As Integer
+    Dim t As String
+    t = X64Upper(Trim(typeName))
+    Select Case t
+    Case "STRING", "STR", "STRPTR", "ZSTRING", "CSTRING", "LPSTR", "LPCSTR"
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function X64RuntimeExprIsStringLike(ByRef ps As ParseState, ByVal exprNode As Integer, ByRef cg As X64CodegenContext) As Integer
+    If exprNode < 0 Or exprNode >= ps.ast.count Then Return 0
+    If UXBStep3TypeIsString(ps.ast.nodes(exprNode).typeName) <> 0 Then Return 1
+
+    Dim k As String
+    k = X64Upper(Trim(ps.ast.nodes(exprNode).kind))
+
+    If k = "STRING" Or k = "STRING_LITERAL" Or k = "STR_LITERAL" Then Return 1
+
+    If k = "FIELD_EXPR" Then
+        Dim namespaceConstDecl As Integer
+        Dim namespaceConstInit As Integer
+        If UXBAstResolveNamespaceConstField(ps.ast, exprNode, namespaceConstDecl, namespaceConstInit) <> 0 Then
+            If namespaceConstInit <> exprNode Then Return X64RuntimeExprIsStringLike(ps, namespaceConstInit, cg)
+        End If
+    End If
+
+    If k = "BINARY" Or k = "BINARY_EXPR" Or k = "BINOP" Or k = "OP" Or k = "ADD" Then
+        Dim binaryOp As String
+        binaryOp = X64Upper(Trim(ps.ast.nodes(exprNode).op))
+        If binaryOp = "" Then binaryOp = k
+        If binaryOp = "+" Or binaryOp = "ADD" Then
+            Dim binaryLhs As Integer
+            Dim binaryRhs As Integer
+            binaryLhs = ps.ast.nodes(exprNode).left
+            binaryRhs = ps.ast.nodes(exprNode).right
+            If binaryLhs = -1 Then binaryLhs = X64ChildAt(ps, exprNode, 0)
+            If binaryRhs = -1 Then binaryRhs = X64ChildAt(ps, exprNode, 1)
+            If binaryLhs <> exprNode And X64RuntimeExprIsStringLike(ps, binaryLhs, cg) <> 0 Then Return 1
+            If binaryRhs <> exprNode And X64RuntimeExprIsStringLike(ps, binaryRhs, cg) <> 0 Then Return 1
+        End If
+    End If
+
+    Dim t As String
+    t = ""
+    If X64TryResolveDllCallReturnTypeFromAst(ps, exprNode, t) <> 0 Then
+        If X64RuntimeTypeNameIsStringLike(t) <> 0 Then Return 1
+    End If
+
+    If k = "IDENT" Or k = "IDENTIFIER" Or k = "VAR" Or k = "NAME" Or k = "VAR_REF" Or k = "KEYWORD_REF" Then
+        Dim varName As String
+        varName = Trim(ps.ast.nodes(exprNode).value)
+        If varName <> "" Then
+            If X64TryGetVarType(cg, varName, t) <> 0 Then
+                If X64RuntimeTypeNameIsStringLike(t) <> 0 Then Return 1
+            End If
+            If X64FindDeclaredTypeName(ps, varName, t) <> 0 Then
+                If X64RuntimeTypeNameIsStringLike(t) <> 0 Then Return 1
+            End If
+        End If
+    End If
+
+    If k = "CALL_EXPR" Or k = "CALL" Then
+        Dim retType As String
+        retType = ""
+        If X64TryResolveCallReturnType(ps, exprNode, cg, retType) <> 0 Then
+            If X64RuntimeTypeNameIsStringLike(retType) <> 0 Then Return 1
+        End If
+
+        Dim callName As String
+        callName = X64Upper(Trim(ps.ast.nodes(exprNode).value))
+        Select Case callName
+        Case "STR", "STR$", "CHR", "CHR$", "UCASE", "UCASE$", "LCASE", "LCASE$", _
+             "LTRIM", "LTRIM$", "RTRIM", "RTRIM$", "TRIM", "TRIM$", "SPACE", "SPACE$", _
+             "STRING", "STRING$", "LEFT", "LEFT$", "RIGHT", "RIGHT$", "MID", "MID$"
+            Return 1
+        End Select
+    End If
+
+    Return 0
+End Function
+
+Private Function X64EmitStringConcatToRax(ByRef ps As ParseState, ByVal lhs As Integer, ByVal rhs As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    Dim lhsIsString As Integer
+    Dim rhsIsString As Integer
+    lhsIsString = X64RuntimeExprIsStringLike(ps, lhs, cg)
+    rhsIsString = X64RuntimeExprIsStringLike(ps, rhs, cg)
+
+    If X64EmitExprToRax(ps, lhs, cg, errText) = 0 Then Return 0
+    If lhsIsString = 0 Then X64EmitCall1 cg, "__uxb_rt_str_i64"
+    X64EmitText cg, "    push rax"
+
+    If X64EmitExprToRax(ps, rhs, cg, errText) = 0 Then
+        X64EmitText cg, "    add rsp, 8"
+        Return 0
+    End If
+    If rhsIsString = 0 Then X64EmitCall1 cg, "__uxb_rt_str_i64"
+    X64EmitCall2 cg, "__uxb_rt_str_concat"
+    Return 1
+End Function
+
+Private Function X64BinaryOpIsComparison(ByRef opKey As String) As Integer
+    Select Case X64Upper(Trim(opKey))
+    Case "=", "==", "<>", "!=", "<", ">", "<=", ">="
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Sub X64EmitSetFromSignedCompareResult(ByRef cg As X64CodegenContext, ByRef opKeyRaw As String)
+    Dim opKey As String
+    opKey = X64Upper(Trim(opKeyRaw))
+
+    ' S-133: __uxb_builtin_str_compare (its only caller) computes its result with 32-bit instructions
+    ' ("sub eax, r8d"); writing a 32-bit register zero-extends into the full 64-bit RAX on x86-64, so a
+    ' NEGATIVE 32-bit difference (e.g. 'c'-'d' = -1, bit pattern 0xFFFFFFFF) became a huge POSITIVE
+    ' 64-bit RAX (0x00000000FFFFFFFF) -- "cmp rax, 0" then read that as >= 0, so `s < "z"`-style
+    ' comparisons on a lexicographically SMALLER left-hand string were silently always false.
+    X64EmitText cg, "    cmp eax, 0"
+    Select Case opKey
+    Case "=", "=="
+        X64EmitText cg, "    sete al"
+    Case "<>", "!="
+        X64EmitText cg, "    setne al"
+    Case "<"
+        X64EmitText cg, "    setl al"
+    Case ">"
+        X64EmitText cg, "    setg al"
+    Case "<="
+        X64EmitText cg, "    setle al"
+    Case ">="
+        X64EmitText cg, "    setge al"
+    Case Else
+        X64EmitText cg, "    xor al, al"
+    End Select
+    X64EmitText cg, "    movzx eax, al"
+    X64EmitText cg, "    neg rax"
+End Sub
+
+Private Function X64EmitStringComparisonToRax(ByRef ps As ParseState, ByVal lhs As Integer, ByVal rhs As Integer, ByRef opKey As String, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    If X64EmitExprToRax(ps, lhs, cg, errText) = 0 Then Return 0
+    X64EmitText cg, "    push rax"
+    If X64EmitExprToRax(ps, rhs, cg, errText) = 0 Then
+        X64EmitText cg, "    add rsp, 8"
+        Return 0
+    End If
+    X64EmitText cg, "    mov rdx, rax"
+    X64EmitText cg, "    pop rcx"
+    X64EmitText cg, "    sub rsp, 32"
+    X64EmitText cg, "    call __uxb_builtin_str_compare"
+    X64EmitText cg, "    add rsp, 32"
+    X64EmitSetFromSignedCompareResult cg, opKey
+    Return 1
+End Function
+
+Private Sub X64EmitSetFromFloatCompareFlags(ByRef cg As X64CodegenContext, ByRef opKeyRaw As String)
+    Dim opKey As String
+    opKey = X64Upper(Trim(opKeyRaw))
+
+    Select Case opKey
+    Case "=", "=="
+        X64EmitText cg, "    sete al"
+        X64EmitText cg, "    setnp dl"
+        X64EmitText cg, "    and al, dl"
+    Case "<>", "!="
+        X64EmitText cg, "    setne al"
+        X64EmitText cg, "    setp dl"
+        X64EmitText cg, "    or al, dl"
+    Case "<"
+        X64EmitText cg, "    setb al"
+        X64EmitText cg, "    setnp dl"
+        X64EmitText cg, "    and al, dl"
+    Case ">"
+        X64EmitText cg, "    seta al"
+    Case "<="
+        X64EmitText cg, "    setbe al"
+        X64EmitText cg, "    setnp dl"
+        X64EmitText cg, "    and al, dl"
+    Case ">="
+        X64EmitText cg, "    setae al"
+    Case Else
+        X64EmitText cg, "    xor al, al"
+    End Select
+    X64EmitText cg, "    movzx eax, al"
+    X64EmitText cg, "    neg rax"
+End Sub
+
+Private Function X64EmitFloatComparisonToRax(ByRef ps As ParseState, ByVal lhs As Integer, ByVal rhs As Integer, ByRef opKey As String, ByVal cmpKind As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    If cmpKind <> UXF_F32 Then cmpKind = UXF_F64
+
+    If X64EmitExprToXmm0As(ps, lhs, cg, cmpKind, errText) = 0 Then Return 0
+    X64EmitText cg, "    sub rsp, 16"
+    If cmpKind = UXF_F32 Then
+        X64EmitText cg, "    movss [rsp], xmm0"
+    Else
+        X64EmitText cg, "    movsd [rsp], xmm0"
+    End If
+
+    If X64EmitExprToXmm0As(ps, rhs, cg, cmpKind, errText) = 0 Then
+        X64EmitText cg, "    add rsp, 16"
+        Return 0
+    End If
+
+    If cmpKind = UXF_F32 Then
+        X64EmitText cg, "    movss xmm1, xmm0"
+        X64EmitText cg, "    movss xmm0, [rsp]"
+        X64EmitText cg, "    add rsp, 16"
+        X64EmitText cg, "    ucomiss xmm0, xmm1"
+    Else
+        X64EmitText cg, "    movsd xmm1, xmm0"
+        X64EmitText cg, "    movsd xmm0, [rsp]"
+        X64EmitText cg, "    add rsp, 16"
+        X64EmitText cg, "    ucomisd xmm0, xmm1"
+    End If
+
+    X64EmitSetFromFloatCompareFlags cg, opKey
+    Return 1
+End Function
+
+Private Function X64EmitExprToRax(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    If X64SyncCachedValue(nodeIdx, cg, 0) <> 0 Then Return 1
+    If nodeIdx >= 0 And nodeIdx < ps.ast.count Then
+        If X64Upper(ps.ast.nodes(nodeIdx).kind) = "SPAWN_EXPR" Then Return X64TaskEmitSpawn(ps, nodeIdx, cg, errText)
+        Dim taskHandled As Integer
+        If X64TaskEmitValue(ps, nodeIdx, cg, taskHandled, errText) = 0 Then Return 0
+        If taskHandled <> 0 Then Return 1
+    End If
+    If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then
+        errText = "x64-codegen: invalid expr node"
+        Return 0
+    End If
+
+    Dim nodeKind As String
+    nodeKind = X64Upper(ps.ast.nodes(nodeIdx).kind)
+
+    Select Case nodeKind
+    Case "NUMBER", "INTEGER", "INT", "INT_LITERAL"
+        Dim rawNumber As String
+        rawNumber = Trim(ps.ast.nodes(nodeIdx).value)
+        If rawNumber = "" Then rawNumber = "0"
+        Dim intNumber As LongInt
+        If X64TryParseInteger(rawNumber, intNumber) <> 0 Then
+            X64EmitText cg, "    mov rax, " & LTrim(Str(intNumber))
+        Else
+            X64EmitText cg, "    mov rax, " & LTrim(Str(CLng(Val(rawNumber))))
+        End If
+        Return 1
+    Case "BOOLEAN", "BOOL_LITERAL"
+        Dim rawBoolean As String
+        rawBoolean = X64Upper(Trim(ps.ast.nodes(nodeIdx).value))
+        If rawBoolean = "TRUE" Or rawBoolean = "-1" Then
+            X64EmitText cg, "    mov rax, -1"
+        Else
+            X64EmitText cg, "    xor rax, rax"
+        End If
+        Return 1
+    Case "STRING", "STRING_LITERAL"
+        Dim strLabel As String
+        Dim rawString As String
+        rawString = ps.ast.nodes(nodeIdx).value
+        strLabel = X64CreateCStringConstant(cg, rawString, "str")
+        X64EmitText cg, "    lea rax, [rel " & strLabel & "]"
+        Return 1
+    Case "IDENT", "IDENTIFIER", "VAR", "NAME", "VAR_REF", "KEYWORD_REF"
+        Dim identName As String
+        identName = Trim(ps.ast.nodes(nodeIdx).value)
+        If X64Upper(identName) = "TRUE" Then
+            X64EmitText cg, "    mov rax, -1"
+        ElseIf X64Upper(identName) = "FALSE" Then
+            X64EmitText cg, "    xor rax, rax"
+        Else
+            Dim constIntValue As LongInt
+            ' S-140: a parameter/local of the running routine with the same name shadows a root constant
+            ' (constants are otherwise already inlined by X64InlineConstants before code generation).
+            Dim identShadowsConst As Integer
+            identShadowsConst = 0
+            If gX64CurrentRoutineNode <> -1 Then identShadowsConst = X64ConstSubtreeDeclaresName(ps, gX64CurrentRoutineNode, X64Upper(identName), 0)
+            If identShadowsConst = 0 And X64TryResolveConstInt(ps, identName, constIntValue) <> 0 Then
+                X64EmitText cg, "    mov rax, " & LTrim(Str(constIntValue))
+            Else
+                X64EmitLoadVar cg, identName
+            End If
+        End If
+        Return 1
+    Case "CALL_EXPR"
+        Dim namespaceRoutineSymbol As String
+        If X64ResolveNamespaceRoutineSymbol(ps, ps.ast.nodes(nodeIdx).value, namespaceRoutineSymbol) <> 0 Then
+            Return X64EmitCallNode(ps, nodeIdx, cg, errText)
+        End If
+        Dim indexedBaseName As String
+        Dim indexedExpr As Integer
+        If X64TryExtractIndexedTarget(ps, nodeIdx, indexedBaseName, indexedExpr) <> 0 Then
+            If InStr(indexedBaseName, ".") > 0 And X64DottedNameIsDeclaredArray(ps, indexedBaseName) = 0 Then
+                Return X64EmitLoadFieldExpr(ps, nodeIdx, cg, errText)
+            End If
+            If cg.currentRoutineLabel <> "" And X64EmitLoadIndexedLocal(ps, cg, indexedBaseName, indexedExpr, errText) <> 0 Then
+                Return 1
+            End If
+            If X64EmitLoadIndexedGlobal(ps, cg, indexedBaseName, indexedExpr, errText) <> 0 Then
+                Return 1
+            End If
+        End If
+        Return X64EmitCallNode(ps, nodeIdx, cg, errText)
+    Case "NEW_EXPR"
+        Return X64EmitNewExpr(ps, nodeIdx, cg, errText)
+    Case "INCDEC_EXPR"
+        Return X64EmitLValueUpdate(ps, nodeIdx, cg, 0, errText)
+    Case "FIELD_EXPR"
+        Dim namespaceConstDecl As Integer
+        Dim namespaceConstInit As Integer
+        If UXBAstResolveNamespaceConstField(ps.ast, nodeIdx, namespaceConstDecl, namespaceConstInit) <> 0 Then
+            Return X64EmitExprToRax(ps, namespaceConstInit, cg, errText)
+        End If
+        Dim enumValue As String, enumType As String, enumHandled As Integer
+        If UXBAstResolveEnumConstant(ps.ast, nodeIdx, enumValue, enumType, enumHandled, errText) = 0 Then Return 0
+        If enumHandled <> 0 Then
+            X64EmitText cg, "    mov rax, " & enumValue
+            Return 1
+        End If
+        Return X64EmitLoadFieldExpr(ps, nodeIdx, cg, errText)
+    Case "INDEX_EXPR", "ARRAY_INDEX", "SUBSCRIPT_EXPR", "ARRAY_ACCESS"
+        Dim indexedBaseName As String
+        Dim indexedExpr As Integer
+        If X64TryExtractIndexedTarget(ps, nodeIdx, indexedBaseName, indexedExpr) = 0 Then
+            errText = "x64-codegen: invalid indexed expression"
+            Return 0
+        End If
+
+        If cg.currentRoutineLabel <> "" And X64EmitLoadIndexedLocal(ps, cg, indexedBaseName, indexedExpr, errText) <> 0 Then
+            Return 1
+        End If
+
+        If X64EmitLoadIndexedGlobal(ps, cg, indexedBaseName, indexedExpr, errText) <> 0 Then
+            Return 1
+        End If
+
+        errText = "x64-codegen: indexed load currently supports DIM arrays"
+        Return 0
+    Case "UNARY"
+        Dim unaryRhs As Integer
+        unaryRhs = ps.ast.nodes(nodeIdx).left
+        If unaryRhs = -1 Then unaryRhs = ps.ast.nodes(nodeIdx).right
+        If unaryRhs = -1 Then unaryRhs = X64ChildAt(ps, nodeIdx, 0)
+        If unaryRhs = -1 Then
+            errText = "x64-codegen: unary expression missing operand"
+            Return 0
+        End If
+
+        ' S-760: -x / +x of a big number.
+        Dim unaryBigKind As String = X64BigExprKind(ps, unaryRhs, cg)
+        If unaryBigKind <> "" Then
+            Select Case X64Upper(Trim(ps.ast.nodes(nodeIdx).op))
+            Case "", "+"
+                Return X64EmitExprToRax(ps, unaryRhs, cg, errText)
+            Case "-"
+                Return X64EmitBigNegateToRax(ps, unaryRhs, unaryBigKind, cg, errText)
+            End Select
+            errText = "x64-codegen: external-number operation unsupported: " & ps.ast.nodes(nodeIdx).op
+            Return 0
+        End If
+
+        Dim unaryFloatKind As Integer = X64InferFloatKindOfExpr(ps, nodeIdx, cg)
+        If unaryFloatKind = UXF_F32 Or unaryFloatKind = UXF_F64 Then
+            If X64EmitExprToXmm0As(ps, nodeIdx, cg, unaryFloatKind, errText) = 0 Then Return 0
+            If unaryFloatKind = UXF_F32 Then X64EmitText cg, "    movd eax, xmm0" Else X64EmitText cg, "    movq rax, xmm0"
+            Return 1
+        End If
+
+        If X64EmitExprToRax(ps, unaryRhs, cg, errText) = 0 Then Return 0
+
+        Select Case X64Upper(Trim(ps.ast.nodes(nodeIdx).op))
+        Case "", "+"
+            Return 1
+        Case "-"
+            X64EmitText cg, "    neg rax"
+            ' S-088: -u on a U32 wraps modulo 2^32
+            If UXBStep3TypeIsU32(ps.ast.nodes(nodeIdx).typeName) <> 0 Then X64EmitText cg, "    mov eax, eax"
+            Return 1
+        Case "LNOT", "!"
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    sete al"
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+            Return 1
+        Case "NOT"
+            X64EmitText cg, "    not rax"
+            If UXBStep3TypeIsU32(ps.ast.nodes(nodeIdx).typeName) <> 0 Then X64EmitText cg, "    mov eax, eax"
+            Return 1
+        Case "~", "BITNOT"
+            X64EmitText cg, "    not rax"
+            If UXBStep3TypeIsU32(ps.ast.nodes(nodeIdx).typeName) <> 0 Then X64EmitText cg, "    mov eax, eax"
+            Return 1
+        Case Else
+            errText = "x64-codegen: unsupported unary op " & ps.ast.nodes(nodeIdx).op
+            Return 0
+        End Select
+    Case "BINARY", "BINARY_EXPR", "BINOP", "OP", "ADD", "SUB", "MUL", "DIV"
+        If X64Upper(Trim(ps.ast.nodes(nodeIdx).op)) = "|>" Then
+            If GenerateExpression(ps, ps.ast.nodes(nodeIdx).left, cg, errText) = 0 Then Return 0
+            Return X64EmitPipeInvoke(ps, ps.ast.nodes(nodeIdx).right, cg, errText)
+        End If
+
+        Dim lhs As Integer
+        Dim rhs As Integer
+        lhs = ps.ast.nodes(nodeIdx).left
+        rhs = ps.ast.nodes(nodeIdx).right
+
+        If lhs = -1 Then lhs = X64ChildAt(ps, nodeIdx, 0)
+        If rhs = -1 Then rhs = X64ChildAt(ps, nodeIdx, 1)
+
+        If lhs = -1 Or rhs = -1 Then
+            errText = "x64-codegen: binary expression missing operand"
+            Return 0
+        End If
+
+        Dim opKey As String
+        opKey = X64Upper(ps.ast.nodes(nodeIdx).op)
+        If opKey = "" Then opKey = nodeKind
+
+        ' S-760: a big-number operand (BIGINT/BIGF/BIGD/BALL) goes through uxb_bigfp.dll.
+        Dim bigLeftKind As String = X64BigExprKind(ps, lhs, cg)
+        Dim bigRightKind As String = X64BigExprKind(ps, rhs, cg)
+        If bigLeftKind <> "" OrElse bigRightKind <> "" Then
+            Return X64EmitBigBinaryToRax(ps, lhs, rhs, opKey, IIf(bigLeftKind <> "", bigLeftKind, bigRightKind), cg, errText)
+        End If
+
+        If X64BinaryOpIsComparison(opKey) <> 0 Then
+            If X64RuntimeExprIsStringLike(ps, lhs, cg) <> 0 Or X64RuntimeExprIsStringLike(ps, rhs, cg) <> 0 Then
+                Return X64EmitStringComparisonToRax(ps, lhs, rhs, opKey, cg, errText)
+            End If
+
+            Dim lhsFloatKind As Integer
+            Dim rhsFloatKind As Integer
+            lhsFloatKind = X64InferFloatKindOfExpr(ps, lhs, cg)
+            rhsFloatKind = X64InferFloatKindOfExpr(ps, rhs, cg)
+            If X64IsExtFpKind(lhsFloatKind) <> 0 Or X64IsExtFpKind(rhsFloatKind) <> 0 Then
+                errText = "x64-codegen: external FP comparison requires external FP runtime compare path"
+                Return 0
+            End If
+            If lhsFloatKind = UXF_F64 Or rhsFloatKind = UXF_F64 Then
+                Return X64EmitFloatComparisonToRax(ps, lhs, rhs, opKey, UXF_F64, cg, errText)
+            ElseIf lhsFloatKind = UXF_F32 Or rhsFloatKind = UXF_F32 Then
+                Return X64EmitFloatComparisonToRax(ps, lhs, rhs, opKey, UXF_F32, cg, errText)
+            End If
+        End If
+
+        If (opKey = "+" Or opKey = "ADD") And _
+           (X64RuntimeExprIsStringLike(ps, lhs, cg) <> 0 Or X64RuntimeExprIsStringLike(ps, rhs, cg) <> 0) Then
+            Return X64EmitStringConcatToRax(ps, lhs, rhs, cg, errText)
+        End If
+
+        ' UXB_004_TP02_OPS_FIX_20260712:
+        ' BASIC AND/OR in this release-pack surface are bitwise integer operators.
+        ' Keep explicit C-style &&/|| as logical short-circuit operators.
+        If opKey = "&&" Or opKey = "ANDALSO" Then
+            Dim andFalseLabel As String
+            Dim andEndLabel As String
+            andFalseLabel = X64NextLabel(cg, "logic_and_false")
+            andEndLabel = X64NextLabel(cg, "logic_and_end")
+
+            If GenerateExpression(ps, lhs, cg, errText) = 0 Then Return 0
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    je " & andFalseLabel
+
+            If GenerateExpression(ps, rhs, cg, errText) = 0 Then Return 0
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    je " & andFalseLabel
+
+            X64EmitText cg, "    mov rax, -1"
+            X64EmitText cg, "    jmp " & andEndLabel
+            X64EmitLabel cg, andFalseLabel
+            X64EmitText cg, "    xor rax, rax"
+            X64EmitLabel cg, andEndLabel
+            Return 1
+        End If
+
+        If opKey = "||" Or opKey = "ORELSE" Then
+            Dim orTrueLabel As String
+            Dim orEndLabel As String
+            orTrueLabel = X64NextLabel(cg, "logic_or_true")
+            orEndLabel = X64NextLabel(cg, "logic_or_end")
+
+            If GenerateExpression(ps, lhs, cg, errText) = 0 Then Return 0
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    jne " & orTrueLabel
+
+            If GenerateExpression(ps, rhs, cg, errText) = 0 Then Return 0
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    jne " & orTrueLabel
+
+            X64EmitText cg, "    xor rax, rax"
+            X64EmitText cg, "    jmp " & orEndLabel
+            X64EmitLabel cg, orTrueLabel
+            X64EmitText cg, "    mov rax, -1"
+            X64EmitLabel cg, orEndLabel
+            Return 1
+        End If
+
+        ' Operator-overload hook: class instance LHS can route to CLASS OPERATOR or class method overload.
+        Dim opSuffix As String
+        If X64OperatorTokenToRoutineSuffix(opKey, opSuffix) <> 0 Then
+            Dim lhsType As String
+            lhsType = ""
+            Dim lhsKind As String
+            lhsKind = X64Upper(ps.ast.nodes(lhs).kind)
+            If lhsKind = "IDENT" Or lhsKind = "IDENTIFIER" Or lhsKind = "VAR" Or lhsKind = "VAR_REF" Or lhsKind = "KEYWORD_REF" Then
+                If X64TryGetVarType(cg, Trim(ps.ast.nodes(lhs).value), lhsType) = 0 Then
+                    X64FindDeclaredTypeName ps, Trim(ps.ast.nodes(lhs).value), lhsType
+                End If
+                If lhsType = "" And (X64Upper(Trim(ps.ast.nodes(lhs).value)) = "THIS" Or X64Upper(Trim(ps.ast.nodes(lhs).value)) = "ME") Then
+                    X64ResolveCurrentReceiverClass ps, cg, lhsType
+                End If
+            ElseIf lhsKind = "FIELD_EXPR" Or (lhsKind = "CALL_EXPR" And InStr(Trim(ps.ast.nodes(lhs).value), ".") > 0) Then
+                Dim rootName As String
+                Dim pathText As String
+                Dim rootNode As Integer
+                Dim fieldOffset As Integer
+                Dim fieldType As String
+                Dim fieldSize As Integer
+                Dim resolveErr As String
+                Dim rootTypeResolved As String
+                rootTypeResolved = ""
+                If X64ResolveFieldInfo(ps, lhs, cg, rootName, pathText, rootNode, rootTypeResolved, fieldOffset, fieldType, fieldSize, resolveErr) <> 0 Then
+                    lhsType = X64Upper(Trim(fieldType))
+                End If
+            ElseIf lhsKind = "NEW_EXPR" Then
+                lhsType = X64Upper(Trim(ps.ast.nodes(lhs).value))
+            ElseIf lhsKind = "CALL_EXPR" Then
+                Dim callRetType As String
+                callRetType = ""
+                If X64TryResolveCallReturnType(ps, lhs, cg, callRetType) <> 0 Then
+                    lhsType = X64Upper(Trim(callRetType))
+                End If
+            End If
+
+            If lhsType <> "" Then lhsType = X64Upper(Trim(lhsType))
+            If lhsType <> "" And X64FindClassDeclNode(ps, lhsType) <> -1 Then
+                Dim ownerType As String
+                Dim candidate As String
+                ownerType = ""
+                candidate = ""
+                If X64ResolveOperatorOwnerType(ps, lhsType, opSuffix, ownerType, candidate) <> 0 Then
+                    Dim calleeSym As String
+                    calleeSym = ownerType & "_" & candidate
+                    Dim exactSym As String
+                    If X64FindRoutineSymbolName(ps, calleeSym, exactSym) <> 0 Then calleeSym = exactSym Else calleeSym = LCase(calleeSym)
+
+                    Dim actualArgCount As Integer
+                    actualArgCount = 2
+                    Dim stackArgCount As Integer
+                    stackArgCount = 0
+                    If actualArgCount > 4 Then stackArgCount = actualArgCount - 4
+                    Dim regSpillSlots As Integer
+                    regSpillSlots = actualArgCount
+                    If regSpillSlots > 4 Then regSpillSlots = 4
+                    Dim reserveBytes As Integer
+                    reserveBytes = 32
+                    reserveBytes += stackArgCount * 8
+                    reserveBytes += regSpillSlots * 8
+                    If (reserveBytes Mod 16) <> 0 Then reserveBytes += 8
+
+                    X64EmitText cg, "    sub rsp, " & X64ToStr(reserveBytes)
+
+                    Dim recvSpillOffset As Integer
+                    recvSpillOffset = 32 + (stackArgCount * 8)
+
+                    If X64EmitExprToRax(ps, lhs, cg, errText) = 0 Then Return 0
+                    X64EmitText cg, "    mov [rsp + " & X64ToStr(recvSpillOffset) & "], rax"
+
+                    If X64EmitExprToRax(ps, rhs, cg, errText) = 0 Then Return 0
+                    Dim spillOffset As Integer
+                    spillOffset = 32 + (stackArgCount * 8) + (1 * 8)
+                    X64EmitText cg, "    mov [rsp + " & X64ToStr(spillOffset) & "], rax"
+
+                    Dim regOrder(0 To 3) As String
+                    regOrder(0) = "rcx"
+                    regOrder(1) = "rdx"
+                    regOrder(2) = "r8"
+                    regOrder(3) = "r9"
+                    Dim i As Integer
+                    For i = 0 To regSpillSlots - 1
+                        Dim loadOffset As Integer
+                        loadOffset = 32 + (stackArgCount * 8) + (i * 8)
+                        X64EmitText cg, "    mov " & regOrder(i) & ", [rsp + " & X64ToStr(loadOffset) & "]"
+                    Next i
+
+                    Dim vslot As Integer
+                    vslot = -1
+                    If X64FindVTableSlot(cg, lhsType, candidate, vslot) <> 0 Then
+                        Dim vcallNullObjLbl2 As String
+                        Dim vcallNullVtblLbl2 As String
+                        Dim vcallNullSlotLbl2 As String
+                        Dim vcallAfterLbl2 As String
+                        vcallNullObjLbl2 = X64NextLabel(cg, "vcall_null_obj")
+                        vcallNullVtblLbl2 = X64NextLabel(cg, "vcall_null_vtbl")
+                        vcallNullSlotLbl2 = X64NextLabel(cg, "vcall_null_slot")
+                        vcallAfterLbl2 = X64NextLabel(cg, "vcall_after")
+
+                        X64EmitText cg, "    test rcx, rcx"
+                        X64EmitText cg, "    jz " & vcallNullObjLbl2
+                        X64EmitText cg, "    mov rax, [rcx]"
+                        X64EmitText cg, "    test rax, rax"
+                        X64EmitText cg, "    jz " & vcallNullVtblLbl2
+                        X64EmitText cg, "    mov r11, [rax + " & X64ToStr(vslot * 8) & "]"
+                        X64EmitText cg, "    test r11, r11"
+                        X64EmitText cg, "    jz " & vcallNullSlotLbl2
+                        X64EmitText cg, "    call r11"
+                        X64EmitText cg, "    jmp " & vcallAfterLbl2
+
+                        X64EmitLabel cg, vcallNullObjLbl2
+                        X64EmitText cg, "    xor rax, rax"
+                        X64EmitText cg, "    jmp " & vcallAfterLbl2
+                        X64EmitLabel cg, vcallNullVtblLbl2
+                        X64EmitText cg, "    xor rax, rax"
+                        X64EmitText cg, "    jmp " & vcallAfterLbl2
+                        X64EmitLabel cg, vcallNullSlotLbl2
+                        X64EmitText cg, "    xor rax, rax"
+                        X64EmitLabel cg, vcallAfterLbl2
+                    Else
+                        X64EmitText cg, "    call " & calleeSym
+                    End If
+
+                    If reserveBytes > 0 Then X64EmitText cg, "    add rsp, " & X64ToStr(reserveBytes)
+                    Return 1
+                End If
+            End If
+        End If
+
+        If GenerateExpression(ps, lhs, cg, errText) = 0 Then Return 0
+        X64EmitText cg, "    push rax"
+        If GenerateExpression(ps, rhs, cg, errText) = 0 Then Return 0
+        X64EmitText cg, "    mov rbx, rax"
+        X64EmitText cg, "    pop rax"
+
+        ' S-077: a U64 operand makes division, remainder and ordering unsigned
+        ' (the STATIC type decides, like every other engine).
+        Dim binUnsigned64 As Integer
+        binUnsigned64 = IIf(UXBExprIsU64(ps, lhs) <> 0 Or UXBExprIsU64(ps, rhs) <> 0, 1, 0)
+
+        Dim rotateTypeForOp As String
+        If opKey = "ROL" Or opKey = "ROR" Then
+            rotateTypeForOp = Trim(ps.ast.nodes(lhs).typeName)
+            If rotateTypeForOp = "" Then
+                Dim rotateKindForOp As String
+                rotateKindForOp = X64Upper(Trim(ps.ast.nodes(lhs).kind))
+                If rotateKindForOp = "IDENT" Or rotateKindForOp = "IDENTIFIER" Or rotateKindForOp = "VAR" Or rotateKindForOp = "NAME" Or rotateKindForOp = "VAR_REF" Or rotateKindForOp = "KEYWORD_REF" Then
+                    X64FindDeclaredTypeName ps, ps.ast.nodes(lhs).value, rotateTypeForOp
+                End If
+            End If
+            rotateTypeForOp = X64Upper(Trim(UXBStep3StorageType(rotateTypeForOp)))
+            If Left(rotateTypeForOp, 5) = "TYPE_" Then rotateTypeForOp = Mid(rotateTypeForOp, 6)
+        End If
+
+        Select Case opKey
+        Case "+", "ADD"
+            X64EmitText cg, "    add rax, rbx"
+        Case "-", "SUB"
+            X64EmitText cg, "    sub rax, rbx"
+        Case "*", "MUL"
+            X64EmitText cg, "    imul rax, rbx"
+        Case "/", "DIV", "\"
+            If binUnsigned64 <> 0 Then
+                X64EmitText cg, "    xor edx, edx"
+                X64EmitText cg, "    div rbx"
+            Else
+                X64EmitText cg, "    cqo"
+                X64EmitText cg, "    idiv rbx"
+            End If
+        Case "%", "MOD"
+            If binUnsigned64 <> 0 Then
+                X64EmitText cg, "    xor edx, edx"
+                X64EmitText cg, "    div rbx"
+            Else
+                X64EmitText cg, "    cqo"
+                X64EmitText cg, "    idiv rbx"
+            End If
+            X64EmitText cg, "    mov rax, rdx"
+        Case "&"
+            X64EmitText cg, "    and rax, rbx"
+        Case "BAND", "BITAND"
+            X64EmitText cg, "    and rax, rbx"
+        Case "|"
+            X64EmitText cg, "    or rax, rbx"
+        Case "BOR", "BITOR"
+            X64EmitText cg, "    or rax, rbx"
+        Case "AND"
+            ' UXB_004_TP02_OPS_FIX_20260712: BASIC AND is bitwise here.
+            X64EmitText cg, "    and rax, rbx"
+        Case "&&", "ANDALSO"
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    setne al"
+            X64EmitText cg, "    movzx rax, al"
+            X64EmitText cg, "    cmp rbx, 0"
+            X64EmitText cg, "    setne bl"
+            X64EmitText cg, "    movzx rbx, bl"
+            X64EmitText cg, "    and rax, rbx"
+            X64EmitText cg, "    neg rax"
+        Case "OR"
+            ' UXB_004_TP02_OPS_FIX_20260712: BASIC OR is bitwise here.
+            X64EmitText cg, "    or rax, rbx"
+        Case "||", "ORELSE"
+            X64EmitText cg, "    cmp rax, 0"
+            X64EmitText cg, "    setne al"
+            X64EmitText cg, "    movzx rax, al"
+            X64EmitText cg, "    cmp rbx, 0"
+            X64EmitText cg, "    setne bl"
+            X64EmitText cg, "    movzx rbx, bl"
+            X64EmitText cg, "    or rax, rbx"
+            X64EmitText cg, "    neg rax"
+        Case "XOR"
+            X64EmitText cg, "    xor rax, rbx"
+        Case "^"
+            X64EmitText cg, "    xor rax, rbx"
+        Case "BXOR", "BITXOR"
+            X64EmitText cg, "    xor rax, rbx"
+        Case "SHL", "<<"
+            X64EmitText cg, "    mov ecx, ebx"
+            X64EmitText cg, "    shl rax, cl"
+        Case "SHR", ">>"
+            X64EmitText cg, "    mov ecx, ebx"
+            If X64ExprIsUnsignedInteger(ps, lhs, cg) <> 0 Then X64EmitText cg, "    shr rax, cl" Else X64EmitText cg, "    sar rax, cl"
+        Case "ROL"
+            X64EmitText cg, "    mov ecx, ebx"
+            Select Case rotateTypeForOp
+            Case "U8", "UBYTE", "I8", "BYTE", "SBYTE": X64EmitText cg, "    rol al, cl"
+            Case "U16", "USHORT", "I16", "SHORT": X64EmitText cg, "    rol ax, cl"
+            Case "U32", "UINTEGER", "UINT", "ULONG", "I32", "INTEGER", "INT", "LONG": X64EmitText cg, "    rol eax, cl"
+            Case Else: X64EmitText cg, "    rol rax, cl"
+            End Select
+        Case "ROR"
+            X64EmitText cg, "    mov ecx, ebx"
+            Select Case rotateTypeForOp
+            Case "U8", "UBYTE", "I8", "BYTE", "SBYTE": X64EmitText cg, "    ror al, cl"
+            Case "U16", "USHORT", "I16", "SHORT": X64EmitText cg, "    ror ax, cl"
+            Case "U32", "UINTEGER", "UINT", "ULONG", "I32", "INTEGER", "INT", "LONG": X64EmitText cg, "    ror eax, cl"
+            Case Else: X64EmitText cg, "    ror rax, cl"
+            End Select
+        Case "**", "POW"
+            X64EmitIntegerPowRaxRbx cg
+        Case "NAND"
+            X64EmitText cg, "    and rax, rbx"
+            X64EmitText cg, "    not rax"
+        Case "NOR"
+            X64EmitText cg, "    or rax, rbx"
+            X64EmitText cg, "    not rax"
+        Case "XNOR", "NXOR", "EQV", "EQA", "IFF"
+            X64EmitText cg, "    xor rax, rbx"
+            X64EmitText cg, "    not rax"
+        Case "IMP"
+            X64EmitText cg, "    not rax"
+            X64EmitText cg, "    or rax, rbx"
+        Case "CIMP"
+            X64EmitText cg, "    not rbx"
+            X64EmitText cg, "    or rax, rbx"
+        Case "NIMP"
+            X64EmitText cg, "    not rbx"
+            X64EmitText cg, "    and rax, rbx"
+        Case "NCIMP"
+            X64EmitText cg, "    not rax"
+            X64EmitText cg, "    and rax, rbx"
+        Case "IDA"
+        Case "IDB"
+            X64EmitText cg, "    mov rax, rbx"
+        Case "NOTA"
+            X64EmitText cg, "    not rax"
+        Case "NOTB"
+            X64EmitText cg, "    mov rax, rbx"
+            X64EmitText cg, "    not rax"
+        Case "="
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, "    sete al"
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case "=="
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, "    sete al"
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case "<>"
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, "    setne al"
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case "!="
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, "    setne al"
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case "<"
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, IIf(binUnsigned64 <> 0, "    setb al", "    setl al")
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case ">"
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, IIf(binUnsigned64 <> 0, "    seta al", "    setg al")
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case "<="
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, IIf(binUnsigned64 <> 0, "    setbe al", "    setle al")
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case ">="
+            X64EmitText cg, "    cmp rax, rbx"
+            X64EmitText cg, IIf(binUnsigned64 <> 0, "    setae al", "    setge al")
+            X64EmitText cg, "    movzx eax, al"
+            X64EmitText cg, "    neg rax"
+        Case Else
+            errText = "x64-codegen: unsupported binary op '" & ps.ast.nodes(nodeIdx).op & "'"
+            Return 0
+        End Select
+
+        ' S-219: rotate width is the left operand's declared integer width,
+        ' even though the legacy emitter rotates in RAX as a 64-bit scratch.
+        If opKey = "ROL" Or opKey = "ROR" Then
+            Dim rotateType As String
+            rotateType = Trim(ps.ast.nodes(lhs).typeName)
+            If rotateType = "" Then
+                Dim rotateKind As String
+                rotateKind = X64Upper(Trim(ps.ast.nodes(lhs).kind))
+                If rotateKind = "IDENT" Or rotateKind = "IDENTIFIER" Or rotateKind = "VAR" Or rotateKind = "NAME" Or rotateKind = "VAR_REF" Or rotateKind = "KEYWORD_REF" Then
+                    X64FindDeclaredTypeName ps, ps.ast.nodes(lhs).value, rotateType
+                End If
+            End If
+            If rotateType <> "" Then X64TryEmitNarrowRegToType cg, "rax", rotateType
+        End If
+
+        ' S-088: an expression whose static type is U32 wraps modulo 2^32 (mov eax,eax zero-extends)
+        If UXBStep3TypeIsU32(ps.ast.nodes(nodeIdx).typeName) <> 0 Then X64EmitText cg, "    mov eax, eax"
+        Return 1
+    Case "TERNARY_EXPR"
+        Dim condNode As Integer
+        condNode = ps.ast.nodes(nodeIdx).left
+        Dim thenNode As Integer
+        thenNode = X64ChildAt(ps, nodeIdx, 0)
+        Dim elseNode As Integer
+        elseNode = ps.ast.nodes(nodeIdx).right
+        If condNode = -1 Or thenNode = -1 Or elseNode = -1 Then
+            errText = "x64-codegen: ternary expression incomplete"
+            Return 0
+        End If
+
+        Dim elseLabel As String
+        Dim endLabel As String
+        elseLabel = X64NextLabel(cg, "tern_else")
+        endLabel = X64NextLabel(cg, "tern_end")
+
+        If X64InferFloatKindOfExpr(ps, condNode, cg) <> UXF_UNKNOWN Then
+            Dim trueLabel As String = X64NextLabel(cg, "tern_true")
+            If X64EmitExprToXmm0As(ps, condNode, cg, UXF_F64, errText) = 0 Then Return 0
+            X64EmitText cg, "    pxor xmm1, xmm1"
+            X64EmitText cg, "    ucomisd xmm0, xmm1"
+            X64EmitText cg, "    jp " & trueLabel
+            X64EmitText cg, "    je " & elseLabel
+            X64EmitLabel cg, trueLabel
+        Else
+            If X64EmitExprToRax(ps, condNode, cg, errText) = 0 Then Return 0
+            X64EmitText cg, "    test rax, rax"
+            X64EmitText cg, "    jz " & elseLabel
+        End If
+        If X64EmitExprToRax(ps, thenNode, cg, errText) = 0 Then Return 0
+        X64EmitText cg, "    jmp " & endLabel
+        X64EmitLabel cg, elseLabel
+        If X64EmitExprToRax(ps, elseNode, cg, errText) = 0 Then Return 0
+        X64EmitLabel cg, endLabel
+        Return 1
+    Case Else
+        errText = "x64-codegen: unsupported expression kind '" & ps.ast.nodes(nodeIdx).kind & "'"
+        Return 0
+    End Select
+End Function

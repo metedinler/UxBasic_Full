@@ -1,0 +1,214 @@
+#include once "layout_shared_core.fbs"
+#include once "layout_type_table.fbs"
+#include once "layout_path_common.fbs"
+
+Private Function ParsePathIndexList(ByRef pathText As String, ByRef cursor As Integer) As Integer
+    gPathIdxCount = 0
+    Erase gPathIdxValues
+
+    If cursor > Len(pathText) Then Return 0
+    If Mid(pathText, cursor, 1) <> "(" Then Return 0
+
+    cursor = cursor + 1
+    SkipPathSpaces pathText, cursor
+
+    Do
+        If cursor > Len(pathText) Then Return 0
+
+        Dim sign As Integer
+        sign = 1
+        If Mid(pathText, cursor, 1) = "+" Then
+            cursor = cursor + 1
+        ElseIf Mid(pathText, cursor, 1) = "-" Then
+            sign = -1
+            cursor = cursor + 1
+        End If
+        If cursor > Len(pathText) Then Return 0
+
+        Dim hasDigit As Integer
+        Dim value As Integer
+        hasDigit = 0
+        value = 0
+        Do While cursor <= Len(pathText)
+            Dim ch As String
+            ch = Mid(pathText, cursor, 1)
+            If ch < "0" Or ch > "9" Then Exit Do
+            hasDigit = 1
+            value = value * 10 + (Asc(ch) - Asc("0"))
+            cursor = cursor + 1
+        Loop
+
+        If hasDigit = 0 Then Return 0
+        value = value * sign
+
+        If gPathIdxCount = 0 Then
+            ReDim gPathIdxValues(0)
+        Else
+            ReDim Preserve gPathIdxValues(gPathIdxCount)
+        End If
+        gPathIdxValues(gPathIdxCount) = value
+        gPathIdxCount = gPathIdxCount + 1
+
+        SkipPathSpaces pathText, cursor
+        If cursor > Len(pathText) Then Return 0
+
+        If Mid(pathText, cursor, 1) = "," Then
+            cursor = cursor + 1
+            SkipPathSpaces pathText, cursor
+        Else
+            Exit Do
+        End If
+    Loop
+
+    If gPathIdxCount = 0 Then Return 0
+    If cursor > Len(pathText) Then Return 0
+    If Mid(pathText, cursor, 1) <> ")" Then Return 0
+    cursor = cursor + 1
+
+    Return 1
+End Function
+
+Private Function ComputeArrayLinearOffset(ByVal fieldIdx As Integer, ByRef byteOffsetOut As Integer, ByRef errOut As String) As Integer
+    If fieldIdx < 0 Or fieldIdx >= gTypeLayoutFieldCount Then Return 0
+    If gTypeLayoutFields(fieldIdx).isArray = 0 Then
+        errOut = "OFFSETOF index applied to non-array field"
+        Return 0
+    End If
+
+    If gPathIdxCount <> gTypeLayoutFields(fieldIdx).dimCount Then
+        errOut = "OFFSETOF index count mismatch"
+        Return 0
+    End If
+
+    Dim linear As Integer
+    linear = 0
+
+    Dim k As Integer
+    For k = 0 To gTypeLayoutFields(fieldIdx).dimCount - 1
+        Dim d As TypeLayoutDim
+        d = gTypeLayoutDims(gTypeLayoutFields(fieldIdx).firstDim + k)
+
+        If gPathIdxValues(k) < d.lowerBound Or gPathIdxValues(k) > d.upperBound Then
+            errOut = "OFFSETOF index out of bounds"
+            Return 0
+        End If
+
+        Dim stride As Integer
+        stride = 1
+
+        Dim j As Integer
+        For j = k + 1 To gTypeLayoutFields(fieldIdx).dimCount - 1
+            stride = stride * gTypeLayoutDims(gTypeLayoutFields(fieldIdx).firstDim + j).extent
+        Next j
+
+        linear = linear + (gPathIdxValues(k) - d.lowerBound) * stride
+    Next k
+
+    byteOffsetOut = linear * gTypeLayoutFields(fieldIdx).elemStrideBytes
+    Return 1
+End Function
+
+Function TypeLayoutResolvePath(ByRef ps As ParseState, ByRef rawTypeName As String, ByRef pathText As String, ByRef offsetOut As Integer, ByRef targetTypeOut As String, ByRef targetSizeOut As Integer, ByRef errOut As String) As Integer
+    Dim currentType As String
+    Dim cursor As Integer
+
+    If gTypeLayoutBuilt = 0 Then
+        If BuildTypeLayoutTable(ps) = 0 Then
+            errOut = ps.lastError
+            Return 0
+        End If
+    End If
+
+    currentType = UCase(Trim(rawTypeName))
+    If currentType = "" Then
+        errOut = "OFFSETOF requires type name"
+        Return 0
+    End If
+
+    If Len(Trim(pathText)) = 0 Then
+        errOut = "OFFSETOF path cannot be empty"
+        Return 0
+    End If
+
+    offsetOut = 0
+    targetTypeOut = currentType
+    targetSizeOut = 0
+    cursor = 1
+
+    Do
+        Dim typeIdx As Integer
+        Dim fieldName As String
+        Dim fieldIdx As Integer
+        Dim indexApplied As Integer
+
+        SkipPathSpaces pathText, cursor
+        If ParsePathIdent(pathText, cursor, fieldName) = 0 Then
+            errOut = "OFFSETOF invalid path syntax"
+            Return 0
+        End If
+
+        typeIdx = FindTypeLayoutIndex(currentType)
+        If typeIdx = -1 Then
+            errOut = "OFFSETOF path enters non-aggregate type: " & currentType
+            Return 0
+        End If
+
+        fieldIdx = FindFieldByName(typeIdx, fieldName)
+        If fieldIdx = -1 Then
+            errOut = "OFFSETOF unknown field: " & UCase(fieldName) & " in " & currentType
+            Return 0
+        End If
+
+        offsetOut = offsetOut + gTypeLayoutFields(fieldIdx).offsetBytes
+        targetTypeOut = gTypeLayoutFields(fieldIdx).fieldTypeName
+        targetSizeOut = gTypeLayoutFields(fieldIdx).sizeBytes
+        currentType = gTypeLayoutFields(fieldIdx).fieldTypeName
+        indexApplied = 0
+
+        SkipPathSpaces pathText, cursor
+        If cursor <= Len(pathText) And Mid(pathText, cursor, 1) = "(" Then
+            Dim arrByteOffset As Integer
+
+            If ParsePathIndexList(pathText, cursor) = 0 Then
+                errOut = "OFFSETOF invalid index syntax"
+                Return 0
+            End If
+
+            If ComputeArrayLinearOffset(fieldIdx, arrByteOffset, errOut) = 0 Then
+                Return 0
+            End If
+
+            offsetOut = offsetOut + arrByteOffset
+            targetTypeOut = gTypeLayoutFields(fieldIdx).elemTypeName
+            targetSizeOut = gTypeLayoutFields(fieldIdx).elemSizeBytes
+            currentType = gTypeLayoutFields(fieldIdx).elemTypeName
+            indexApplied = 1
+        ElseIf gTypeLayoutFields(fieldIdx).isArray <> 0 Then
+            targetTypeOut = "ARRAY"
+            targetSizeOut = gTypeLayoutFields(fieldIdx).sizeBytes
+        End If
+
+        SkipPathSpaces pathText, cursor
+        If cursor > Len(pathText) Then Exit Do
+
+        If Mid(pathText, cursor, 1) <> "." Then
+            errOut = "OFFSETOF invalid path separator"
+            Return 0
+        End If
+
+        If gTypeLayoutFields(fieldIdx).isArray <> 0 And indexApplied = 0 Then
+            errOut = "OFFSETOF array field requires index before member access"
+            Return 0
+        End If
+
+        cursor = cursor + 1
+    Loop
+
+    Return 1
+End Function
+
+Function TypeLayoutOffsetOf(ByRef ps As ParseState, ByRef rawTypeName As String, ByRef pathText As String, ByRef offsetOut As Integer, ByRef errOut As String) As Integer
+    Dim targetTypeName As String
+    Dim targetSize As Integer
+    Return TypeLayoutResolvePath(ps, rawTypeName, pathText, offsetOut, targetTypeName, targetSize, errOut)
+End Function

@@ -1,0 +1,148 @@
+#ifndef UXB_FLOAT_TEXT_FBS
+#define UXB_FLOAT_TEXT_FBS
+
+' Shared floating-point -> text rule (S-142b, Mete's decision 2026-09-24).
+'
+' Every engine prints a floating value with as many significant digits as the
+' type can carry -- F64: 16, F32: 7 -- and adds NO padding zeros: the shortest
+' "%g"-style text of that many digits is used (0.1 -> "0.1", 1/3 -> 0.3333333333333333,
+' 100.0 -> "100", 0.1+0.2 -> "0.3"). Large/small magnitudes switch to a scientific
+' form whose exponent always has at least two digits ("1e+20", "1e-07"); infinities
+' and NaN read "INF", "-INF", "NAN" (K-A); negative zero reads "0".
+'
+' Use the C formatter for the same rounding as native/legacy x64. FreeBASIC
+' Str() can round the last digit differently (10/3 was ...334 versus ...333).
+Declare Function UXBCrtSprintfDouble Cdecl Alias "sprintf" (ByVal buffer As ZString Ptr, ByVal formatText As ZString Ptr, ...) As Long
+#if defined(__FB_WIN32__) And defined(__FB_64BIT__)
+Type UXBUcrtStrtodProc As Function Cdecl (ByVal text As ZString Ptr, ByVal endPtr As ZString Ptr Ptr) As Double
+
+Private Function UXBLoadRequiredNumericParser() As Any Ptr
+    ' MSVCRT strtod can differ from UCRT/IEEE rounding by one ULP. Resolve the
+    ' supported Windows parser once, before any user program executes. Keep the
+    ' system module reference for the process lifetime, like the formatter cache.
+    Dim handle As Any Ptr = DyLibLoad(Environ("SystemRoot") & "\System32\ucrtbase.dll")
+    Dim entry As Any Ptr
+    If handle <> 0 Then entry = DyLibSymbol(handle, "strtod")
+    If entry = 0 Then
+        Print "ERROR: required Windows numeric parser ucrtbase.dll!strtod is unavailable"
+        End 70
+    End If
+    Return entry
+End Function
+
+Dim Shared gUXBUcrtStrtod As UXBUcrtStrtodProc
+
+Type UXBNumericParserBootstrap
+    initialized As Integer
+    Declare Constructor()
+End Type
+
+Constructor UXBNumericParserBootstrap()
+    gUXBUcrtStrtod = CPtr(UXBUcrtStrtodProc, UXBLoadRequiredNumericParser())
+    This.initialized = 1
+End Constructor
+
+Dim Shared gUXBNumericParserBootstrap As UXBNumericParserBootstrap
+
+Function UXBCrtStrtod Cdecl (ByVal text As ZString Ptr, ByVal endPtr As ZString Ptr Ptr) As Double
+    Return gUXBUcrtStrtod(text, endPtr)
+End Function
+#else
+Declare Function UXBCrtStrtod Cdecl Alias "strtod" (ByVal text As ZString Ptr, ByVal endPtr As ZString Ptr Ptr) As Double
+#endif
+
+Function UXBFloatLiteralValue(ByRef literalText As String) As Double
+    ' Source/MIR literals use the same rounded reader as VAL. Keep the legacy
+    ' D-exponent spelling without giving VAL's NaN-on-invalid policy to callers
+    ' that use zero as a classification sentinel. Ordinary E literals allocate no copy.
+    If InStr(literalText, "D") <> 0 Or InStr(literalText, "d") <> 0 Then
+        Dim normalized As String = literalText
+        For i As Integer = 0 To Len(normalized) - 1
+            If normalized[i] = 68 Or normalized[i] = 100 Then normalized[i] = 101
+        Next i
+        Return UXBCrtStrtod(StrPtr(normalized), 0)
+    End If
+    Return UXBCrtStrtod(StrPtr(literalText), 0)
+End Function
+
+Private Sub UXBFormatFloatBuffer(ByVal buffer As ZString Ptr, ByVal formatText As ZString Ptr, ByVal value As Double)
+#if defined(__FB_WIN32__) And defined(__FB_64BIT__)
+    ' MSVCRT first rounds to 17 decimal digits and can then round a second
+    ' time at precision 16. Use Windows' UCRT formatter directly with a
+    ' single Win64 va_list slot, matching the native runtime's rounding.
+    Type UXBUcrtVsprintfProc As Function Cdecl (ByVal options As ULongInt, ByVal output As ZString Ptr, ByVal outputSize As ULongInt, ByVal formatArg As ZString Ptr, ByVal locale As Any Ptr, ByVal argumentList As Any Ptr) As Long
+    Static initialized As Integer
+    Static ucrtHandle As Any Ptr
+    Static formatter As UXBUcrtVsprintfProc
+    If initialized = 0 Then
+        ucrtHandle = DyLibLoad(Environ("SystemRoot") & "\System32\ucrtbase.dll")
+        If ucrtHandle <> 0 Then formatter = CPtr(UXBUcrtVsprintfProc, DyLibSymbol(ucrtHandle, "__stdio_common_vsprintf"))
+        initialized = 1
+    End If
+    If formatter <> 0 Then
+        If formatter(&H20, buffer, 64, formatText, 0, @value) >= 0 Then Exit Sub
+    End If
+#endif
+    UXBCrtSprintfDouble(buffer, formatText, value)
+End Sub
+
+Function UXBFloatToText(ByVal value As Double, ByVal isSingle As Integer = 0) As String
+    If value = 0 Then Return "0"
+
+    Dim s As String
+    Dim buffer As ZString * 64
+    If isSingle <> 0 Then
+        UXBFormatFloatBuffer(@buffer, "%.7g", CDbl(CSng(value)))
+    Else
+        UXBFormatFloatBuffer(@buffer, "%.16g", value)
+    End If
+    s = LTrim(buffer)
+
+    If InStr(s, "#") > 0 Then
+        If InStr(s, "INF") > 0 Then
+            If Left(s, 1) = "-" Then Return "-INF"
+            Return "INF"
+        End If
+        Return "NAN"
+    End If
+    ' S-691: the UCRT spells them "inf", "-inf", "nan" and "-nan(ind)" (no '#').
+    ' TIP-P1a (K-A): every engine prints NAN / INF / -INF -- the same spelling as the NAN / INF keywords.
+    Dim lowerText As String = LCase(s)
+    If InStr(lowerText, "nan") > 0 Then Return "NAN"
+    If InStr(lowerText, "inf") > 0 Then Return IIf(Left(s, 1) = "-", "-INF", "INF")
+
+    Dim expPos As Integer
+    expPos = InStr(s, "e")
+    If expPos > 0 Then
+        Dim mantissaPart As String
+        Dim signPart As String
+        Dim digitPart As String
+        mantissaPart = Left(s, expPos)
+        signPart = Mid(s, expPos + 1, 1)
+        digitPart = Mid(s, expPos + 2)
+        Do While Len(digitPart) > 2 And Left(digitPart, 1) = "0"
+            digitPart = Mid(digitPart, 2)
+        Loop
+        s = mantissaPart & signPart & digitPart
+    End If
+    Return s
+End Function
+
+' Lossless text of a double, for constant folding: the shortest "%.15g" / "%.16g" / "%.17g" text
+' that reads back to exactly the same double. Str() is not enough here -- it keeps 16 digits, so
+' folding `0.1 + 0.2` through it wrote the literal 0.3 and every engine compared/computed with
+' a different number than the one the program would have computed at run time.
+Function UXBFloatToExactText(ByVal value As Double) As String
+    If value = 0 Then Return "0"
+    If value <> value Or value > 1.7976931348623157e308 Or value < -1.7976931348623157e308 Then Return UXBFloatToText(value)
+
+    Dim buffer As ZString * 64
+    UXBCrtSprintfDouble(@buffer, "%.15g", value)
+    If UXBCrtStrtod(@buffer, 0) <> value Then
+        UXBCrtSprintfDouble(@buffer, "%.16g", value)
+        If UXBCrtStrtod(@buffer, 0) <> value Then UXBCrtSprintfDouble(@buffer, "%.17g", value)
+    End If
+    Return buffer
+End Function
+
+#endif

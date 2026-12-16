@@ -1,0 +1,357 @@
+#ifndef UXB_WASM_VALUE_TYPES_FBS
+#define UXB_WASM_VALUE_TYPES_FBS
+
+' Source types remain distinct even when their WAT carrier is the same.
+Dim Shared gWasmValueModule As MIRModule Ptr
+Dim Shared gWasmValueFunction As MIRFunction Ptr
+Dim Shared gWasmValueTypes As String
+Dim Shared gWasmStringData As String
+Dim Shared gWasmStringCursor As Integer
+
+' S-085: per-function value table (open addressing, FNV-1a, capacity a power of two sized once per function from its
+' declaration and instruction counts -- no growth while emitting). A name keeps its first recorded source type; a
+' compiler temporary assigned exactly once by an integer LOAD_CONST carries that literal's exact 64-bit pattern, so
+' every use emits the constant directly in the carrier the consumer needs (no i32/i64 conversions on the hot path).
+Dim Shared gWasmVtKeys() As String
+Dim Shared gWasmVtTypes() As String
+Dim Shared gWasmVtAssign() As Integer
+Dim Shared gWasmVtDeclared() As Integer
+Dim Shared gWasmVtConstKind() As Integer
+Dim Shared gWasmVtConstBits() As ULongInt
+Dim Shared gWasmVtMask As Integer = -1
+Dim Shared gUxbWasmNeedIpow64 As Integer   ' module uses the exact 64-bit integer power helper
+
+Declare Function UXBWasmCanonicalOpcode(ByRef opcodeText As String) As String
+Declare Function UXBWasmRadixLiteralDecimal(ByRef s As String) As String
+
+Private Function UXBWasmVtSlot(ByRef n As String, ByVal create As Integer) As Integer
+    If gWasmVtMask < 0 Or n = "" Then Return -1
+    Dim h As ULong = &h811C9DC5
+    Dim i As Integer
+    For i = 0 To Len(n) - 1
+        h = (h Xor n[i]) * &h01000193
+    Next i
+    Dim slot As Integer = h And gWasmVtMask
+    Do
+        If gWasmVtKeys(slot) = "" Then
+            If create = 0 Then Return -1
+            gWasmVtKeys(slot) = n
+            Return slot
+        End If
+        If gWasmVtKeys(slot) = n Then Return slot
+        slot = (slot + 1) And gWasmVtMask
+    Loop
+End Function
+
+' S-085: exact integer literal (decimal or &H/&O/&B) -> 64-bit pattern. 1 = fits I32, 2 = fits I64, 3 = above the I64
+' maximum (U64 range); 0 = not an integer literal or outside 64 bits.
+Public Function UXBWasmIntLiteralBits(ByRef rawValue As String, ByRef bits As ULongInt) As Integer
+    Dim t As String = Trim(rawValue)
+    Dim radixDecimal As String = UXBWasmRadixLiteralDecimal(t)
+    If radixDecimal <> "" Then t = radixDecimal
+    Dim first As Integer = 1, negative As Integer = 0, i As Integer, digit As ULongInt, mag As ULongInt = 0
+    If Len(t) = 0 Then Return 0
+    If t[0] = 45 Then
+        negative = 1: first = 2
+    ElseIf t[0] = 43 Then
+        first = 2
+    End If
+    If first > Len(t) Then Return 0
+    For i = first - 1 To Len(t) - 1
+        If t[i] < 48 Or t[i] > 57 Then Return 0
+        digit = t[i] - 48
+        If mag > (&hFFFFFFFFFFFFFFFFull - digit) \ 10 Then Return 0
+        mag = mag * 10 + digit
+    Next i
+    If negative <> 0 Then
+        If mag > &h8000000000000000ull Then Return 0
+        bits = (Not mag) + 1
+        Return IIf(mag <= &h80000000ull, 1, 2)
+    End If
+    bits = mag
+    If mag <= &h7FFFFFFFull Then Return 1
+    If mag <= &h7FFFFFFFFFFFFFFFull Then Return 2
+    Return 3
+End Function
+
+' Literal text or a single-assignment LOAD_CONST temporary -> literal class (see UXBWasmIntLiteralBits), else 0.
+Public Function UXBWasmLiteralKind(ByRef rawValue As String, ByRef bits As ULongInt) As Integer
+    Dim k As Integer = UXBWasmIntLiteralBits(rawValue, bits)
+    If k <> 0 Then Return k
+    Dim slot As Integer = UXBWasmVtSlot(UXBWasmSafeName(rawValue), 0)
+    If slot < 0 Then Return 0
+    If gWasmVtConstKind(slot) = 0 Or gWasmVtAssign(slot) <> 1 Or gWasmVtDeclared(slot) <> 0 Then Return 0
+    bits = gWasmVtConstBits(slot)
+    Return gWasmVtConstKind(slot)
+End Function
+
+Public Function UXBWasmBitsI64Text(ByVal bits As ULongInt) As String
+    Return LTrim(Str(*CPtr(LongInt Ptr, @bits)))
+End Function
+
+Public Function UXBWasmBitsI32Text(ByVal bits As ULongInt) As String
+    Dim low As ULong = CULng(bits And &hFFFFFFFFull)
+    Return LTrim(Str(*CPtr(Long Ptr, @low)))
+End Function
+
+Public Function UXBWasmSourceType(ByVal t As String) As String
+    t = UCase(Trim(t))
+    If Left(t, 5) = "TYPE_" Then t = Mid(t, 6)
+    Select Case t
+    Case "SINGLE": Return "F32"
+    Case "DOUBLE": Return "F64"
+    Case "BYTE", "SBYTE": Return "I8"
+    Case "UBYTE": Return "U8"
+    Case "SHORT": Return "I16"
+    Case "USHORT": Return "U16"
+    Case "LONG", "INTEGER", "INT": Return "I32"
+    Case "ULONG", "UINT", "UINTEGER": Return "U32"
+    Case "LONGINT": Return "I64"
+    Case "ULONGINT": Return "U64"
+    Case "BOOL": Return "BOOLEAN"
+    End Select
+    Return t
+End Function
+
+Public Function UXBWasmCarrier(ByVal t As String) As String
+    t = UXBWasmSourceType(t)
+    If t = "F32" Then Return "f32"
+    If t = "F64" Or t = "F80" Or t = "F128" Or t = "EXTENDED" Then Return "f64"
+    If t = "I64" Or t = "U64" Then Return "i64"
+    Return "i32"
+End Function
+
+Public Function UXBWasmIsIntegral(ByVal t As String) As Integer
+    Select Case UXBWasmSourceType(t)
+    Case "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "BOOLEAN", "": Return 1
+    End Select
+    Return 0
+End Function
+
+Public Function UXBWasmIsText(ByVal t As String) As Integer
+    t = UXBWasmSourceType(t)
+    Return IIf(t = "STRING" Or t = "ZSTRING" Or t = "WSTRING", 1, 0)
+End Function
+
+Private Sub UXBWasmRememberType(ByRef rawName As String, ByRef rawType As String, ByVal declared As Integer)
+    If Trim(rawName) = "" Then Exit Sub
+    Dim slot As Integer = UXBWasmVtSlot(UXBWasmSafeName(rawName), 1)
+    If declared <> 0 Then gWasmVtDeclared(slot) = 1
+    If gWasmVtTypes(slot) = "" And Trim(rawType) <> "" Then gWasmVtTypes(slot) = UXBWasmSourceType(rawType)
+End Sub
+
+Private Sub UXBWasmCountAssignment(ByRef rawName As String)
+    If Trim(rawName) = "" Then Exit Sub
+    Dim slot As Integer = UXBWasmVtSlot(UXBWasmSafeName(rawName), 1)
+    gWasmVtAssign(slot) += 1
+End Sub
+
+Public Sub UXBWasmResetValueTypes()
+    gWasmVtMask = -1
+End Sub
+
+Public Sub UXBWasmPrepareValueTypes(ByRef m As MIRModule, ByRef fn As MIRFunction)
+    gWasmValueModule = @m
+    gWasmValueFunction = @fn
+    gWasmValueTypes = ""
+    Dim i As Integer, b As Integer, j As Integer
+    Dim need As Integer = fn.paramVarCount + fn.localVarCount + m.globalVarCount
+    For b = 0 To fn.blockCount - 1
+        need += fn.blocks(b).instructionCount * 2
+    Next b
+    Dim cap As Integer = 64
+    Do While cap < need * 2
+        cap Shl= 1
+    Loop
+    ReDim gWasmVtKeys(0 To cap - 1)
+    ReDim gWasmVtTypes(0 To cap - 1)
+    ReDim gWasmVtAssign(0 To cap - 1)
+    ReDim gWasmVtDeclared(0 To cap - 1)
+    ReDim gWasmVtConstKind(0 To cap - 1)
+    ReDim gWasmVtConstBits(0 To cap - 1)
+    gWasmVtMask = cap - 1
+    For i = 0 To fn.paramVarCount - 1
+        UXBWasmRememberType fn.paramVars(i), fn.paramVarTypes(i), 1
+    Next i
+    For i = 0 To fn.localVarCount - 1
+        UXBWasmRememberType fn.localVars(i), fn.localVarTypes(i), 1
+    Next i
+    For i = 0 To m.globalVarCount - 1
+        If m.globalVarIsArray(i) <> 0 Then
+            UXBWasmRememberType m.globalVars(i), "ARRAY", 1
+        Else
+            UXBWasmRememberType m.globalVars(i), m.globalVarTypes(i), 1
+        End If
+    Next i
+    Dim slot As Integer, litBits As ULongInt, litKind As Integer
+    For b = 0 To fn.blockCount - 1
+        For j = 0 To fn.blocks(b).instructionCount - 1
+            With fn.blocks(b).instructions(j)
+                UXBWasmRememberType .result, .resultType, 0
+                UXBWasmCountAssignment .result
+                Select Case UXBWasmCanonicalOpcode(.opcode)
+                Case "STORE_VAR", "DIM", "UNION_FIELD_LOAD"
+                    If .operandCount >= 2 Then UXBWasmCountAssignment .operands(0)
+                Case "LOAD_CONST"
+                    If .operandCount >= 1 And Trim(.result) <> "" Then
+                        litKind = UXBWasmIntLiteralBits(.operands(0), litBits)
+                        If litKind <> 0 Then
+                            slot = UXBWasmVtSlot(UXBWasmSafeName(.result), 1)
+                            gWasmVtConstKind(slot) = litKind
+                            gWasmVtConstBits(slot) = litBits
+                        End If
+                    End If
+                End Select
+            End With
+        Next j
+    Next b
+End Sub
+
+' S-563: &H / &O / &B tamsayi sabitleri MIR'e kaynak metni olarak gecer (S-078); WASM bunlari yerel degisken sanip
+' `local.get $_H44` uretiyor ve wat2wasm ham hatasiyla dusuyordu (sabit bir islemin parcasi olunca on-isleme katlandigi
+' icin yalniz tek basina duran sabit bozuktu). Gecerli degilse bos metin doner.
+Public Function UXBWasmRadixLiteralDecimal(ByRef s As String) As String
+    Dim radixText As String = Trim(s)
+    If Len(radixText) < 3 Or Left(radixText, 1) <> "&" Then Return ""
+    Dim radixKind As String = UCase(Mid(radixText, 2, 1))
+    Dim radixDigitPos As Integer
+    Dim radixDigit As String
+    For radixDigitPos = 3 To Len(radixText)
+        radixDigit = UCase(Mid(radixText, radixDigitPos, 1))
+        Select Case radixKind
+        Case "H": If InStr("0123456789ABCDEF", radixDigit) = 0 Then Return ""
+        Case "O": If InStr("01234567", radixDigit) = 0 Then Return ""
+        Case "B": If InStr("01", radixDigit) = 0 Then Return ""
+        Case Else: Return ""
+        End Select
+    Next radixDigitPos
+    Return LTrim(Str(ValULng(radixText)))
+End Function
+
+Public Function UXBWasmValueType(ByVal rawValue As String) As String
+    Dim t As String = Trim(rawValue)
+    Dim radixDecimal As String = UXBWasmRadixLiteralDecimal(t)
+    If radixDecimal <> "" Then t = radixDecimal
+    If gUxbWasmExceptionState <> 0 Then
+        If UCase(t) = "__MIR_EXC_ACTIVE" Then Return "I32"
+        If UCase(t) = "__MIR_EXC_VALUE" Then Return "STRING"
+    End If
+    If Left(t, 1) = Chr(34) Then Return "STRING"
+    Dim c As String = Left(t, 1)
+    Dim litBits As ULongInt
+    Dim litKind As Integer
+    If (c >= "0" And c <= "9") Or c = "-" Or c = "+" Or c = "." Then
+        If UXBNumberLiteralIsFloat(t) <> 0 Then Return "F64"
+        litKind = UXBWasmIntLiteralBits(t, litBits)
+        If litKind = 2 Then Return "I64"
+        If litKind = 3 Then Return "U64"
+        Return "I32"
+    End If
+    ' S-085: a single-assignment integer constant temporary is typed by its value, not by the MIR constant type (the
+    ' lowering types every integer constant I64): small constants keep i32 locals, consumers re-emit the exact literal.
+    litKind = UXBWasmLiteralKind(t, litBits)
+    If litKind = 1 Then Return "I32"
+    If litKind = 2 Then Return "I64"
+    If litKind = 3 Then Return "U64"
+    Dim slot As Integer = UXBWasmVtSlot(UXBWasmSafeName(t), 0)
+    If slot >= 0 Then
+        If gWasmVtTypes(slot) <> "" Then Return gWasmVtTypes(slot)
+    End If
+    Return "I32"
+End Function
+
+Public Function UXBWasmNarrowI32(ByVal rawType As String) As String
+    Dim t As String = UXBWasmSourceType(rawType)
+    Dim s As String
+    Select Case t
+    Case "I8": s = "      i32.const 24" & Chr(10) & "      i32.shl" & Chr(10) & "      i32.const 24" & Chr(10) & "      i32.shr_s" & Chr(10)
+    Case "I16": s = "      i32.const 16" & Chr(10) & "      i32.shl" & Chr(10) & "      i32.const 16" & Chr(10) & "      i32.shr_s" & Chr(10)
+    Case "U8": s = "      i32.const 255" & Chr(10) & "      i32.and" & Chr(10)
+    Case "U16": s = "      i32.const 65535" & Chr(10) & "      i32.and" & Chr(10)
+    Case "BOOLEAN": s = "      i32.const 0" & Chr(10) & "      i32.ne" & Chr(10) & "      i32.const -1" & Chr(10) & "      i32.mul" & Chr(10)
+    End Select
+    Return s
+End Function
+
+Public Function UXBWasmConvert(ByVal sourceType As String, ByVal targetType As String) As String
+    Dim a As String = UXBWasmCarrier(sourceType), b As String = UXBWasmCarrier(targetType)
+    Dim s As String, suffix As String = "s"
+    If Left(UXBWasmSourceType(sourceType), 1) = "U" Then suffix = "u"
+    If a <> b Then
+        ' S-085: exact 64-bit integer carrier. Unsigned sources zero-extend; a 64-bit value tested as BOOLEAN is
+        ' compared in full (wrapping first would turn 2^32 into FALSE).
+        If a = "i32" And b = "i64" Then
+            Return "      i64.extend_i32_" & suffix & Chr(10)
+        ElseIf a = "i64" And b = "i32" Then
+            If UXBWasmSourceType(targetType) = "BOOLEAN" Then Return "      i64.const 0" & Chr(10) & "      i64.ne" & Chr(10) & "      i32.const -1" & Chr(10) & "      i32.mul" & Chr(10)
+            s = "      i32.wrap_i64" & Chr(10)
+        ElseIf a = "i64" Then
+            s = "      " & b & ".convert_i64_" & suffix & Chr(10)
+        ElseIf b = "i64" Then
+            suffix = IIf(UXBWasmSourceType(targetType) = "U64", "u", "s")
+            s = "      i64.trunc_" & a & "_" & suffix & Chr(10)
+        ElseIf a = "i32" Then
+            s = "      " & b & ".convert_i32_" & suffix & Chr(10)
+        ElseIf b = "i32" Then
+            suffix = "s"
+            If Left(UXBWasmSourceType(targetType), 1) = "U" Then suffix = "u"
+            s = "      i32.trunc_" & a & "_" & suffix & Chr(10)
+        ElseIf b = "f32" Then
+            s = "      f32.demote_f64" & Chr(10)
+        Else
+            s = "      f64.promote_f32" & Chr(10)
+        End If
+    End If
+    If b = "i32" Then s &= UXBWasmNarrowI32(targetType)
+    Return s
+End Function
+
+Public Function UXBWasmStringLiteral(ByRef rawText As String) As String
+    ' MIR text is already lexer-decoded; preserve its UTF-8 bytes including NUL.
+    Dim textValue As String = Mid(rawText, 2, Len(rawText) - 2)
+    If Len(textValue) = 0 Then Return "      i32.const 0" & Chr(10)
+    Dim encoded As String, i As Integer, literalBase As Integer = (gWasmStringCursor + 7) And -8
+    Dim descriptor(0 To 3) As UInteger = {CUInt(literalBase + 16), CUInt(Len(textValue)), CUInt(Len(textValue)), 1}
+    Dim lane As Integer, octet As Integer
+    For lane = 0 To 3
+        For octet = 0 To 3
+            encoded &= "\" & LCase(Hex((descriptor(lane) Shr (octet * 8)) And 255, 2))
+        Next octet
+    Next lane
+    For i = 1 To Len(textValue)
+        encoded &= "\" & LCase(Hex(Asc(textValue, i), 2))
+    Next i
+    gWasmStringData &= "  (data (i32.const " & LTrim(Str(literalBase)) & ") " & Chr(34) & encoded & Chr(34) & ")" & Chr(10)
+    gWasmStringCursor = literalBase + 16 + Len(textValue)
+    Return "      i32.const " & LTrim(Str(literalBase)) & Chr(10)
+
+End Function
+
+Declare Function UXBWasmEmitValue(ByRef valueText As String) As String
+
+' S-085: an integer literal is emitted directly in the consumer's carrier; i32 targets receive the value already wrapped
+' and narrowed at compile time (BOOLEAN tests the full 64-bit pattern).
+Public Function UXBWasmEmitLiteral(ByVal bits As ULongInt, ByVal kind As Integer, ByVal targetType As String) As String
+    Dim c As String = UXBWasmCarrier(targetType)
+    If c = "i64" Then Return "      i64.const " & UXBWasmBitsI64Text(bits) & Chr(10)
+    If c = "f64" Or c = "f32" Then Return "      " & c & ".const " & IIf(kind = 3, LTrim(Str(bits)), UXBWasmBitsI64Text(bits)) & Chr(10)
+    Dim v As LongInt = CLngInt(bits And &hFFFFFFFFull)
+    If v > &h7FFFFFFF Then v -= &h100000000ll
+    Select Case UXBWasmSourceType(targetType)
+    Case "I8": v = ((v And 255) Xor 128) - 128
+    Case "U8": v = v And 255
+    Case "I16": v = ((v And 65535) Xor 32768) - 32768
+    Case "U16": v = v And 65535
+    Case "BOOLEAN": v = IIf(bits <> 0, -1, 0)
+    End Select
+    Return "      i32.const " & LTrim(Str(v)) & Chr(10)
+End Function
+
+Public Function UXBWasmTypedValue(ByVal rawValue As String, ByVal targetType As String) As String
+    Dim litBits As ULongInt
+    Dim litKind As Integer = UXBWasmLiteralKind(rawValue, litBits)
+    If litKind <> 0 Then Return UXBWasmEmitLiteral(litBits, litKind, targetType)
+    Return UXBWasmEmitValue(rawValue) & UXBWasmConvert(UXBWasmValueType(rawValue), targetType)
+End Function
+
+#endif
