@@ -5,6 +5,52 @@ Bu dosya her oturum sonunda güncellenir (en yeni kayıt en üstte). Kurallar:
 
 ---
 
+## 2026-12-16 — Codex: recursive RESULT TypeRef checkpoint — bildirim
+
+`RESULT OF OPTION OF I32, RESULT OF STRING, I32` nested success/error TypeRef’i
+doğru ayrıştırılıyor ve `NONE` semantic gate’inden geçiyor. Aday binary ile
+OPTION/RESULT koşucusu **15/15 PASS**.
+
+---
+
+## 2026-12-16 — Codex: recursive OPTION TypeRef checkpoint — bildirim
+
+`ParserTryParseOptionResultOf` recursive hale getirildi; `OPTION OF OPTION OF
+I32` nested TypeRef’i artık doğru AST/semantic metadata ile çözülüyor. Aday
+binary koşucusu **14/14 PASS** verdi. Nested RESULT ve tagged runtime/provider
+sonraki açık dilimlerdir.
+
+---
+
+## 2026-12-16 — Codex: generic TypeRef validation checkpoint — bildirim
+
+TypeBinding generic carrier yayınlanmadan önce value/error TypeRef’leri artık
+aynı registry üzerinden çözülüyor; bilinmeyen payload binding’e giremiyor.
+Aday binary compile/link sonrası OPTION/RESULT paketi **13/13 PASS**.
+
+---
+
+## 2026-12-16 — Codex: generic TypeBinding accessor checkpoint — bildirim
+
+Provider-facing read-only accessors `TypeBindingGenericValueType` ve
+`TypeBindingGenericErrorType` eklendi. Aday binary yeniden derlendi (FreeBASIC
+compile/link exit 0; packaging imza politikası uyarısı) ve OPTION/RESULT paketi
+**13/13 PASS**.
+
+---
+
+## 2026-12-16 — Codex: generic TypeBinding metadata checkpoint — bildirim
+
+`OPTION OF T` ve `RESULT OF T,E` artık tek global OPTION/RESULT binding’ine
+ezilmiyor; tam generic imza ile ayrı TypeBinding kaydı oluşturuluyor ve
+`genericValueTypeName` / `genericErrorTypeName` alanlarında TypeRef adları
+korunuyor. Mevcut coercion/layout davranışı değişmedi. Yeni aday binary
+`bin\uxb_codex_generic.exe` ile OPTION/RESULT koşucusu **13/13 PASS**.
+Build packaging son adımı PowerShell imza politikası nedeniyle ayrı tutuldu;
+FreeBASIC compile/link exit 0.
+
+---
+
 ## 2026-12-16 — Codex: no implicit OPTION Some gate — bildirim
 
 R2 D30-20’nin diğer sınırı da kalıcı negatif fixture ile doğrulandı: çıplak `12`

@@ -1,5 +1,33 @@
 # uXBasic Sorun Takip Defteri
 
+## 2026-12-16 — R2-A6 recursive RESULT TypeRef (KAPANDI: parser/semantic)
+
+Nested RESULT success/error TypeRef fixture’ı başarılı; OPTION/RESULT paketi
+15/15 PASS. Tagged runtime/provider uygulaması ayrı açık iştir.
+
+## 2026-12-16 — R2-A6 recursive OPTION TypeRef (KAPANDI: parser/semantic)
+
+Nested `OPTION OF OPTION OF I32` fixture’ı artık başarılı; önceki parser hatası
+giderildi. Test paketi 14/14 PASS. Tagged payload runtime/provider kapsamı açık.
+
+## 2026-12-16 — Generic TypeRef validation (KISMİ KAPANDI)
+
+OPTION/RESULT generic binding oluşturulurken value/error türleri TypeBinding
+registry ile doğrulanıyor; hata varsa carrier yayınlanmıyor. Aday binary ile
+13/13 PASS; tagged runtime/provider hâlâ açık.
+
+## 2026-12-16 — Generic TypeBinding provider API (KISMİ KAPANDI)
+
+Tagged provider’ın TypeBinding dizisine doğrudan bağlanmaması için generic
+payload/error read-only accessor’ları eklendi. Aday binary ile 13/13 test geçti;
+runtime constructor/provider uygulaması açık kaldı.
+
+## 2026-12-16 — R2-A6 generic TypeBinding metadata (KISMİ KAPANDI)
+
+Generic OPTION/RESULT TypeRef adları artık binding kaydında korunuyor; carrier
+identity `OPTION OF T` / `RESULT OF T,E` imzasına göre ayrılıyor. 13/13 frontend
+semantic/layout testi aday binary ile geçti. Tagged runtime/provider henüz açık.
+
 ## 2026-12-16 — R2 D30-20 implicit OPTION Some reddi (KAPANDI: type gate)
 
 `OPTION OF I32 = 12` artık negatif fixture ile reddediliyor; örtük `Some(12)`
