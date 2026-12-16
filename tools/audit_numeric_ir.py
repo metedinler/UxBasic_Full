@@ -91,8 +91,8 @@ def inspect(name, text):
 # Candidates for review, not proof of a dispatch violation. A local may be
 # reassigned, or may need its original spelling for diagnostics as well.
 LOCAL_KIND = re.compile(
-    r'\b(\w+)(?:\s+As\s+String)?\s*=\s*(?:(?:UCase|Trim)\(\s*)*'
-    r'\w+\.ast\.nodes\([^)]*\)\.kind\b', re.I)
+    r'\b(\w+)(?:\s+As\s+String)?\s*=\s*(?:(?:UCase|Trim|X64Upper)\(\s*)*'
+    r'(?:Step3NodeKind\(|(?:\w+\.ast\.nodes\([^)]*\)|\w+)\.kind\b)', re.I)
 LOCAL_ID = re.compile(r'\bUXBAstExactKindId\(\s*(\w+)\s*\)', re.I)
 
 

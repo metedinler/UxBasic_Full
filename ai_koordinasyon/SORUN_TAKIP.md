@@ -1,5 +1,23 @@
 # uXBasic Sorun Takip Defteri
 
+## Sayısal kararlar ve x64 karşılaştırması
+
+X64Upper, Step3NodeKind ve yerel ASTNode kopyalarını kapsayan ek tarama
+1a5def6 üzerinde 254 satır buldu. Aynı kalıplar artık sayısal kimlik
+kullanıyor. X64Upper için boşluk temizleme ile büyük harfe dönüştürme,
+UCase için yalnız büyük harfe dönüştürme korundu. Dizinli alan ataması
+FIELD_EXPR seçimini sayısal olarak bileşik atama yordamına taşıyor.
+
+37 kaynak, AST-x64 ve MIR-x64 ile iki sürümde de derlendi. 64 NASM
+çıktısının SHA-256 değerleri eşleşti ve win64 nesne dosyaları üretildi.
+Bu karşılaştırma Windows üzerinde çalıştırma testi değildir.
+10 ret değişmedi. Sekizi olumsuz test. AST-x64 array_bounds_param
+örneğinde çalışma zamanı sınırını, payload örneğinde SLOT kaydı
+olmayan parametresiz EVENT çağrısını desteklemiyor. MIR-x64 iki
+örneği de üretti. S-003 ve S-396 için bu ayrım açık kalıyor.
+
+Denetim kalıp tabanlıdır. Ad alan yardımcı yordamlar, örneğin
+X64IsStmtLikeNode, ayrıca incelenmelidir.
 ## AST kimlikleri ve S-218, S-239, S-396 kontrolü
 
 `python3 tools/audit_numeric_ir.py --strict --indirect` artık yerel
