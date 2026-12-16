@@ -1,5 +1,18 @@
 # uXBasic Sorun Takip Defteri
 
+## 2026-12-16 — N14 BYREF sabit ve ifade argümanı (KAPANDI, tek imza)
+
+`SUB Bump(BYREF x AS I64)` çağrısında `Bump(4)` daha önce başarıyla dönüyor,
+geçici değere yapılan yazma kayboluyordu. Ortak denetim artık aynı isim ve
+argüman sayısındaki tüm adaylar BYREF istediğinde sabit ve tekli/ikili
+ifadeleri UXB_BYREF_VARIABLE_REQUIRED tanısıyla reddediyor. Karma BYVAL
+ve BYREF aşırı yüklerinin tam sıralaması bu denetimin kapsamına girmiyor.
+
+`tests/byref_contract` içinde sabit ve ifade retleri ile arşivdeki B1
+dizi elemanı, alan ve metot örnekleri AST, MIR ve JS üzerinde 15/15 geçti.
+Linux ELF64 hedefinde aynı türde adreslenebilir I32 ve I64 değişkenleri
+destekleniyor. Bileşik sol değerlerin ELF desteği henüz tamamlanmadı.
+
 ## 2026-12-16 — S-A05 tür parametreli koleksiyonlar (KISMİ DOĞRULAMA)
 
 LIST, DICT, SET ve iç içe LIST OF DICT örnekleri ile yedi ret örneği
