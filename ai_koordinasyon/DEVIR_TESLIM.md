@@ -5,6 +5,14 @@ Bu dosya her oturum sonunda güncellenir (en yeni kayıt en üstte). Kurallar:
 
 ---
 
+## 2026-12-16 — Codex: no implicit OPTION Some gate — bildirim
+
+R2 D30-20’nin diğer sınırı da kalıcı negatif fixture ile doğrulandı: çıplak `12`
+değeri `OPTION OF I32` değişkenine atanamıyor; otomatik `Some(12)` yaratılmıyor.
+OPTION/RESULT koşucusu **13/13 PASS**.
+
+---
+
 ## 2026-12-16 — Codex: no implicit RESULT Ok gate — bildirim
 
 R2 D30-20 kararını koruyan negatif fixture eklendi: çıplak `0` değeri `RESULT OF

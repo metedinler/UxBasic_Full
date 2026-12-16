@@ -1,5 +1,10 @@
 # uXBasic Sorun Takip Defteri
 
+## 2026-12-16 — R2 D30-20 implicit OPTION Some reddi (KAPANDI: type gate)
+
+`OPTION OF I32 = 12` artık negatif fixture ile reddediliyor; örtük `Some(12)`
+oluşmuyor. OPTION/RESULT test paketi 13/13 PASS.
+
 ## 2026-12-16 — R2 D30-20 implicit RESULT Ok reddi (KAPANDI: type gate)
 
 `RESULT OF I32, STRING = 0` artık negatif fixture ile reddediliyor; derleyici
