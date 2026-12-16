@@ -12297,3 +12297,11 @@ Kısmi düzeltme ile aynı hassasiyet ve değerdeki değişmez sonuçlar paylaş
 Üçüncü kısmi düzeltme ile AST ve MIR yorumlayıcıları src/common/big_handles.bi içindeki ortak kayıt ve temizleme işlevlerini kullanıyor. AST ve AST-x64 uygunluk denetimi src/common/big_ast_scope.bi içinde tekilleştirildi. MIR yorumlayıcısı geriye atlamada değişkenler, geçiciler ve sabit önbelleğindeki tutamaçları koruyor. 128 yuva sınırını aşan veya kapsam dışı komutlar içeren programlarda kapanışta temizleme korunuyor.
 
 Linux üzerinde 100 bin BIGI adımında tepe RSS, derleme dahil AST için 64900 KiB'den 37108 KiB'ye ve MIR için 78356 KiB'den 50444 KiB'ye indi. 10 bin ve 100 bin adımlık BIGF ve BIGD testlerinde de saklanan 101 ve son değerler doğrulandı. tests/compiler_consolidation/big_handles.bas 1024 tutamaç için çift başvuru, sınır ve kapanış testini içerir. tests/big_lifetime/nested.uxb dört yürütme yolunda geçti. Dizi, yardımcı yordam ve eşzamanlı çalışma için genel çözüm halen açık.
+
+### KAPSAM-089 — Linux ELF64 yığın argümanları (çözüldü)
+
+System V AMD64 çağrılarında ilk altı işaretli tamsayı veya BYREF adresi yazmaçlarla, 7–15 arasındakiler yığınla aktarılıyor. Çağıran yordam hizalama alanını da geri alıyor. tests/elf_stack ile 7, 8, 9 ve 15 argüman, aynı adrese birden fazla başvuru, iç içe aktarım ve özyineleme sınandı. AST ve MIR için 10/10, Linux ELF64 paketi için iki yönlü GCC testi dahil 37/37 geçti.
+
+### KAPSAM-090 — 16 argümanda AST ve MIR ayrışması (açık)
+
+16 parametreli ağırlıklı toplam AST ile 1496 verirken MIR oluşturma 11 koduyla duruyor. src/mir/mir_instruction_record.fbs içinde 16 operandın ilki hedefe ayrılıyor. src/semantic/mir_lower_expr.fbs sınırı denetliyor. Ortak kayıt ve tüketicileri birlikte ele alınmalı.
