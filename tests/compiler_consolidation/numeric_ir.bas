@@ -59,9 +59,21 @@ If UXBAstFirstChildById(pool,rootIdx,UXB_AST_KIND_UNKNOWN) <> AST_NULL Then End 
 
 #include once "src/mir/mir_instruction_record.fbs"
 Dim raw As MIRIRInstruction, canonical As UXBMIRInstructionRecord
+Dim activeOpcodes As Integer
+raw.SetOpcodeId(650)
+If raw.opcodeId <> UXB_OPID_INVALID OrElse raw.opcode <> "" Then End 122
+If UXBOpcodeNameFromId(650) <> "" OrElse UXBOpcodeRegistered(650) Then End 115
+If UXBExactOpcodeId("SQRT") <> 0 OrElse UXBOpcodeIdFromName(" sqrt ") <> 0 Then End 116
+If UXBExactOpcodeId("") <> 0 OrElse UXBOpcodeIdFromName("sqr") <> UXB_OPID_SQR Then End 117
+If UXBOpcodeAliasId(UXB_OPID_SQR) <> UXB_OPID_MIR_SQRT Then End 118
+If UXBJSOpcodeId(UXB_OPID_MIR_SQRT) <> UXB_OPID_SQR Then End 119
+If UXBWasmOpcodeId(UXB_OPID_MIR_SQRT) <> UXB_OPID_SQR Then End 120
+If UXBX64OpcodeId(UXB_OPID_MIR_SQRT) <> UXB_OPID_SQR Then End 121
 For i As Integer = 1 To UXB_OPID_MAX
+    If i = UXB_RETIRED_OPCODE_650 Then Continue For
     Dim spelling As String = UXBOpcodeNameFromId(i)
     If Len(spelling) = 0 OrElse UXBOpcodeIdFromName(spelling) <> i Then End 10
+    activeOpcodes += 1
     raw.opcode = spelling
     canonical = raw
     If canonical.opcodeId <> i OrElse canonical.opcode <> spelling Then End 11
@@ -123,10 +135,11 @@ If raw.operandTypeIds(0) <> UXB_TID_PTR OrElse raw.operandTypes(0) <> "PTR TO I3
 If raw.operandTypeIds(1) <> UXB_TID_NAMED OrElse raw.operandTypes(1) <> "Tür.Point" Then End 30
 If UXBMIRTypeIdKnown(UXB_TID_ERROR) OrElse UXBMIRTypeIdKnown(UXB_TID_UNKNOWN) Then End 31
 If UXBMIRTypeIdKnown(UXBMIRTypeId("TYPE_NOT_A_CARRIER")) Then End 32
-Print "AST"; UXB_AST_KIND_COUNT - 1; " MIR"; UXB_OPID_MAX
+Print "AST"; UXB_AST_KIND_COUNT - 1; " MIR"; activeOpcodes
 
 ' Exact keys must never normalize an operator or promote a legacy spelling.
 For i As Integer = 1 To UXB_OPID_MAX
+    If i = UXB_RETIRED_OPCODE_650 Then Continue For
     Dim opName As String = UXBOpcodeNameFromId(i)
     CheckOpKeys opName
     CheckOpKeys LCase(opName)
@@ -169,6 +182,7 @@ Dim unknownOp As String = "UNREGISTERED_16_DEC"
 If UXBMIRGroupId(unknownOp) <> UXB_GROUP_INVALID Then End 46
 If UXBMIRInterpDecisionId(unknownOp) <> MIR_EXEC_MISSING Then End 47
 For i As Integer = 1 To UXB_OPID_MAX
+    If i = UXB_RETIRED_OPCODE_650 Then Continue For
     Dim spelling As String = UXBOpcodeNameFromId(i)
     Dim ruleName As String = UXBMIRStep4VerifyRuleForOpcode(spelling)
     If UXBMIRStep4HasVerifyRule(spelling) <> IIf(ruleName <> "", 1, 0) Then End 48

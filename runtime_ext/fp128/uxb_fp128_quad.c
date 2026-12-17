@@ -54,6 +54,11 @@ UXB_EXPORT void uxb_f128_copy(const void *src, void *outp) {
     memmove(outp, src, sizeof(uxb_f128));
 }
 
+UXB_EXPORT void uxb_f128_neg(const void *a, void *outp) {
+    if (!a || !outp) return;
+    store128(outp, -load128(a));
+}
+
 UXB_EXPORT void uxb_f128_add(const void *a, const void *b, void *outp) {
     if (!a || !b || !outp) return;
     store128(outp, load128(a) + load128(b));

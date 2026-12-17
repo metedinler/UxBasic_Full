@@ -13622,3 +13622,19 @@ Ayrı denemelerde açık kalanlar (yukarıdaki toplamlara dahil değil)
   AST-x64 üzerinde DIM f AS F80 = 1.5 ardından PRINT f + 0.5
   ifadesinde BINARY için adres üretimi eksik. Beklenen sonuç 2.
 - S-438 dinamik hata çıkış kodları motor sırasıyla 5/13/1/1/1/1.
+
+### SQR ve geniş kayan nokta ara doğrulaması
+
+SQRT adı MIR kataloğundan ve kod üretimi kabul listelerinden çıkarıldı.
+Eski 650 kimliği boş bırakıldı. İç MIR_SQRT işlemi JS, WASM ve x64 için
+SQR'a yönleniyor. Win64 IR testi 218 AST ve 762 etkin MIR kaydını,
+boş kimlik reddini ve SQR yönlendirmelerini doğruladı.
+
+AST-x64 geniş kayan nokta ifadelerini artık çağrı boyunca saklanan geçici
+hücrelerde hesaplıyor. FP128 DLL ve içe aktarma kitaplığı uxb_f128_neg
+eklenerek yeniden derlenmeli. MIR F128 işlemlerinde tamsayı opcode
+seçimini ve MIR-x64'te 1.5 değerinin 1'e kesilmesini düzelttik.
+F80 ve F128 skalerleriyle beş program altı motorda 30/30 geçti.
+İlk denemede iç içe F128 işlemleri için iki motor başarısız olmuştu.
+MIR-x64 skaler hesaplama hassasiyeti hâlâ F64. Geniş hassasiyet,
+dizi ve alan eşitliği bu sonuçla kapanmıyor.

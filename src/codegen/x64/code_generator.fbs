@@ -2067,7 +2067,7 @@ Private Function X64EmitExtFpStoreLiteralToAddress(ByRef ps As ParseState, ByVal
     Return UXBX64EmitExtFpFromStringCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), lbl, dstAddressExpr, errText)
 End Function
 
-Private Function X64EmitExtFpAssignToPreparedAddress(ByRef ps As ParseState, ByVal rhs As Integer, ByRef cg As X64CodegenContext, ByVal kind As Integer, ByRef dstAddressExpr As String, ByRef errText As String) As Integer
+Private Function X64EmitExtFpAssignToPreparedAddress(ByRef ps As ParseState, ByVal rhs As Integer, ByRef cg As X64CodegenContext, ByVal kind As Integer, ByRef errText As String) As Integer
     If rhs < 0 Or rhs >= ps.ast.count Then
         errText = "x64-codegen: external FP assignment source missing"
         Return 0
@@ -2078,7 +2078,7 @@ Private Function X64EmitExtFpAssignToPreparedAddress(ByRef ps As ParseState, ByV
     Dim rhsKindId As Integer = ps.ast.nodes(rhs).kindNormalizedId
 
     If rhsKindId = UXB_AST_KIND_NUMBER Or rhsKind = "FLOAT" Or rhsKind = "DOUBLE" Or rhsKind = "REAL" Or rhsKindId = UXB_AST_KIND_INTEGER Or rhsKindId = UXB_AST_KIND_INT Or rhsKindId = UXB_AST_KIND_INT_LITERAL Then
-        Return X64EmitExtFpStoreLiteralToAddress(ps, rhs, cg, kind, dstAddressExpr, errText)
+        Return X64EmitExtFpStoreLiteralToAddress(ps, rhs, cg, kind, "[r9]", errText)
     End If
 
     If rhsKindId = UXB_AST_KIND_BINARY Or rhsKindId = UXB_AST_KIND_BINARY_EXPR Or rhsKindId = UXB_AST_KIND_BINOP Or rhsKindId = UXB_AST_KIND_OP Or rhsKindId = UXB_AST_KIND_ADD Or rhsKindId = UXB_AST_KIND_SUB Or rhsKindId = UXB_AST_KIND_MUL Or rhsKindId = UXB_AST_KIND_DIV Then
@@ -2093,15 +2093,22 @@ Private Function X64EmitExtFpAssignToPreparedAddress(ByRef ps As ParseState, ByV
             Return 0
         End If
 
-        If X64EmitExtFpAddrOfExprToRax(ps, lhsNode, cg, kind, errText) = 0 Then Return 0
-        X64EmitText cg, "    mov r10, rax"
-        If X64EmitExtFpAddrOfExprToRax(ps, rhsNode, cg, kind, errText) = 0 Then Return 0
-        X64EmitText cg, "    mov r11, rax"
+        ' Win64 calls may overwrite r9-r11. Keep both operands and the
+        ' destination on the stack, including during nested expressions.
+        X64EmitText cg, "    sub rsp, 48"
+        X64EmitText cg, "    mov [rsp+32], r9"
+        X64EmitText cg, "    lea r9, [rsp]"
+        If X64EmitExtFpAssignToPreparedAddress(ps, lhsNode, cg, kind, errText) = 0 Then Return 0
+        X64EmitText cg, "    lea r9, [rsp+16]"
+        If X64EmitExtFpAssignToPreparedAddress(ps, rhsNode, cg, kind, errText) = 0 Then Return 0
+        X64EmitText cg, "    mov r9, [rsp+32]"
 
         Dim As String opName
         opName = Trim(ps.ast.nodes(rhs).op)
         If opName = "" Then opName = X64Upper(ps.ast.nodes(rhs).kind)
-        Return UXBX64EmitExtFpBinaryCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), opName, "[r10]", "[r11]", dstAddressExpr, errText)
+        If UXBX64EmitExtFpBinaryCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), opName, "[rsp]", "[rsp+16]", "[r9]", errText) = 0 Then Return 0
+        X64EmitText cg, "    add rsp, 48"
+        Return 1
     End If
 
     If rhsKindId = UXB_AST_KIND_UNARY Then
@@ -2110,27 +2117,38 @@ Private Function X64EmitExtFpAssignToPreparedAddress(ByRef ps As ParseState, ByV
         If unaryNode = -1 Then unaryNode = ps.ast.nodes(rhs).right
         If unaryNode = -1 Then unaryNode = X64ChildAt(ps, rhs, 0)
         If unaryOp = "-" And unaryNode >= 0 Then
-            If X64EmitExtFpAddrOfExprToRax(ps, unaryNode, cg, kind, errText) = 0 Then Return 0
-            X64EmitText cg, "    mov r10, rax"
-            Return UXBX64EmitExtFpUnaryCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), "NEG", "[r10]", dstAddressExpr, errText)
+            X64EmitText cg, "    sub rsp, 32"
+            X64EmitText cg, "    mov [rsp+16], r9"
+            X64EmitText cg, "    lea r9, [rsp]"
+            If X64EmitExtFpAssignToPreparedAddress(ps, unaryNode, cg, kind, errText) = 0 Then Return 0
+            X64EmitText cg, "    mov r9, [rsp+16]"
+            If UXBX64EmitExtFpUnaryCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), "NEG", "[rsp]", "[r9]", errText) = 0 Then Return 0
+            X64EmitText cg, "    add rsp, 32"
+            Return 1
         End If
     End If
 
+    X64EmitText cg, "    sub rsp, 16"
+    X64EmitText cg, "    mov [rsp], r9"
     If X64EmitExtFpAddrOfExprToRax(ps, rhs, cg, kind, errText) = 0 Then Return 0
+    X64EmitText cg, "    mov r9, [rsp]"
+    X64EmitText cg, "    add rsp, 16"
     X64EmitText cg, "    mov r10, rax"
-    Return UXBX64EmitExtFpCopyCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), "[r10]", dstAddressExpr, errText)
+    Return UXBX64EmitExtFpCopyCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), "[r10]", "[r9]", errText)
 End Function
 
 Private Function X64EmitExtFpAssignStmtCore(ByRef ps As ParseState, ByVal lhs As Integer, ByVal rhs As Integer, ByRef cg As X64CodegenContext, ByVal kind As Integer, ByRef errText As String) As Integer
     If X64EmitExtFpAddrOfExprToRax(ps, lhs, cg, kind, errText) = 0 Then Return 0
     X64EmitText cg, "    mov r9, rax"
-    Return X64EmitExtFpAssignToPreparedAddress(ps, rhs, cg, kind, "[r9]", errText)
+    Return X64EmitExtFpAssignToPreparedAddress(ps, rhs, cg, kind, errText)
 End Function
 
 Private Function X64EmitExtFpPrintExpr(ByRef ps As ParseState, ByVal exprNode As Integer, ByRef cg As X64CodegenContext, ByVal kind As Integer, ByRef errText As String) As Integer
-    If X64EmitExtFpAddrOfExprToRax(ps, exprNode, cg, kind, errText) = 0 Then Return 0
-    X64EmitText cg, "    mov r10, rax"
-    If UXBX64EmitExtFpToStringCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), "[r10]", "[rel __uxb_extfp_str_buf]", 512, errText) = 0 Then Return 0
+    X64EmitText cg, "    sub rsp, 16"
+    X64EmitText cg, "    lea r9, [rsp]"
+    If X64EmitExtFpAssignToPreparedAddress(ps, exprNode, cg, kind, errText) = 0 Then Return 0
+    If UXBX64EmitExtFpToStringCall(cg.textSection, X64FloatKindToExtFpTypeName(kind), "[rsp]", "[rel __uxb_extfp_str_buf]", 512, errText) = 0 Then Return 0
+    X64EmitText cg, "    add rsp, 16"
     X64EmitText cg, "    lea rcx, [rel __uxb_extfp_str_buf]"
     X64EmitText cg, "    call __uxb_runtime_print"
     Return 1
@@ -5913,6 +5931,7 @@ Private Function X64EmitProgram(ByRef ps As ParseState, ByVal nodeIdx As Integer
     X64EmitText cg, "extern uxb_f128_from_str"
     X64EmitText cg, "extern uxb_f128_to_str"
     X64EmitText cg, "extern uxb_f128_copy"
+    X64EmitText cg, "extern uxb_f128_neg"
     X64EmitText cg, "extern uxb_f128_add"
     X64EmitText cg, "extern uxb_f128_sub"
     X64EmitText cg, "extern uxb_f128_mul"
@@ -6452,7 +6471,7 @@ Private Function X64EmitDimStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer
                             If X64EmitAddrOfVar(cg, declName, errText) = 0 Then Return 0
                         End If
                         X64EmitText cg, "    mov r9, rax"
-                        If X64EmitExtFpAssignToPreparedAddress(ps, initExpr, cg, initFloatKind, "[r9]", errText) = 0 Then Return 0
+                        If X64EmitExtFpAssignToPreparedAddress(ps, initExpr, cg, initFloatKind, errText) = 0 Then Return 0
                     Else
                         If X64TypeNameIsStringLike(declType) <> 0 AndAlso UXBTaskSyncActive() <> 0 AndAlso UXBTaskNodeInsideUnsafe(ps, initExpr) = 0 Then
                             ' S-030: DIM consumes STRING just like PRINT/RETURN.

@@ -17,6 +17,7 @@ UXB_FP_IMPORT void uxb_f128_zero(void *outp);
 UXB_FP_IMPORT void uxb_f128_from_str(const char *src, void *outp);
 UXB_FP_IMPORT void uxb_f128_to_str(const void *a, char *outBuf, int outBytes);
 UXB_FP_IMPORT void uxb_f128_copy(const void *src, void *outp);
+UXB_FP_IMPORT void uxb_f128_neg(const void *a, void *outp);
 UXB_FP_IMPORT void uxb_f128_add(const void *a, const void *b, void *outp);
 UXB_FP_IMPORT void uxb_f128_sub(const void *a, const void *b, void *outp);
 UXB_FP_IMPORT void uxb_f128_mul(const void *a, const void *b, void *outp);
