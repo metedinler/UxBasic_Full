@@ -139,3 +139,27 @@ for name in "I8N I16N I32N I64N U8N U16N U32N U64N".split():
     key = "invalid_" + name
     SYNTAX[name] = ("tipn", key)
     REJECTIONS[key] = (f'DIM bad AS {name} = "abc"', f"bu deger {name} tipine donusturulemez")
+
+# Public collection names share one fixed argument count across all engines.
+COLLECTION_RETIRED = {}
+for kind, operations in {
+    "LIST": {"NEW": 0, "ADD": 2, "GET": 2, "SET": 3, "REMOVE": 2, "LEN": 1, "CLEAR": 1},
+    "DICT": {"NEW": 0, "SET": 3, "GET": 2, "HAS": 2, "LEN": 1, "CLEAR": 1},
+    "SET": {"NEW": 0, "ADD": 2, "HAS": 2, "REMOVE": 2, "LEN": 1, "CLEAR": 1},
+}.items():
+    program = kind.lower()
+    SYNTAX[kind] = (program, "wrong_type_" + kind)
+    REJECTIONS["wrong_type_" + kind] = (f"DIM bad AS {kind} = 123", f"cannot convert TYPE_I32 to {kind}")
+    old = kind + "_NEW"
+    COLLECTION_RETIRED[old] = (f"DIM bad AS {kind} = {old}()", f"{old} kaldirildi; {kind}NEW kullanin")
+    REJECTIONS["removed_" + old] = COLLECTION_RETIRED[old]
+    for operation, arity in operations.items():
+        fn = kind + operation
+        failures = []
+        for number in ([0, arity + 1] if arity else [1]):
+            key = f"arity_{fn}_{number}"
+            args = ", ".join(["1"] * number)
+            source = f"PRINT {fn}({args})" if arity else f"DIM bad AS {kind} = {fn}({args})"
+            REJECTIONS[key] = (source, f"UXB_COLLECTION_ARGUMENT_COUNT: {fn} expects {arity} argument(s)")
+            failures.append(key)
+        SYNTAX[fn] = (program, *failures)

@@ -13495,3 +13495,17 @@ DATA 54/54, dinamik ASCII 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36
 geçti. R2 matrisinde 173 örnekli, 7 kaldırılmış, 310 eşlenmemiş satır
 var. ELSE, ELSEIF, SELECT, CASE, bildirimler, rutinler ve sekiz TipN
 türü için yeni örnekler eklendi.
+
+## TIP-P6 — Koleksiyon adları ve çağrı denetimi
+
+CSV yalnızca LISTNEW, DICTNEW ve SETNEW kurucularını gösteriyor.
+İç adlar tip çözümünde eşleniyor. Kaynakta alt çizgili eski üç yazım
+reddediliyor. Kullanıcının bildirdiği rutinler çözümlendikten sonra 19
+yerleşik koleksiyon işlevi için argüman sayısı denetleniyor. Önceden
+AST yürütmesine ulaşan hatalar derlemede UXB_COLLECTION_ARGUMENT_COUNT
+ile duruyor. Bu değişiklik her eleman türü ve indis hatasını kapsamaz.
+
+Windows x64, Wine ve Node ile altı motorda 210 olumlu ve 1926 olumsuz
+denetim geçti (2136/2136). DATA 54/54, Unicode 78/78, dinamik ASCII
+6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36 geçti. R2 matrisinde 195
+örnekli satır ve 10 kaldırma tanısı var. 285 satır eşlenmedi.

@@ -18,7 +18,7 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "space", "tipn", "grapheme", *OPERATORS]
+    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "space", "tipn", "grapheme", "list", "dict", "set", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

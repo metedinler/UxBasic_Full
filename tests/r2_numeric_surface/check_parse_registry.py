@@ -20,6 +20,9 @@ def check(path):
         if cases[0] in ("val", "valn") and key != "VAL(OF T,...)":
             if not policies.get(key, "").startswith("PARSE:STRING"):
                 raise ValueError(f"Missing typed parser contract for {key}")
+    for kind in ("LIST", "DICT", "SET"):
+        if policies.get(kind + "NEW") != "NOARGS" or kind + "_NEW" in policies:
+            raise ValueError(f"Invalid public {kind} constructor")
     if policies.get("CPLEN") != "STRING[,INTEGER]" or "REF" not in policies:
         raise ValueError("Registry no longer contains CPLEN and REF contracts")
 
