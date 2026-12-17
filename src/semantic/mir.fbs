@@ -2260,6 +2260,25 @@ Private Sub MIRSetCompoundFloatResultType(ByRef ps As ParseState, ByVal lhsNode 
     MIRSetLastInstructionMetadata module, fnIdx, blkIdx, operationType
 End Sub
 
+' Share declared field dimensions across layout lookup, bounds and flattening.
+Private Function MIRInlineLayoutField(ByVal owner As String, ByVal member As String) As Integer
+    owner = UCase(Trim(owner))
+    If Left(owner, 5) = "TYPE_" Then owner = Mid(owner, 6)
+    Dim ti As Integer = FindTypeLayoutIndex(owner)
+    If ti < 0 Then Return -1
+    member = UCase(Trim(member))
+    Dim sep As Integer = InStr(member, ".")
+    If sep Then member = Left(member, sep-1)
+    For fi As Integer = gTypeLayouts(ti).firstField To gTypeLayouts(ti).firstField + gTypeLayouts(ti).fieldCount - 1
+        With gTypeLayoutFields(fi)
+            If .fieldName <> member OrElse .isArray = 0 Then Continue For
+            If .dimCount < 1 OrElse .firstDim < 0 OrElse .firstDim > gTypeLayoutDimCount - .dimCount Then Return -1
+            Return fi
+        End With
+    Next
+    Return -1
+End Function
+
 Function MIRTryResolveInlineFieldArray(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef rootNameOut As String, ByRef fieldNameOut As String, ByRef elemTypeOut As String, ByRef elemOffsetOut As Integer, ByRef elemSizeOut As Integer) As Integer
     rootNameOut = "": fieldNameOut = "": elemTypeOut = "": elemOffsetOut = 0: elemSizeOut = 0
     If nodeIdx < 0 Or nodeIdx >= ps.ast.count Then Return 0
@@ -2289,12 +2308,17 @@ Function MIRTryResolveInlineFieldArray(ByRef ps As ParseState, ByVal nodeIdx As 
         If MIRResolveFieldRootType(ps, nestedCall, rootNameOut, nestedRootType) = 0 Then Return 0
         If Left(UCase(Trim(nestedRootType)), 5) = "TYPE_" Then nestedRootType = Mid(UCase(Trim(nestedRootType)), 6)
         Dim fullOffset As Integer, fullSize As Integer, fullType As String, nestedErr As String
-        Dim zeroPath As String = outerField & "(0"
-        For zi As Integer = 1 To MIRChildCount(ps, nestedCall) - 1: zeroPath &= ",0": Next zi
-        zeroPath &= ")"
-        If TypeLayoutResolvePath(ps, nestedRootType, zeroPath & "." & nestedMember, fullOffset, fullType, fullSize, nestedErr) = 0 Then Return 0
+        Dim fi As Integer = MIRInlineLayoutField(nestedRootType, outerField)
+        If fi < 0 OrElse gTypeLayoutFields(fi).dimCount <> MIRChildCount(ps, nestedCall) Then Return 0
+        Dim firstPath As String = outerField & "("
+        For zi As Integer = 0 To gTypeLayoutFields(fi).dimCount - 1
+            If zi Then firstPath &= ","
+            firstPath &= LTrim(Str(gTypeLayoutDims(gTypeLayoutFields(fi).firstDim+zi).lowerBound))
+        Next
+        firstPath &= ")"
+        If TypeLayoutResolvePath(ps, nestedRootType, firstPath & "." & nestedMember, fullOffset, fullType, fullSize, nestedErr) = 0 Then Return 0
         Dim outerOffset As Integer, outerSize As Integer, outerType As String
-        If TypeLayoutResolvePath(ps, nestedRootType, zeroPath, outerOffset, outerType, outerSize, nestedErr) = 0 Then Return 0
+        If TypeLayoutResolvePath(ps, nestedRootType, firstPath, outerOffset, outerType, outerSize, nestedErr) = 0 Then Return 0
         fieldNameOut = outerField & "." & nestedMember
         elemTypeOut = UCase(Trim(fullType))
         elemOffsetOut = fullOffset - outerOffset
@@ -2331,8 +2355,13 @@ Function MIRTryResolveInlineFieldArray(ByRef ps As ParseState, ByVal nodeIdx As 
         If rootType = "" Then Return 0
     End If
     If Left(UCase(Trim(rootType)), 5) = "TYPE_" Then rootType = Mid(UCase(Trim(rootType)), 6)
-    Dim pathErr As String
-    If TypeLayoutResolvePath(ps, rootType, fieldNameOut & "(0)", elemOffsetOut, elemTypeOut, elemSizeOut, pathErr) = 0 Then Return 0
+    Dim fieldIdx As Integer = MIRInlineLayoutField(rootType, fieldNameOut)
+    If fieldIdx < 0 OrElse gTypeLayoutFields(fieldIdx).dimCount <> 1 Then Return 0
+    With gTypeLayoutFields(fieldIdx)
+        elemOffsetOut = .offsetBytes
+        elemTypeOut = .elemTypeName
+        elemSizeOut = .elemSizeBytes
+    End With
     elemTypeOut = UCase(Trim(elemTypeOut))
     Return IIf(elemTypeOut <> "" And elemSizeOut > 0, 1, 0)
 End Function
@@ -2349,92 +2378,32 @@ Function MIRInlineFieldStaticIndex(ByRef ps As ParseState, ByVal callNode As Int
     Dim rootType As String
     If MIRResolveFieldRootType(ps, callNode, rootName, rootType) = 0 Then Return 0
     If Left(rootType, 5) = "TYPE_" Then rootType = Mid(rootType, 6)
-    Dim typeIdx As Integer = -1, fieldIdx As Integer = -1
-    For ti As Integer = 0 To ps.ast.count - 1
-        If ps.ast.nodes(ti).kindId = UXB_AST_KIND_TYPE_STMT And UCase(Trim(ps.ast.nodes(ti).value)) = UCase(Trim(rootType)) Then typeIdx = ti: Exit For
-    Next ti
-    If typeIdx < 0 Then Return 0
-    fieldIdx = ps.ast.nodes(typeIdx).firstChild
-    Do While fieldIdx <> -1
-        If ps.ast.nodes(fieldIdx).kindId = UXB_AST_KIND_TYPE_FIELD And UCase(Trim(ps.ast.nodes(fieldIdx).value)) = fieldName Then Exit Do
-        fieldIdx = ps.ast.nodes(fieldIdx).nextSibling
-    Loop
-    If fieldIdx < 0 Then Return 0
-    Dim boundsNode As Integer = ps.ast.nodes(fieldIdx).firstChild
-    Do While boundsNode <> -1
-        If ps.ast.nodes(boundsNode).kindId = UXB_AST_KIND_DIM_BOUNDS Then Exit Do
-        boundsNode = ps.ast.nodes(boundsNode).nextSibling
-    Loop
-    If boundsNode < 0 Then Return 0
-    Dim childCount As Integer = MIRChildCount(ps, callNode), dimCount As Integer = 0
-    Dim lowers(0 To 15) As Integer, extents(0 To 15) As Integer
-    Dim b As Integer = ps.ast.nodes(boundsNode).firstChild
-    Do While b <> -1
-        If ps.ast.nodes(b).kindId <> UXB_AST_KIND_RANGE_EXPR Or dimCount >= 16 Then Return 0
-        Dim lo As Integer = ps.ast.nodes(b).left, hi As Integer = ps.ast.nodes(b).right
-        If lo < 0 Or hi < 0 OrElse ps.ast.nodes(lo).kindId <> UXB_AST_KIND_NUMBER OrElse ps.ast.nodes(hi).kindId <> UXB_AST_KIND_NUMBER Then Return 0
-        lowers(dimCount) = CInt(Val(ps.ast.nodes(lo).value)): extents(dimCount) = CInt(Val(ps.ast.nodes(hi).value)) - lowers(dimCount) + 1
-        If extents(dimCount) <= 0 Then Return 0
-        dimCount += 1: b = ps.ast.nodes(b).nextSibling
-    Loop
-    If dimCount <> childCount Then Return 0
+    Dim fi As Integer = MIRInlineLayoutField(rootType, fieldName)
+    If fi < 0 OrElse gTypeLayoutFields(fi).dimCount <> MIRChildCount(ps, callNode) Then Return 0
     Dim flat As Integer = 0
-    For k As Integer = 0 To dimCount - 1
+    For k As Integer = 0 To gTypeLayoutFields(fi).dimCount-1
         Dim idxNode As Integer = MIRChildAt(ps, callNode, k)
         If idxNode < 0 OrElse ps.ast.nodes(idxNode).kindId <> UXB_AST_KIND_NUMBER Then Return 0
         Dim idxValue As Integer = CInt(Val(ps.ast.nodes(idxNode).value))
-        If idxValue < lowers(k) Or idxValue >= lowers(k) + extents(k) Then Return 0
-        Dim stride As Integer = 1
-        For j As Integer = k + 1 To dimCount - 1: stride *= extents(j): Next j
-        flat += (idxValue - lowers(k)) * stride
-    Next k
-    rootNameRaw = rootName: indexOut = LTrim(Str(flat))
+        With gTypeLayoutDims(gTypeLayoutFields(fi).firstDim+k)
+            If idxValue < .lowerBound OrElse idxValue > .upperBound Then Return 0
+            flat = flat * .extent + (idxValue - .lowerBound)
+        End With
+    Next
+    rootNameRaw = rootName
+    indexOut = LTrim(Str(flat + gTypeLayoutDims(gTypeLayoutFields(fi).firstDim).lowerBound))
     Return 1
 End Function
 
 Function MIRInlineFieldBounds(ByRef ps As ParseState, ByRef rootTypeRaw As String, ByRef fieldNameRaw As String, ByRef lowerOut As Integer, ByRef countOut As Integer) As Integer
     lowerOut = 0: countOut = 1
-    Dim wantType As String = UCase(Trim(rootTypeRaw))
-    If Left(wantType, 5) = "TYPE_" Then wantType = Mid(wantType, 6)
-    Dim wantField As String = UCase(Trim(fieldNameRaw))
-    Dim nestedFieldDot As Integer = InStr(wantField, ".")
-    If nestedFieldDot > 0 Then wantField = Left(wantField, nestedFieldDot - 1)
-    If wantType = "" Or wantField = "" Then Return 0
-    For typeIdx As Integer = 0 To ps.ast.count - 1
-        If ps.ast.nodes(typeIdx).kindId <> UXB_AST_KIND_TYPE_STMT Then Continue For
-        If UCase(Trim(ps.ast.nodes(typeIdx).value)) <> wantType Then Continue For
-        Dim fieldIdx As Integer = ps.ast.nodes(typeIdx).firstChild
-        Do While fieldIdx <> -1
-            If ps.ast.nodes(fieldIdx).kindId = UXB_AST_KIND_TYPE_FIELD And UCase(Trim(ps.ast.nodes(fieldIdx).value)) = wantField Then
-                Dim boundIdx As Integer = ps.ast.nodes(fieldIdx).firstChild
-                Do While boundIdx <> -1
-                    If ps.ast.nodes(boundIdx).kindId = UXB_AST_KIND_DIM_BOUNDS Then
-                        Dim rangeIdx As Integer = ps.ast.nodes(boundIdx).firstChild
-                        Dim dimSeen As Integer = 0, totalCount As Integer = 1
-                        Do While rangeIdx <> -1
-                            If ps.ast.nodes(rangeIdx).kindId <> UXB_AST_KIND_RANGE_EXPR Then Return 0
-                            Dim loNode As Integer = ps.ast.nodes(rangeIdx).left
-                            Dim hiNode As Integer = ps.ast.nodes(rangeIdx).right
-                            If loNode = -1 Or hiNode = -1 Then Return 0
-                            Dim loValue As Integer = CInt(Val(Trim(ps.ast.nodes(loNode).value)))
-                            Dim upperValue As Integer = CInt(Val(Trim(ps.ast.nodes(hiNode).value)))
-                            If dimSeen = 0 Then lowerOut = loValue
-                            Dim extentValue As Integer = upperValue - loValue + 1
-                            If extentValue <= 0 Then Return 0
-                            totalCount *= extentValue
-                            dimSeen += 1
-                            rangeIdx = ps.ast.nodes(rangeIdx).nextSibling
-                        Loop
-                        If dimSeen > 0 Then countOut = totalCount: Return 1
-                    End If
-                    boundIdx = ps.ast.nodes(boundIdx).nextSibling
-                Loop
-                Return 1
-            End If
-            fieldIdx = ps.ast.nodes(fieldIdx).nextSibling
-        Loop
-    Next typeIdx
-    Return 0
+    Dim fi As Integer = MIRInlineLayoutField(rootTypeRaw, fieldNameRaw)
+    If fi < 0 Then Return 0
+    lowerOut = gTypeLayoutDims(gTypeLayoutFields(fi).firstDim).lowerBound
+    For k As Integer = 0 To gTypeLayoutFields(fi).dimCount-1
+        countOut *= gTypeLayoutDims(gTypeLayoutFields(fi).firstDim+k).extent
+    Next
+    Return 1
 End Function
 
 Function MIRTryResolveInlineRefSource(ByRef ps As ParseState, ByRef refNameRaw As String, ByRef rootOut As String, ByRef fieldOut As String, ByRef elemTypeOut As String, ByRef offsetOut As Integer, ByRef sizeOut As Integer, ByRef lowerOut As Integer, ByRef countOut As Integer) As Integer

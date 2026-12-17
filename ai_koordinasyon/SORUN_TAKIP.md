@@ -12949,3 +12949,26 @@ Dört örnek tests/iterators/expected/array_parity.list içinde.
 İzlemeli Win64 DLL'inde on bir programın iki üreticisinde toplam 43
 yineleyici açıldı ve hepsi kapandı. Bu sayaç metin tahsislerini ölçmez.
 Kayıt içindeki diziler ve sınıf nesneleri bu testin kapsamı dışındadır.
+
+### KAPSAM-165 — Sabit dizi alanlarının alt sınırı (örnekler doğrulandı)
+
+MIR yerleşimi bulmak için ilk elemanın indisini sıfır kabul ediyordu.
+Alan konumu, boyutları ve sınırları artık mevcut TYPE yerleşim
+tablosundan okunuyor. Windows AST-x64, bildirilen dizi alanını yöntem
+çağrısından ayırıyor. ELF64 tek boyutlu sayısal alanı aynı yordamda
+DIM ile oluşturulan denetimli dizi üzerinden işliyor.
+
+inline_lower, inline_negative_lower ve inline_index_once örnekleri
+1 TO 2, -1 TO 0 ve 3 TO 4 aralıklarını sınar. Son örnekte indis
+işlevi bir yazma ve bir okuma için iki kez çağrılır. inline_bounds_negative
+alt sınırdan küçük yazmanın sonraki PRINT komutuna ulaşmasını engeller.
+R2 kayıt dönüşü dizinindeki 17 programın AST ve MIR sonuçları önceki
+sürümle aynı kaldı. Buna beklenen retler de dahildir.
+
+### KAPSAM-166 — Dizi elemanının dizi alanı (açık)
+
+inline_lower örneğinde b yerine DIM a(0 TO 1) AS Row247 tanımlanıp
+a(0).vals(1) = 17 yazıldığında AST ve MIR atama hedefini reddediyor.
+Tek kayıt üzerindeki b.vals(i) erişiminden ayrı sınanmalıdır. ELF64
+için yordamlar arasında kayıt taşıma ve kayıt türünde dizi elemanları
+da bu düzeltmenin dışında kalıyor.
