@@ -13,3 +13,12 @@ FLOW = {
     "until": ("DO\nLOOP UNTIL", "expression expected near EOL", "UNTIL"),
 }
 RETIRED = ("NXOR", "EQV", "EQA", "IFF")
+
+# A type name in an expression does not prove declaration or assignment semantics.
+TYPES = {}
+for name in "I8 I16 I64 U8 U16 U32 U64 F32 F64 BOOLEAN BYTE".split():
+    target = {"BYTE": "I8", "BOOLEAN": "BOOL"}.get(name, name)
+    TYPES[name] = (f'DIM x AS {name} = "bad"', f"assignment cannot convert TYPE_STRING to TYPE_{target}")
+TYPES["STRING"] = ("DIM x AS STRING = 1", "assignment cannot convert TYPE_I32 to TYPE_STRING")
+for name in ("TRUE", "FALSE", "NAN", "INF"):
+    TYPES[name] = (f"DIM {name} AS I32", f"DIM: '{name.lower()}' is a reserved uXBasic keyword")

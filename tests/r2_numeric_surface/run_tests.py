@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import importlib.util, json, sys
-from flow_cases import FLOW, RETIRED
+from flow_cases import FLOW, RETIRED, TYPES
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +18,7 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", *OPERATORS]
+    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -80,6 +80,10 @@ def main():
             negatives.append((source, "expression expected near EOL"))
     for name, (code, message, _) in FLOW.items():
         source = out / f"flow_{name}.uxb"
+        source.write_text(code + "\n", encoding="utf-8")
+        negatives.append((source, message))
+    for name, (code, message) in TYPES.items():
+        source = out / f"invalid_{name}.uxb"
         source.write_text(code + "\n", encoding="utf-8")
         negatives.append((source, message))
     for token in RETIRED:

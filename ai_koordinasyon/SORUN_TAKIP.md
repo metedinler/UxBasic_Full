@@ -13370,3 +13370,20 @@ NUMONLY:1 ve ALL ilkelerini denetliyor. `tests/r2_sqr` ek paketi F64
 değişkeni, sonsuz değerler ve eksi sıfırın yazdırılmasını sınar.
 
 Wine altında Windows x64 derlemesiyle yüzey 984/984, DATA 54/54 ve ek SQR 6/6 geçti.
+
+#### Full 2026-12-17 — Sayısal AST/MIR, S-437 ve 16 R2 satırı
+
+Windows x64 derlemesinde numeric_ir.bas testi 218 AST türü ve 763 MIR
+kodu için geçti. AST'de düğüm ve işleç kimlikleri, MIR'da opcodeId zaten
+vardı. AST skaler işlev seçimini, servis adlarını ve MIR yerleşik çağrı
+çözümünü sayısal kimliklere taşıdık. 37 yeni negatif anahtar yalnızca
+ad araması içindir. Derleyici bunları MIR komutu olarak kaydetmez.
+`tools/audit_numeric_ir.py` denetimi src içinde doğrudan metinle karar
+veren eşleşme bulmadı. 609 eşleşme test dosyalarında. Bu tarama görev
+ve kitaplık çağrılarındaki tüm ad karşılaştırmalarını kapsamıyor.
+
+S-437 için LOG(0) artık -INF, LOG(-1) ve LOG(NAN) ise NAN veriyor.
+Altı motorda Wine, Node ve Win64 araçlarıyla 1086/1086 denetim geçti
+(102 olumlu ve 984 olumsuz). DATA 54/54 geçti. 117 satırda örnekler,
+5 satırda kaldırma tanısı doğrulandı. 368 satır eşlenmedi.
+S-807 açık. CPLEN(s) ile iç döngünün CPLEN(s, ofset) sözleşmesi farklı.

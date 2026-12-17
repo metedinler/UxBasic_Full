@@ -67,3 +67,7 @@ python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh \
   --suite tests/r2_sqr --out build/r2-sqr --exact-lines \
   --engines AST MIR AST-x64 MIR-x64 JS WASM ELF64
 ```
+
+`types.uxb` bildirim ve çıktı örneklerini içerir. `flow_cases.py` içindeki
+TYPES, her tür için geçersiz atamayı ve dört sabitin değişken adı olarak
+reddini denetler. LOG için alan sınırları da edges programında sınanır.

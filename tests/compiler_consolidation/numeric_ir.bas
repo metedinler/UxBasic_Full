@@ -224,4 +224,11 @@ If UXBShortCircuitId(UXB_OPID_AND) <> UXB_OPID_INVALID Then End 95
 If UXBShortCircuitId(UXB_OPID_OR) <> UXB_OPID_INVALID Then End 96
 If UXBShortCircuitId(UXB_OP_LEGACY_SYMBOL_7C3E) <> UXB_OPID_INVALID Then End 97
 
+' Lookup-only spellings must never become registered MIR instructions.
+#define UXB_KEY(symbol, number, spelling) If UXBExactOpcodeId(spelling) <> symbol OrElse UXBOpcodeIdFromName(spelling) <> UXB_OPID_INVALID Then End 112
+#include "src/mir/op_legacy_keys.bi"
+#undef UXB_KEY
+If UXBExactOpcodeId("SQR$") <> UXB_OPID_INVALID Then End 113
+If UXBExactOpcodeId("LEFT$") = UXBExactOpcodeId("LEFT") Then End 114
+
 Print "PASS numeric IR"
