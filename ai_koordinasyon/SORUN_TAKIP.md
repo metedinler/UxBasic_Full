@@ -13948,3 +13948,29 @@ kanıt birleştirme kontrolü reddetti.
 IS, ISANY, PTR, PTR TO T, OBJECT ve DECLARE eklendi. Altı motorun
 her birinde 349 örnek ve 14 kaldırılmış öğenin reddi doğrulandı.
 127 satır açık. Linux ELF64 ve KAPSAM-174 beklemede.
+
+### R2 — S-548 ve S-549, FILE_HANDLE
+
+17 Aralık kılavuzundaki aritmetik yasağı uygulandı. Eski F8 örneğinde
+`g = 5` sonrasında `g + 1` sonucu 6 bekleniyordu. Geçerli örnek artık
+kanal numarası 5'i okuyor. Toplama ayrı bir ret örneğinde sınanıyor.
+Ortak anlamsal geçiş, kanalları I32 işlemlerine çevirmeden önce sayısal
+AST düğüm ve işlem kodlarını denetliyor. I32 depolama biçimi korundu.
+
+Altı motorda dört olumlu örnek, dokuz aritmetik reddi ve bir geçersiz
+OPEN hedefi doğrulandı. Yazılan dosyanın baytları da karşılaştırıldı.
+Ana pakette 852 çalıştırma ve 2.880 ret denetimi geçti. Ayrı kanal
+regresyonunda 12 programın 72 çalıştırması geçti.
+
+### R2 — SADD ve VARPTR açık hedef farkı
+
+`tests/sadd_model` içindeki beş sadd örneği ve `tests/memory_model`
+içindeki dört scalar/array varptr örneği AST, MIR, AST-x64 ve MIR-x64
+üzerinde 36/36 geçti. JS ve WASM bu dokuz programın her birini
+`NATIVE_ONLY_UNSUPPORTED_ON_JS` veya `NATIVE_ONLY_UNSUPPORTED_ON_WASM`
+ile reddetti. Bu 18 ret olumlu çalışma sayılmadı. Programlarda bellek
+okuma ve yazma da bulunduğu için tanı tek başına hangi işlemin
+engellendiğini göstermiyor. İki madde de açık.
+
+R2 matrisinde motor başına 350 örnek ve 14 kaldırma reddi doğrulandı.
+126 satır açık. Linux ELF64 ve KAPSAM-174 beklemede.

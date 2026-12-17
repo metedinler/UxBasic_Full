@@ -314,3 +314,15 @@ NONE ile temizlenir.
 Çapraz derlemede `UXB_TEST_LINK_RUNTIME=1` her çıktı ağacında DLL'lerin
 birer salt okunur kopyasını oluşturur. Program dizinleri bu kopyaları
 sabit bağlantıyla paylaşır. Varsayılan davranış ayrı kopyalardır.
+
+### FILE_HANDLE
+
+17 Aralık R2 kılavuzuna göre kanal numarası bir tamsayıda saklanabilse de
+`FILE_HANDLE` üzerinde aritmetik yapılamaz. Eski F8 örneğindeki `g + 1`
+ifadesi negatif teste taşındı. Atanan kanalın değeri doğrudan okunur.
+Dört program kanal seçimini, yeniden kullanımı, dosyaya yazmayı ve geri
+okumayı sınar. `fh_rw.txt` baytları da karşılaştırılır. Windows için CRLF,
+Node için çalıştığı sistemin satır sonu beklenir.
+
+Dokuz aritmetik örneği `UXB_FILE_HANDLE_ARITHMETIC` tanısını, dizi elemanını
+`OPEN` hedefi yapan örnek ise `UXB_FILE_HANDLE_TARGET` tanısını gerektirir.

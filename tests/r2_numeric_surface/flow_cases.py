@@ -401,3 +401,17 @@ REJECTIONS.update({
 
 SYNTAX["DECLARE"] = ("declare_fonksiyon_ileri", "declare_ileri_cagri", "declare_karsilikli_ozyineleme",
                      "declare_ad_alani", "neg_declare_arite_uyusmazligi", "neg_declare_imza_uyusmazligi")
+
+HANDLE_NEGATIVES = {
+    "add": "PRINT g + 1", "right": "PRINT 5 - g", "negate": "PRINT -g",
+    "multiply": "PRINT g * 2", "divide": "PRINT g / 2", "mod": "PRINT g MOD 2",
+    "assign": "g += 1", "increment": "INC g", "decrement": "DEC g",
+}
+for key, statement in HANDLE_NEGATIVES.items():
+    REJECTIONS["handle_" + key] = ("DIM g AS FILE_HANDLE\ng = 5\n" + statement,
+                                  "UXB_FILE_HANDLE_ARITHMETIC")
+REJECTIONS["handle_index"] = ('DIM h(3) AS FILE_HANDLE\nOPEN "bad.txt" FOR OUTPUT AS h(2)',
+                              "UXB_FILE_HANDLE_TARGET")
+SYNTAX["FILE_HANDLE"] = ("fh_okuma_geri", "fh_tasarim_ornegi", "fh_tip_adi_her_motor",
+                         "fh_freefile_siralama", "handle_index",
+                         *("handle_" + key for key in HANDLE_NEGATIVES))

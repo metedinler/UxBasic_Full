@@ -24,6 +24,8 @@ def file_oracle(stem, engine):
         return "records.bin", bytes.fromhex("e8030000d007")
     # Cross-compiled PE programs run under Wine. Node uses its host newline.
     newline = os.linesep if engine in ("JS", "WASM", "ELF64") else "\r\n"
+    if stem == "fh_okuma_geri":
+        return "fh_rw.txt", f"bir{newline}iki{newline}".encode("ascii")
     return "uxb_roundtrip.txt", f"39{newline}FILE{newline}".encode("ascii")
 
 
@@ -75,6 +77,12 @@ def main():
             (positive / (stem + ".uxb")).write_bytes((check_root / (stem + ".uxb")).read_bytes())
             oracle = oracles[stem]["output"].rstrip("\n") + "\n"
             (positive / "expected" / (stem + ".txt")).write_text(oracle, encoding="utf-8")
+    handles = fixture_root.parent / "dosya_tutamaci"
+    for stem in ("fh_okuma_geri", "fh_tasarim_ornegi", "fh_tip_adi_her_motor", "fh_freefile_siralama"):
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes((handles / (stem + ".uxb")).read_bytes())
+        expected = handles / "expected" / (stem + ".txt")
+        (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
     ref_root = fixture_root.parent / "r2_ref_views"
     for case in ("refs", "local", "narrow", "copy"):
         stem = "ref_" + case
@@ -101,7 +109,7 @@ def main():
             stem = Path(case["source"]).stem
             engine = case["engine"]
             ok = case["passed"]
-            if stem in ("channel", "binary_seek", "random_records"):
+            if stem in ("channel", "binary_seek", "random_records", "fh_okuma_geri"):
                 name, expected = file_oracle(stem, engine)
                 target = parity / stem / engine / name
                 actual = target.read_bytes() if target.is_file() else None
