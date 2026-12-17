@@ -13000,3 +13000,16 @@ Win64 MIR dört sıfır döndürdü. ELF64 MIR_STORE_LOCAL aktarımını
 reddetti. JS beklenen çıktıyı üretmedi. WASM INLINE_FIELD_MISSING
 bildirdi. Bu örnek ortak başarı listesine alınmadı. Hedeflerde döngü
 değişkenine kayıt aktarılırken iç dizi hücreleri de taşınmalı.
+
+### KAPSAM-167 çözümü — tek boyutlu sayısal dizi alanlarının kopyası
+
+ELF64, Win64 MIR, JS ve WASM döngü değişkeninin dizi hücrelerini
+kaydın yerleşiminden dolduruyor. WASM anahtarları harf büyüklüğünden
+bağımsızdır. Henüz yazılmamış hücreler sıfır olarak okunur.
+
+record_array_each ve record_array_copy AST, MIR, ELF64, JS, WASM ve
+Wine altında Win64 AST ile Win64 MIR yollarında geçti. İkinci örnek
+3 TO 4 aralığında değişken indisle okuma ve yazmayı, her turda eski
+değerlerin silinmesini ve kaynak dizinin korunmasını denetler.
+Doğrulama I32 alanları içindir. Bu sonuç 64 bit tamsayıların web
+hedeflerindeki kesinliği veya yönetilen alanlar için genellenmemelidir.
