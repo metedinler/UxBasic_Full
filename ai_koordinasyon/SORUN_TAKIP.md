@@ -7238,12 +7238,14 @@ Skaler `BYREF` parametre derlemede reddedilir ("WASM backend does not support BY
 **Düzeltme:** yok. Kabul ölçütü: kayıttaki program AST, MIR, x64 ve JS'te (WASM destekliyorsa onda da) hedef davranışı verir; bu program yeni bir model testi olarak eklenir. Testi geçecek biçimde değiştirmek ya da beklentiyi gevşetmek çözüm sayılmaz.
 
 ## S-428 — [G-WASM-14] 8 baytlık (`Q`) bellek erişimi (`PEEKQ`/`POKEQ`) derlemede reddedilir ("WASM MEMORY_STORE: 8-byte (Q) access is not … (WASM)
-**Bulundu:** 2026-10-12 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `ACIK` · **Tür:** AÇIK (öncelik 4/6) · **Etkilenen:** WASM · **Kılavuz kaydı:** G-WASM-14 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
+**Bulundu:** 2026-10-12 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `KAPANDI` · **Tür:** Düzeltildi · **Etkilenen:** WASM · **Kılavuz kaydı:** G-WASM-14 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
 8 baytlık (`Q`) bellek erişimi (`PEEKQ`/`POKEQ`) derlemede reddedilir ("WASM MEMORY_STORE: 8-byte (Q) access is not supported (linear-memory helpers are i32-only)"); WASM 64 bit yükleme ve saklama yapabildiğinden eklenebilir
-**Geçici çözüm (kılavuzda önerilen, sorunu ÇÖZMEZ):** 32 bitlik (`D`) erişim kullanın
-**Hedef:** Özellik tasarıma uygun çalışır; çalışması öngörülmüyorsa nedenini doğru söyleyen bir ret iletisi verilir.
-**Kök neden:** araştırılmadı; gözlem kılavuz yazımı sırasında yapıldı. En küçük yeniden üretim, Kılavuz V2'nin ilgili bölümündeki örnek ve Ek G satırıdır (`docs/tasarim/uXBasic_Hedeflenen_Sistem_ve_Kullanma_Kilavuzu_V2_TR.md`).
-**Düzeltme:** yok. Kabul ölçütü: kayıttaki program AST, MIR, x64 ve JS'te (WASM destekliyorsa onda da) hedef davranışı verir; bu program yeni bir model testi olarak eklenir. Testi geçecek biçimde değiştirmek ya da beklentiyi gevşetmek çözüm sayılmaz.
+**R2 doğrulaması** — WASM artık sanal bellekte Q okuma, yazma ve doldurmada
+`i64` kullanıyor. Blok kopyalama uzunluğu bayta çevrilerek kontrol ediliyor.
+`tests/r2_numeric_surface/virtual_q.uxb` son 8 baytı, ikinci kopyayı,
+en düşük baytı ve yeniden başlatmayı sınar. 4294967297 ve ayrıca
+81985529216486895 (0x0123456789ABCDEF) altı motorda aynı sonucu verdi.
+WASM için 1 MiB sınırı ve NATIVE reddi sürüyor.
 
 ## S-429 — [G-WASM-15] `PTR` tipine dönüşüm (`PTR(100)`) "WASM CAST target type is not supported by the i32 model: PTR" ile; `I64(x)`, … (WASM)
 **Bulundu:** 2026-10-12 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `ACIK` · **Tür:** AÇIK (öncelik 4/6) · **Etkilenen:** WASM · **Kılavuz kaydı:** G-WASM-15 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
@@ -9455,7 +9457,7 @@ motor beklentisi korunur; native başarısızlık destek diye sayılmaz.
 
 ## S-631 — Legacy AST-x64 VIRTUAL deyimi eksik
 
-**Bulundu:** 2026-10-20, Codex · **Durum:** `ACIK-DENETIM-KANITI`.
+**Bulundu:** 2026-10-20, Codex · **Durum:** `KISMI`.
 
 S-023 güncel BASIC→WASM kontrolü sırasında `VIRTUAL 64K, 0` legacy
 `--x64-mode AST` yolunda `unsupported AST node kind=VIRTUAL_STMT` ile reddedildi.
@@ -9467,6 +9469,13 @@ Beklenti azaltılmadı: iki raporda da 4/5; AST/MIR/MIR-x64/WASM gerçek çıkt�
 Hedef: gerçek boyut, sınır, sıfırlama ve yeniden başlatma semantiğini legacy
 emitter'a taşımak; dummy/no-op kabul edilmeyecek. Numara sırasını bozmaz.
 
+
+**R2 ilerlemesi** — AST-x64 artık `VIRTUAL` düğümünü sayısal kimlikle
+yönlendiriyor. Bildirilen boyut okuma ve yazma sınırını belirliyor.
+`VIRTUAL 64K, 64K` sonrasında ikinci bölgenin sonuna erişim ve
+`VIRTUAL 64K` ile sıfırlama doğrulandı. JavaScript de yeni bir bayt
+dizisi oluşturuyor. AST-x64 ve JS için 1 MiB üzeri ve disk destekli
+genişleme açık. Sınır aşımında hata bildirimlerinin eşitliği ayrıca izlenmeli.
 
 ## S-632 — INCLUDE makro tablosu çağıran dosyadan kopuyor
 

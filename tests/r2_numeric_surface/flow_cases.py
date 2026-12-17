@@ -346,3 +346,19 @@ for extension, rejected in (
     (".AST.JSON", "sample.ast.json"), (".MIR.JSON", "sample.mir.json"),
 ):
     SYNTAX[extension] = ("sample_bas", "sample_uxb", "reject_" + rejected)
+
+# Last aligned address, multi-element fill/copy, little endian byte and reset.
+for suffix in ("B", "W", "D", "Q", ""):
+    sample = "virtual_" + (suffix.lower() or "byte")
+    for operation in (("PEEK", "POKE", "MEMFILL", "MEMCOPY") if suffix else ("PEEK", "POKE")):
+        name = operation + suffix
+        reject = "invalid_" + name
+        SYNTAX[name] = (sample, reject)
+        if operation == "PEEK":
+            REJECTIONS[reject] = (f"PRINT {name}(VIRTUAL, )", "expression expected")
+        else:
+            REJECTIONS[reject] = (f"{name} VIRTUAL, 64", f"{name}: missing comma")
+SYNTAX["PEEKS"] = ("virtual_string", "invalid_PEEKS")
+SYNTAX["POKES"] = ("virtual_string", "invalid_POKES")
+REJECTIONS["invalid_PEEKS"] = ("PRINT PEEKS(VIRTUAL, )", "expression expected")
+REJECTIONS["invalid_POKES"] = ("POKES VIRTUAL, 64", "POKES: expects address,text[,length]")

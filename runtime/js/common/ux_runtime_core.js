@@ -1069,9 +1069,9 @@ function uxbGraphemeCount(value) {
     },
     fill(mode, dst, value, count, width) {
       this._mode(mode); const w = Number(width); const n = Number(count); const total = n * w;
-      if (this._isRef(dst)) { const b = new Uint8Array(total); const dv = new DataView(b.buffer); for (let i = 0; i < n; i++) { const p = i * w; if (w === 1) b[p] = Number(value) & 255; else if (w === 2) dv.setUint16(p, Number(value) & 65535, true); else if (w === 4) dv.setUint32(p, Number(value) >>> 0, true); else return fail("UXB_MEMORY_WIDTH", `unsupported memory fill width: ${width}`); } return this._writeArrayBytes(dst, b); }
+      if (this._isRef(dst)) { const b = new Uint8Array(total); const dv = new DataView(b.buffer); for (let i = 0; i < n; i++) { const p = i * w; if (w === 1) b[p] = Number(value) & 255; else if (w === 2) dv.setUint16(p, Number(value) & 65535, true); else if (w === 4) dv.setUint32(p, Number(value) >>> 0, true); else if (w === 8) dv.setBigUint64(p, BigInt(value), true); else return fail("UXB_MEMORY_WIDTH", `unsupported memory fill width: ${width}`); } return this._writeArrayBytes(dst, b); }
       const d = this._range(dst, total); const dv = new DataView(this.bytes.buffer); const v = Number(value);
-      for (let i = 0; i < n; i++) { const p = d + i * w; if (w === 1) this.bytes[p] = v & 255; else if (w === 2) dv.setUint16(p, v & 65535, true); else if (w === 4) dv.setUint32(p, v >>> 0, true); else return fail("UXB_MEMORY_WIDTH", `unsupported memory fill width: ${width}`); }
+      for (let i = 0; i < n; i++) { const p = d + i * w; if (w === 1) this.bytes[p] = v & 255; else if (w === 2) dv.setUint16(p, v & 65535, true); else if (w === 4) dv.setUint32(p, v >>> 0, true); else if (w === 8) dv.setBigUint64(p, BigInt(value), true); else return fail("UXB_MEMORY_WIDTH", `unsupported memory fill width: ${width}`); }
       return n;
     },
     readSequence(mode, addr, length) {
@@ -1541,6 +1541,13 @@ function uxbGraphemeCount(value) {
     arrayLBound: (...args) => uxb.data.arrayLBound(...args),
     arrayUBound: (...args) => uxb.data.arrayUBound(...args),
     memoryRefArray: (...args) => uxb.data.memoryRefArray(...args),
+    memoryInit: size => {
+      if (!Number.isInteger(size) || size < 65536 || size > 1048576)
+        return fail("UXB_MEMORY_SIZE", "invalid VIRTUAL size");
+      uxb.memory.bytes = new Uint8Array(size);
+      uxb.memory.size = size;
+      return 1;
+    },
     memoryLoad: (...args) => uxb.memory.load(...args),
     memoryStore: (...args) => uxb.memory.store(...args),
     memoryCopy: (...args) => uxb.memory.copy(...args),

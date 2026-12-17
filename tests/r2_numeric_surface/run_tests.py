@@ -43,6 +43,7 @@ def main():
                  "rational", "rational_sign", "timer", "randomize", "rng_sequence", "rng_reseed", "rng_high",
                  "def_defaults", "def_ranges", "def_original", "def_override", "cursor", "unicode_cursor",
                  "choice_expr", "pipe_expr", "pipe_order", *OPERATORS]
+    positives.extend(("virtual_b", "virtual_w", "virtual_d", "virtual_q", "virtual_byte", "virtual_string"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
