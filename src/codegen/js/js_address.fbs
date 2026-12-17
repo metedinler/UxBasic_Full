@@ -1,6 +1,40 @@
 #include once "../../backend/common/web_address.fbs"
 
-Private Function UXBJsAddress(ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress) As String
+Private Function UXBJsBulkIndex(ByRef info As UXBWebAddress, ByRef valueName As String, ByRef key As String) As String
+    Dim widthText As String = LTrim(Str(info.elementSize))
+    Dim s As String = "        const " & key & " = (Number(" & UXBJsOperand(valueName) & ") - " & LTrim(Str(info.firstByte)) & ") / " & widthText & ";" & Chr(10)
+    s &= "        if (!Number.isInteger(" & key & ") || " & key & " < 0 || count > " & LTrim(Str(info.byteCount \ info.elementSize)) & " - " & key & ") throw new RangeError('UXB_ADDRESS_RANGE');" & Chr(10)
+    Return s
+End Function
+
+Private Function UXBJsBulk(ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress, ByRef dst As UXBWebAddress) As String
+    Dim copying As Integer = (info.operation = UXB_OPID_MIR_MEMORY_COPY)
+    Dim s As String = "      { const count = Number(" & UXBJsOperand(ins.operands(3)) & ");" & Chr(10)
+    s &= "        if (!Number.isSafeInteger(count) || count < 0) throw new RangeError('UXB_ADDRESS_RANGE');" & Chr(10)
+    s &= UXBJsBulkIndex(dst, ins.operands(IIf(copying, 2, 1)), "toIndex")
+    Dim v As String
+    If copying Then
+        s &= UXBJsBulkIndex(info, ins.operands(1), "fromIndex")
+        v = UXBJsOperand(info.symbol)
+        If info.arrayFlag Then v = "ux.arrayLoad(" & v & ", fromIndex + i + " & LTrim(Str(info.lowIndex)) & ")"
+    Else
+        Dim narrow As String = IIf(Left(dst.valueType, 1) = "U", "asUintN", "asIntN")
+        s &= "        const fill = Number(BigInt." & narrow & "(" & LTrim(Str(dst.elementSize * 8)) & ", ux.big(" & UXBJsOperand(ins.operands(2)) & ")));" & Chr(10)
+        v = "fill"
+    End If
+    Dim reverse As String = "false"
+    If copying AndAlso info.symbol = dst.symbol Then reverse = "toIndex > fromIndex"
+    s &= "        for (let k=0; k<count; ++k) { const i = (" & reverse & ") ? count-1-k : k;" & Chr(10)
+    If dst.arrayFlag Then
+        s &= "          ux.arrayStore(" & UXBJsOperand(dst.symbol) & ", toIndex + i + " & LTrim(Str(dst.lowIndex)) & ", " & v & ");"
+    Else
+        s &= "          " & UXBJsAssignTarget(dst.symbol) & " = " & v & ";"
+    End If
+    Return s & " } }" & Chr(10)
+End Function
+
+Private Function UXBJsAddress(ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress, ByRef dst As UXBWebAddress) As String
+    If info.operation = UXB_OPID_MIR_MEMORY_COPY OrElse info.operation = UXB_OPID_MIR_MEMORY_FILL Then Return UXBJsBulk(ins, info, dst)
     If info.textKey Then
         Dim expr As String = LTrim(Str(info.textKey)) & ", " & UXBJsOperand(ins.operands(1))
         If info.operation = UXB_OPID_MIR_CALL Then
@@ -12,15 +46,35 @@ Private Function UXBJsAddress(ByRef ins As MIRIRInstruction, ByRef info As UXBWe
     End If
     Dim origin As String = LTrim(Str(info.firstByte))
     If info.operation = UXB_OPID_MIR_VARPTR Then Return "      " & UXBJsAssignTarget(ins.result) & " = " & origin & ";" & Chr(10)
+    Dim bytes As String = LTrim(Str(info.elementSize))
     Dim s As String = "      { const delta = Number(" & UXBJsOperand(ins.operands(1)) & ") - " & origin & ";" & Chr(10)
-    s &= "        if (!Number.isInteger(delta) || delta < 0 || delta >= " & LTrim(Str(info.byteCount)) & " || (delta & 3)) throw new RangeError('UXB_ADDRESS_RANGE');" & Chr(10)
+    s &= "        if (!Number.isInteger(delta) || delta < 0 || delta >= " & LTrim(Str(info.byteCount)) & " || (delta % " & bytes & ")) throw new RangeError('UXB_ADDRESS_RANGE');" & Chr(10)
     Dim slot As String = UXBJsOperand(info.symbol)
-    Dim idx As String = LTrim(Str(info.lowIndex)) & " + delta / 4"
+    Dim idx As String = LTrim(Str(info.lowIndex)) & " + delta / " & bytes
+    Dim bits As String = LTrim(Str(info.elementSize * 8))
     If info.operation = UXB_OPID_MIR_MEMORY_LOAD Then
         If info.arrayFlag Then slot = "ux.arrayLoad(" & slot & ", " & idx & ")"
-        s &= "        " & UXBJsAssignTarget(ins.result) & " = Number(" & slot & ") >>> 0;"
+        Dim rawBits As String
+        Select Case info.valueType
+        Case "F32": rawBits = "new Uint32Array(new Float32Array([" & slot & "]).buffer)[0]"
+        Case "F64": rawBits = "new BigUint64Array(new Float64Array([" & slot & "]).buffer)[0]"
+        Case "I64", "U64": rawBits = "BigInt.asUintN(64, ux.big(" & slot & "))"
+        Case "I8", "U8": rawBits = "(Number(" & slot & ") & 255)"
+        Case "I16", "U16": rawBits = "(Number(" & slot & ") & 65535)"
+        Case Else: rawBits = "(Number(" & slot & ") >>> 0)"
+        End Select
+        s &= "        " & UXBJsAssignTarget(ins.result) & " = " & rawBits & ";"
     Else
-        Dim v As String = "(Number(" & UXBJsOperand(ins.operands(2)) & IIf(info.unsignedFlag, ") >>> 0)", ") | 0)")
+        Dim sourceValue As String = UXBJsOperand(ins.operands(2))
+        Dim v As String
+        Select Case info.valueType
+        Case "F32": v = "new Float32Array(new Uint32Array([Number(" & sourceValue & ")]).buffer)[0]"
+        Case "F64": v = "new Float64Array(new BigUint64Array([ux.big(" & sourceValue & ")]).buffer)[0]"
+        Case Else
+            Dim narrow As String = IIf(Left(info.valueType, 1) = "U", "asUintN", "asIntN")
+            v = "BigInt." & narrow & "(" & bits & ", ux.big(" & sourceValue & "))"
+            If info.elementSize < 8 Then v = "Number(" & v & ")"
+        End Select
         If info.arrayFlag Then
             s &= "        ux.arrayStore(" & slot & ", " & idx & ", " & v & ");"
         Else

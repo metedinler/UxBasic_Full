@@ -35,12 +35,12 @@ def main():
             raise ValueError(f"Missing or duplicate results in {name}")
         return report, stage["exitCode"] == 0 and all(c["passed"] for c in cases)
 
-    native, native_ok = execute("native", root, ["peekq_unsigned"], NATIVE)
+    native, native_ok = execute("native", root, ["peekq_unsigned"], (*NATIVE, *WEB))
     virtual, virtual_ok = execute("virtual", root / "virtual",
                                   ["max_b", "max_w", "max_d", "max_q"], (*NATIVE, *WEB))
     diagnostics = []
     for target, command in [*WEB.items(), ("semantic", "sem")]:
-        source = "negative_invalid.uxb" if command == "sem" else "peekq_unsigned.uxb"
+        source = "negative_invalid.uxb" if command == "sem" else "negative_raw.uxb"
         extra = ["--emit-wasm"] if target == "WASM" else []
         stage = six.run([compiler, command, root / source, "--out-root", out / target, *extra], ROOT, 30)
         output = stage["stdout"] + stage["stderr"]
@@ -54,7 +54,7 @@ def main():
             ) == ("NATIVE_ONLY_UNSUPPORTED_ON_" + target, target, "NATIVE")
         diagnostics.append({"target": target, "passed": ok, "stage": stage})
     rejected = sum(d["passed"] for d in diagnostics)
-    print(f"Virtual execution {virtual['passed']}/24, native execution {native['passed']}/4, "
+    print(f"Virtual execution {virtual['passed']}/24, address execution {native['passed']}/6, "
           f"expected rejections {rejected}/3")
     (out / "results.json").write_text(json.dumps({
         "virtual": virtual, "native": native, "diagnostics": diagnostics,

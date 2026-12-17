@@ -23,9 +23,14 @@ geçmez.
 
 ## JS ve WASM
 
-`MAIN` içinde kaynağı izlenebilen I32 ve U32 modül değişkenleri ile
-sabit sınırlı tek boyutlu diziler için dört baytlık okuma ve yazma
-desteklenir. Adresler modüle göredir. Bellek işlemleri asıl değişkene
+`MAIN` içinde kaynağı belirlenebilen modül değişkenleri ve sabit sınırlı
+tek boyutlu diziler için I8/U8, I16/U16, I32/U32, I64/U64, F32 ve F64
+okuma ve yazma genişliği öğeyle aynı olmalıdır. `lane_*` testleri bit
+desenini, adres adımını ve komşu öğenin korunmasını sınar. İşaretçi
+değişkeninin adresi karşılaştırılabilir. `MEMCOPY` ve `MEMFILL` bir,
+iki veya dört baytlık tamsayı öğeleri destekler. Kopyada kaynak ve hedef
+türü eşleşmelidir. `copy_*` testleri örtüşen aralıkları da kapsar.
+Adresler modüle göredir. Bellek işlemleri asıl değişkene
 veya diziye erişir. `direct` her iki yönde değişiklik görünürlüğünü,
 `rebind` aynı blokta işaretçinin başka bir değişkene bağlanmasını ve
 `unsigned` eksi birin işaretsiz dört bayt olarak okunmasını sınar.
@@ -44,7 +49,7 @@ denetimler yalnızca JS ve WASM için geçerlidir.
 JS ve WASM metin okumalarında aynı UTF-8 tamponunu kullanır. İlk
 sıfır baytı dahil okuma geçerlidir. Sınır testinde metnin öncesi ve
 sonlandırıcıdan sonrası reddedilir. Web hedeflerinde metin adresine
-yazma desteklenmez. Betik 16 sayısal ve 8 metin denetimi çalıştırır.
+yazma desteklenmez. Betik 16 sayısal adres, 8 metin, 20 genişlik ve 10 blok denetimi çalıştırır.
 
 `tests/sadd_model` örnekleri boş metni, sabiti, metin değişkenini,
 sıfır baytına kadar taramayı, iki ve dört baytlık okumaları, adres

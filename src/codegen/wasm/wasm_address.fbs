@@ -2,7 +2,80 @@
 #include once "wasm_address.bi"
 #include once "../../backend/common/web_address.fbs"
 
-Private Function UXBWasmAddress(ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress) As String
+Private Function UXBWasmAddressTrap() As String
+    Dim nl As String = Chr(10), s As String
+    s &= "      if" & nl & "        i32.const " & LTrim(Str(UXB_WASM_ADDRESS_RANGE)) & nl
+    For k As Integer = 1 To 4
+        s &= "        i32.const 0" & nl
+    Next k
+    s &= "        call $uxb_host_call4" & nl & "        drop" & nl & "        unreachable" & nl & "      end" & nl
+    Return s
+End Function
+
+Private Function UXBWasmBulkIndex(ByRef info As UXBWebAddress, ByRef valueName As String, ByRef key As String) As String
+    Dim nl As String = Chr(10)
+    Dim s As String = UXBWasmTypedValue(valueName, "I32")
+    s &= "      i32.const " & LTrim(Str(info.firstByte)) & nl & "      i32.sub" & nl & "      local.tee " & key & nl
+    s &= "      i32.const " & LTrim(Str(info.elementSize - 1)) & nl & "      i32.and" & nl
+    s &= "      local.get " & key & nl & "      i32.const " & LTrim(Str(info.byteCount)) & nl & "      i32.gt_u" & nl & "      i32.or" & nl
+    s &= "      local.get " & key & nl & "      i32.const " & LTrim(Str(info.elementSize)) & nl & "      i32.div_u" & nl & "      local.set " & key & nl
+    s &= "      local.get $bulk.n" & nl & "      i32.const " & LTrim(Str(info.byteCount \ info.elementSize)) & nl
+    s &= "      local.get " & key & nl & "      i32.sub" & nl & "      i32.gt_u" & nl & "      i32.or" & nl
+    Return s & UXBWasmAddressTrap()
+End Function
+
+Private Function UXBWasmBulkArray(ByRef info As UXBWebAddress, ByRef key As String, ByVal reading As Integer) As String
+    Dim nl As String = Chr(10)
+    Dim s As String = "      i32.const " & IIf(reading, "81", "82") & nl & UXBWasmTypedValue(info.symbol, "I32")
+    s &= "      local.get " & key & nl & "      local.get $bulk.i" & nl & "      i32.add" & nl
+    s &= "      i32.const " & LTrim(Str(info.lowIndex)) & nl & "      i32.add" & nl
+    s &= IIf(reading, "      i32.const 0", "      local.get $bulk.v") & nl
+    s &= "      i32.const 0" & nl & "      call $uxb_host_call4" & nl
+    If reading = 0 Then s &= "      drop" & nl
+    Return s
+End Function
+
+Private Function UXBWasmBulk(ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress, ByRef dst As UXBWebAddress) As String
+    Dim copying As Integer = (info.operation = UXB_OPID_MIR_MEMORY_COPY)
+    Dim nl As String = Chr(10)
+    Dim s As String = UXBWasmTypedValue(ins.operands(3), "I64")
+    s &= "      i64.const 1073741823" & nl & "      i64.gt_u" & nl & UXBWasmAddressTrap()
+    s &= UXBWasmTypedValue(ins.operands(3), "I32") & "      local.set $bulk.n" & nl
+    s &= UXBWasmBulkIndex(dst, ins.operands(IIf(copying, 2, 1)), "$bulk.dst")
+    If copying Then
+        s &= UXBWasmBulkIndex(info, ins.operands(1), "$bulk.src")
+    Else
+        s &= UXBWasmTypedValue(ins.operands(2), dst.valueType) & "      local.set $bulk.v" & nl
+    End If
+    s &= "      i32.const 0" & nl & "      local.set $bulk.k" & nl
+    s &= "      block $bulk.done" & nl & "      loop $bulk.next" & nl
+    s &= "      local.get $bulk.k" & nl & "      local.get $bulk.n" & nl & "      i32.ge_u" & nl & "      br_if $bulk.done" & nl
+    If copying AndAlso info.symbol = dst.symbol Then
+        s &= "      local.get $bulk.n" & nl & "      i32.const 1" & nl & "      i32.sub" & nl & "      local.get $bulk.k" & nl & "      i32.sub" & nl
+        s &= "      local.get $bulk.k" & nl & "      local.get $bulk.dst" & nl & "      local.get $bulk.src" & nl & "      i32.gt_u" & nl & "      select" & nl
+    Else
+        s &= "      local.get $bulk.k" & nl
+    End If
+    s &= "      local.set $bulk.i" & nl
+    If copying Then
+        If info.arrayFlag Then
+            s &= UXBWasmBulkArray(info, "$bulk.src", 1)
+        Else
+            s &= UXBWasmTypedValue(info.symbol, info.valueType)
+        End If
+        s &= "      local.set $bulk.v" & nl
+    End If
+    If dst.arrayFlag Then
+        s &= UXBWasmBulkArray(dst, "$bulk.dst", 0)
+    Else
+        s &= "      local.get $bulk.v" & nl & UXBWasmEmitVarSet(dst.symbol)
+    End If
+    s &= "      local.get $bulk.k" & nl & "      i32.const 1" & nl & "      i32.add" & nl & "      local.set $bulk.k" & nl
+    Return s & "      br $bulk.next" & nl & "      end" & nl & "      end" & nl
+End Function
+
+Private Function UXBWasmAddress(ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress, ByRef dst As UXBWebAddress) As String
+    If info.operation = UXB_OPID_MIR_MEMORY_COPY OrElse info.operation = UXB_OPID_MIR_MEMORY_FILL Then Return UXBWasmBulk(ins, info, dst)
     Dim nl As String = Chr(10)
     If info.textKey Then
         Dim allocating As Integer = (info.operation = UXB_OPID_MIR_CALL)
@@ -22,28 +95,53 @@ Private Function UXBWasmAddress(ByRef ins As MIRIRInstruction, ByRef info As UXB
     If info.operation = UXB_OPID_MIR_VARPTR Then Return origin & UXBWasmEmitVarSet(ins.result)
     Dim delta As String = UXBWasmTypedValue(ins.operands(1), "I32") & origin & "      i32.sub" & nl
     Dim s As String = delta & "      i32.const " & LTrim(Str(info.byteCount)) & nl & "      i32.ge_u" & nl
-    s &= delta & "      i32.const 3" & nl & "      i32.and" & nl & "      i32.or" & nl
-    s &= "      if" & nl & "        i32.const " & LTrim(Str(UXB_WASM_ADDRESS_RANGE)) & nl
-    For k As Integer = 1 To 4
-        s &= "        i32.const 0" & nl
-    Next k
-    s &= "        call $uxb_host_call4" & nl & "        drop" & nl & "        unreachable" & nl & "      end" & nl
+    s &= delta & "      i32.const " & LTrim(Str(info.elementSize - 1)) & nl & "      i32.and" & nl & "      i32.or" & nl
+    s &= UXBWasmAddressTrap()
     Dim reading As Integer = (info.operation = UXB_OPID_MIR_MEMORY_LOAD)
+    Dim bitType As String = IIf(info.elementSize = 8, "U64", "U32")
+    Dim valueWat As String
+    If reading = 0 Then
+        valueWat = UXBWasmTypedValue(ins.operands(2), bitType)
+        Select Case info.valueType
+        Case "F32": valueWat &= "      f32.reinterpret_i32" & nl
+        Case "F64": valueWat &= "      f64.reinterpret_i64" & nl
+        Case Else: valueWat &= UXBWasmConvert(bitType, info.valueType)
+        End Select
+    End If
     If info.arrayFlag Then
-        s &= "      i32.const " & IIf(reading, "81", "82") & nl & UXBWasmTypedValue(info.symbol, "I32")
-        s &= delta & "      i32.const 2" & nl & "      i32.shr_u" & nl
-        s &= "      i32.const " & LTrim(Str(info.lowIndex)) & nl & "      i32.add" & nl
-        If reading Then
-            s &= "      i32.const 0" & nl
-        Else
-            s &= UXBWasmTypedValue(ins.operands(2), "I32")
-        End If
-        s &= "      i32.const 0" & nl & "      call $uxb_host_call4" & nl
+        Dim idx As String = delta & "      i32.const " & LTrim(Str(info.elementSize)) & nl & "      i32.div_u" & nl
+        idx &= "      i32.const " & LTrim(Str(info.lowIndex)) & nl & "      i32.add" & nl
+        Dim arr As String = UXBWasmTypedValue(info.symbol, "I32")
+        Dim code As String = "      i32.const " & IIf(reading, "81", "82") & nl
+        Select Case info.valueType
+        Case "I64", "U64"
+            s &= "      i32.const " & IIf(reading, "0", "1") & nl & arr & idx
+            If reading Then valueWat = "      i64.const 0" & nl
+            s &= valueWat & "      call $ux_array_i64" & nl
+        Case "F32", "F64"
+            s &= code & arr & "      f64.convert_i32_u" & nl & idx & "      f64.convert_i32_s" & nl
+            If reading Then
+                valueWat = "      f64.const 0" & nl
+            ElseIf info.valueType = "F32" Then
+                valueWat &= "      f64.promote_f32" & nl
+            End If
+            s &= valueWat & "      f64.const 0" & nl & "      call $uxb_host_number4" & nl
+            If reading AndAlso info.valueType = "F32" Then s &= "      f32.demote_f64" & nl
+        Case Else
+            If reading Then valueWat = "      i32.const 0" & nl
+            s &= code & arr & idx & valueWat & "      i32.const 0" & nl & "      call $uxb_host_call4" & nl
+        End Select
         If reading = 0 Then Return s & "      drop" & nl
     ElseIf reading Then
-        s &= UXBWasmTypedValue(info.symbol, "I32")
+        s &= UXBWasmTypedValue(info.symbol, info.valueType)
     Else
-        Return s & UXBWasmTypedValue(ins.operands(2), "I32") & UXBWasmEmitVarSet(info.symbol)
+        Return s & valueWat & UXBWasmEmitVarSet(info.symbol)
     End If
-    Return s & UXBWasmConvert("U32", UXBWasmValueType(ins.result)) & UXBWasmEmitVarSet(ins.result)
+    Select Case info.valueType
+    Case "F32": s &= "      i32.reinterpret_f32" & nl
+    Case "F64": s &= "      i64.reinterpret_f64" & nl
+    Case "I8", "U8": s &= "      i32.const 255" & nl & "      i32.and" & nl
+    Case "I16", "U16": s &= "      i32.const 65535" & nl & "      i32.and" & nl
+    End Select
+    Return s & UXBWasmConvert(bitType, UXBWasmValueType(ins.result)) & UXBWasmEmitVarSet(ins.result)
 End Function

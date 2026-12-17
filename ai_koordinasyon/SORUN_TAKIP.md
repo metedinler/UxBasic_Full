@@ -14062,3 +14062,15 @@ yürütme ve 2.952 ret denetiminden oluşuyor. Ayrı olay paketinin 216
 sonucu bu toplama dahil değil. Windows x64 çalıştırmaları Wine,
 JS ve WASM çalıştırmaları Node üzerinden yapıldı. Linux ELF64 ile
 KAPSAM-174 beklemede.
+
+### S-061 / S-081 — Windows x64 Full, derleme 72
+
+JS ve WASM için modül adreslerinde on sayısal türün bit desenleri,
+işaretçi değişkeninin adres kimliği ve aynı türden 1/2/4 baytlık tamsayı
+dizilerinde blok işlemleri düzeltildi. Wine ve Node ile altı motorda
+r2_address 114/114, memory_model seçkisi 42/42, PEEKQ işaretsiz üst
+sınırı 6/6 geçti. S-061 paketinde 24 sanal bellek ve 6 adres çalıştırması
+ile 3 beklenen ret geçti. Bu 6 adres testi PEEKQ tekrarını içerir.
+check_address 4 IR ve 24 ret, check_web_bounds 54/54 geçti.
+Web desteği MAIN içinde kaynağı izlenebilen modül değişkenleri ve sabit
+tek boyutlu dizilerle sınırlı. Ham adres ve farklı genişlik reddi korunuyor.
