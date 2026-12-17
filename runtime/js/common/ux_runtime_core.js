@@ -645,8 +645,13 @@
       if (!this._inlineFields[key]) this._inlineFields[key] = Array(Number(count)).fill(String(type).toUpperCase().includes("STRING") ? "" : 0);
       return this._inlineFields[key][i] === undefined ? 0 : this._inlineFields[key][i];
     },
-    inlineFieldRef(root, field, lower, count) {
-      return { __uxbInlineRef: true, root, field, lower: Number(lower), count: Number(count) };
+    inlineFieldRef(root, field, lower, count, type) {
+      const key = String(root).toUpperCase() + "." + String(field).toUpperCase();
+      if (!this._inlineFields) this._inlineFields = Object.create(null);
+      if (!this._inlineFields[key]) this._inlineFields[key] = Array(Number(count)).fill(String(type).toUpperCase().includes("STRING") ? "" : 0);
+      const cells = this._inlineFields[key];
+      cells.__uxbLower = Number(lower);
+      return cells;
     },
     arrayFieldRecord(array, index) {
       if (array && array.__uxbRefStale) return fail("UXB_REF_STALE", "stale REF after REDIM");

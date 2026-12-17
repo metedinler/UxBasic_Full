@@ -13096,3 +13096,34 @@ kullanır. ELF64 çok boyutlu alanı sıfır tabanlı düz depoda tutar.
 Tek boyutlu alanların özgün alt sınırları korunur. Bu denetimler
 sayısal I32 hücrelere aittir. İç dizinin elemanının başka bir kayıt
 olduğu durum, çok boyutlu REF ve bütün taşıyıcı türleri açık kalıyor.
+
+### KAPSAM-169 — TYPE alan dizisine REF ile erişim ve yeniden bağlama
+
+S-113 kapsamındaki sabit alan referansında ilk hücreyi sıfır kabul
+etmek, alt sınırı 3 olan diziyi geçersiz kılıyordu. Birden çok eksende
+her indis kendi alt ve üst sınırına göre denetlenir. AST ve MIR aynı
+alan yerleşimini kullanır. inline_ref_lower ve inline_ref_grid kaynak
+kaydın içinden 31 okur ve referans üzerinden yazılan 19'u doğrular.
+inline_ref_bounds ikinci eksende alt sınırın bir altına yazmayı dener.
+
+inline_ref_rebind örneğinde eski MIR ilk sahibi kullanıp 31, 93, 77
+üretiyordu. Aynı bloktaki doğrudan REF atamasından sonra ikinci kayda
+yazılmalı ve sonuç 77, 31, 93 olmalıdır. Koşullu atamalarda ilk sahibin
+adını sabitlemek güvenli değildir. inline_ref_branch bunun için ayrı
+bir testtir.
+
+Ek olarak tests/r2_ptr_ref/ref_inline_owner_switch.uxb iki farklı
+TYPE arasında geçer. İlk alt sınır 3, ikincisi -4 ve ikinci dizi bir
+etiket alanından sonra gelir. Yedi yolda da 31, 77, 31, 93, 81
+elde edildi. Etiket alanı değişmedi.
+
+### KAPSAM-170 — Koşullu alan REF bağının yerel kod üretimi (AÇIK)
+
+inline_ref_branch AST ve MIR yorumlayıcıları ile JS ve WASM üzerinde
+77, 31, 93 üretiyor. Windows AST eskiden yanlış adrese erişiyordu.
+Şimdi dinamik alan bağını derleme sırasında reddediyor. Windows MIR
+LOAD_INDEXED, ELF64 ise tanımlayıcıyı başlatan LOAD_CONST aşamasında
+duruyor. Bu üç hedef için etkin sahibin, alan adresinin ve sınırların
+çalışma anında seçilmesi gerekiyor. Çok boyutlu dinamik bağ, sahip
+ömrü ve kuşak denetimi ayrıca sınanmalı. Sabit bağ testlerinin geçmesi
+E-018'in tamamlandığı anlamına gelmiyor.
