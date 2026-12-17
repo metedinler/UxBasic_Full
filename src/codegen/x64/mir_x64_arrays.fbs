@@ -693,6 +693,8 @@ Private Sub MIRX64MarkOperandTypeName(ByRef cg As MIRX64Context, ByRef varName A
     End If
 End Sub
 
+Declare Function MIRX64EmitBoundField(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+
 Function MIRX64EmitLoadIndexed(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
     If ins.operandCount < 2 Or Trim(ins.result) = "" Then
         errText = "MIR x64 arrays: LOAD_INDEXED requires array, index, result"
@@ -700,7 +702,7 @@ Function MIRX64EmitLoadIndexed(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64
     End If
 
     Dim arrIdx As Integer
-    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then errText = "MIR x64 arrays: LOAD_INDEXED array not declared: " & ins.operands(0): Return 0
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then Return MIRX64EmitBoundField(ins, cg, errText)
     If MIRX64EmitArrayAddressToReg(cg, ins.operands(0), ins.operands(1), "rcx", errText) = 0 Then Return 0
 
     Dim elemType As String
@@ -804,7 +806,7 @@ Function MIRX64EmitStoreIndexed(ByRef ins As MIRIRInstruction, ByRef cg As MIRX6
     End If
 
     Dim arrIdx As Integer
-    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then errText = "MIR x64 arrays: STORE_INDEXED array not declared: " & ins.operands(0): Return 0
+    If MIRX64FindArrayIndex(cg, ins.operands(0), arrIdx) = 0 Then Return MIRX64EmitBoundField(ins, cg, errText)
     If MIRX64EmitArrayAddressToReg(cg, ins.operands(0), ins.operands(1), "rcx", errText) = 0 Then Return 0
 
     Dim elemType As String
@@ -1042,8 +1044,55 @@ Function MIRX64EmitInlineFieldArrayRef(ByRef ins As MIRIRInstruction, ByRef cg A
     Dim inlineLabel As String = "__uxb_inline_" & MIRX64NormalizeVarName(ins.operands(0)) & "_" & MIRX64NormalizeVarName(ins.operands(1))
     If InStr(cg.bssText, inlineLabel & ":") = 0 Then MIRX64EmitBss cg, inlineLabel & ": resb " & LTrim(Str(countValue * strideValue))
     MIRX64Emit cg, "    lea rax, [rel " & inlineLabel & "]"
-    If lowerValue <> 0 Then MIRX64Emit cg, "    add rax, " & LTrim(Str(lowerValue * strideValue))
+
     Return MIRX64StoreRegToVar(cg, "rax", ins.result, errText)
+End Function
+
+
+' Match the actual handle, then reuse the owner's checked field operation.
+Function MIRX64EmitBoundField(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+    If cg.modulePtr = 0 OrElse cg.currentFunctionIndex < 0 OrElse cg.currentFunctionIndex >= cg.modulePtr->functionCount Then Return 0
+    Dim fn As MIRFunction Ptr = @cg.modulePtr->functions(cg.currentFunctionIndex)
+    Dim writing As Integer = IIf(ins.opcodeId = UXB_OPID_STORE_INDEXED, 1, 0)
+    Dim doneLabel As String = MIRX64NextLabel(cg, "bound_done")
+    Dim found As Integer = 0
+    For bi As Integer = 0 To fn->blockCount-1
+        For ii As Integer = 1 To fn->blocks(bi).instructionCount-1
+            Dim st As MIRIRInstruction Ptr = @fn->blocks(bi).instructions(ii)
+            If st->opcodeId <> UXB_OPID_STORE_VAR OrElse UCase(st->result) <> UCase(ins.operands(0)) Then Continue For
+            Dim src As MIRIRInstruction Ptr = @fn->blocks(bi).instructions(ii-1)
+            If src->opcodeId <> UXB_OPID_MIR_INLINE_FIELD_ARRAY_REF OrElse src->operandCount <> 7 OrElse src->result <> st->operands(0) Then Continue For
+            If found = 0 AndAlso MIRX64LoadOperandToReg(cg, ins.operands(0), "rax", errText) = 0 Then Return 0
+            found = 1
+            Dim skipLabel As String = MIRX64NextLabel(cg, "bound_next")
+            Dim ownerLabel As String = "__uxb_inline_" & MIRX64NormalizeVarName(src->operands(0)) & "_" & MIRX64NormalizeVarName(src->operands(1))
+            MIRX64Emit cg, "    lea r10, [rel " & ownerLabel & "]"
+            MIRX64Emit cg, "    cmp rax, r10"
+            MIRX64Emit cg, "    jne " & skipLabel
+            Dim op As MIRIRInstruction
+            op.opcode = IIf(writing, "MIR_INLINE_FIELD_ARRAY_STORE", "MIR_INLINE_FIELD_ARRAY_LOAD")
+            op.operandCount = 8 + writing
+            op.result = ins.result
+            op.operands(0) = src->operands(0)
+            op.operands(1) = ins.operands(1)
+            op.operands(2) = src->operands(1)
+            If writing Then op.operands(3) = ins.operands(2)
+            For k As Integer = 2 To 6
+                op.operands(k+1+writing) = src->operands(k)
+            Next
+            If writing Then
+                If MIRX64EmitInlineFieldArrayStore(op, cg, errText) = 0 Then Return 0
+            Else
+                If MIRX64EmitInlineFieldArrayLoad(op, cg, errText) = 0 Then Return 0
+            End If
+            MIRX64Emit cg, "    jmp " & doneLabel
+            MIRX64Emit cg, skipLabel & ":"
+        Next
+    Next
+    If found = 0 Then errText = "MIR x64 arrays: array not declared: " & ins.operands(0): Return 0
+    If MIRX64EmitArrayAllocErrorExit(cg, "invalid or expired REF", errText) = 0 Then Return 0
+    MIRX64Emit cg, doneLabel & ":"
+    Return 1
 End Function
 
 #endif

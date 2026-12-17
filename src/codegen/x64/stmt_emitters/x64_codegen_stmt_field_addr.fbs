@@ -89,11 +89,12 @@ Private Function X64ResolveFieldInfo(ByRef ps As ParseState, ByVal fieldNode As 
         callName = Trim(ps.ast.nodes(fieldNode).value)
         If InStr(callName, ".") = 0 Then
             Dim lo As Integer, cells As Integer
-            If MIRTryResolveInlineRefSource(ps, fieldNode, rootNameOut, pathTextOut, fieldTypeOut, fieldOffsetOut, fieldSizeOut, lo, cells) Then
+            Dim isFixed As Integer = MIRTryResolveInlineRefSource(ps, fieldNode, rootNameOut, pathTextOut, fieldTypeOut, fieldOffsetOut, fieldSizeOut, lo, cells)
+            If isFixed OrElse MIRTryResolveInlineRefSource(ps, fieldNode, rootNameOut, pathTextOut, fieldTypeOut, fieldOffsetOut, fieldSizeOut, lo, cells, 0) Then
                 If MIRResolveFieldRootType(ps, fieldNode, rootNameOut, rootTypeOut) = 0 Then Return 0
                 Dim fi As Integer = MIRInlineLayoutField(rootTypeOut, pathTextOut)
                 If fi < 0 OrElse gTypeLayoutFields(fi).dimCount <> MIRChildCount(ps, fieldNode) Then errText = "REF index count mismatch": Return 0
-                rootNodeOut = -3
+                rootNodeOut = IIf(isFixed, -3, -4)
                 Return 1
             End If
         End If
@@ -658,6 +659,52 @@ Private Function X64TryEmitPropertyAccessorStoreFromValue(ByRef ps As ParseState
     Return 1
 End Function
 
+Private Function X64EmitBoundFieldAddress(ByRef ps As ParseState, ByVal node As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
+    If MIRChildCount(ps, node) <> 1 Then errText = "dynamic REF requires one index": Return 0
+    Dim ready As String = X64NextLabel(cg, "bound_ready")
+    Dim bad As String = X64NextLabel(cg, "bound_bad")
+    Dim ok As String = X64NextLabel(cg, "bound_ok")
+    Dim owner As String, member As String, element As String, disp As Integer, widthBytes As Integer, lo As Integer, cells As Integer
+    X64EmitLoadVar cg, ps.ast.nodes(node).value
+    X64EmitText cg, "    sub rsp, 32"
+    X64EmitText cg, "    mov [rsp], rax"
+    Dim stride As Integer = 0
+    For candidate As Integer = 0 To ps.ast.count
+        If MIRTryResolveInlineRefSource(ps, node, owner, member, element, disp, widthBytes, lo, cells, candidate) = 0 Then Exit For
+        Dim rootType As String
+        If MIRResolveFieldRootType(ps, node, owner, rootType) = 0 Then Return 0
+        Dim fi As Integer = MIRInlineLayoutField(rootType, member)
+        If fi < 0 OrElse gTypeLayoutFields(fi).dimCount <> 1 Then errText = "dynamic REF requires one dimension": Return 0
+        If stride <> 0 AndAlso stride <> gTypeLayoutFields(fi).elemStrideBytes Then errText = "REF stride mismatch": Return 0
+        stride = gTypeLayoutFields(fi).elemStrideBytes
+        If X64EmitAddrOfVar(cg, owner, errText) = 0 Then Return 0
+        If disp Then X64EmitText cg, "    add rax, " & X64ToStr(disp)
+        X64EmitText cg, "    mov qword [rsp+8], " & X64ToStr(lo)
+        X64EmitText cg, "    mov qword [rsp+16], " & X64ToStr(cells)
+        X64EmitText cg, "    cmp rax, [rsp]"
+        X64EmitText cg, "    je " & ready
+    Next
+    X64EmitText cg, "    jmp " & bad
+    X64EmitLabel cg, ready
+    If X64EmitExprToRax(ps, ps.ast.nodes(node).firstChild, cg, errText) = 0 Then Return 0
+    X64EmitText cg, "    sub rax, [rsp+8]"
+    X64EmitText cg, "    cmp rax, [rsp+16]"
+    X64EmitText cg, "    jb " & ok
+    X64EmitLabel cg, bad
+    Dim msg As String = X64CreateCStringConstant(cg, "array index out of bounds or invalid REF" & Chr(10), "bound_oob")
+    X64EmitText cg, "    lea rcx, [rel " & msg & "]"
+    X64EmitText cg, "    and rsp, -16"
+    X64EmitText cg, "    sub rsp, 32"
+    X64EmitText cg, "    call printf"
+    X64EmitText cg, "    mov ecx, 1"
+    X64EmitText cg, "    call exit"
+    X64EmitLabel cg, ok
+    X64EmitText cg, "    imul rax, " & X64ToStr(stride)
+    X64EmitText cg, "    add rax, [rsp]"
+    X64EmitText cg, "    add rsp, 32"
+    Return 1
+End Function
+
 Private Function X64EmitAddrOfFieldExpr(ByRef ps As ParseState, ByVal fieldNode As Integer, ByRef cg As X64CodegenContext, ByRef fieldTypeOut As String, ByRef fieldSizeOut As Integer, ByRef errText As String) As Integer
     Dim rootName As String
     Dim pathText As String
@@ -675,6 +722,7 @@ Private Function X64EmitAddrOfFieldExpr(ByRef ps As ParseState, ByVal fieldNode 
     End If
 
     Dim fi As Integer = ps.ast.nodes(fieldNode).indexedFieldId-1
+    If rootNode = -4 Then Return X64EmitBoundFieldAddress(ps, fieldNode, cg, errText)
     If rootNode = -3 Then
         fi = MIRInlineLayoutField(rootType, pathText)
         If fi < 0 OrElse X64EmitAddrOfVar(cg, rootName, errText) = 0 Then Return 0

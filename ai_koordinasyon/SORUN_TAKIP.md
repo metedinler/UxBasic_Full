@@ -13117,7 +13117,7 @@ TYPE arasında geçer. İlk alt sınır 3, ikincisi -4 ve ikinci dizi bir
 etiket alanından sonra gelir. Yedi yolda da 31, 77, 31, 93, 81
 elde edildi. Etiket alanı değişmedi.
 
-### KAPSAM-170 — Koşullu alan REF bağının yerel kod üretimi (AÇIK)
+### KAPSAM-170 — Koşullu alan REF bağının yerel kod üretimi (TEK BOYUTLU DOĞRUDAN BAĞ İÇİN ÇÖZÜLDÜ)
 
 inline_ref_branch AST ve MIR yorumlayıcıları ile JS ve WASM üzerinde
 77, 31, 93 üretiyor. Windows AST eskiden yanlış adrese erişiyordu.
@@ -13127,3 +13127,30 @@ duruyor. Bu üç hedef için etkin sahibin, alan adresinin ve sınırların
 çalışma anında seçilmesi gerekiyor. Çok boyutlu dinamik bağ, sahip
 ömrü ve kuşak denetimi ayrıca sınanmalı. Sabit bağ testlerinin geçmesi
 E-018'in tamamlandığı anlamına gelmiyor.
+
+#### KAPSAM-170 çözümü
+
+ELF64 etkin dizi tanımlayıcısını ödünç alır. Yalnızca asıl kayıt
+depolamayı serbest bırakır. Windows AST ve MIR çalışan programda
+seçilen alan adresini olası sahiplerle karşılaştırır. İndis denetimi
+seçilen alanın alt sınırını ve hücre sayısını kullanır.
+
+* inline_ref_branch ikinci sahibi seçer ve 77, 31, 93 üretir.
+* inline_ref_loop koşul ilk turda yanlışken ilk kayda yazar. İkinci
+  turun sonunda sahip değişir. Sonuç 31, 101, 77, 102, 103 olur.
+* inline_ref_shift alt sınırı 3 olan diziden -4 olan diziye geçer.
+  Hedefin önündeki etiket alanı 81 kalır. inline_ref_shift_bounds
+  eski dizide geçerli olan 4 indisini yeni dizide reddeder.
+* inline_ref_text Windows AST çıktısında adres yerine STRING hücresini
+  kullanır. Sırayla second, first ve new yazdırır.
+
+Bu örnekler tests/iterators altındadır. Olumlu örnekler ortak
+array_parity.list içinde yer alır. Linux ELF64 ve web betikleri
+olumsuz örneği de denetler.
+
+### KAPSAM-171 — Dinamik REF boyutları ve yaşam süresi (AÇIK)
+
+Koşullu yeniden bağlama için çok eksenli alanlarda her eksene ait
+sınırların çalışma anında taşınması gerekiyor. Yerel kapsam dışına
+çıkan bağların ve dolaylı REF kopyalarının sahibiyle aynı kuşakta
+kalması E-018 kapsamında ayrıca doğrulanmalı.
