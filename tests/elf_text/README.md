@@ -59,3 +59,12 @@ SPACE ve STRING işlemlerini sınar. `tests/native_nul` altındaki
 - `tests/native_nul/fields.uxb` içinde uzunluğu 3 olan metin A, sıfır ve B
   baytlarını içerir. Alan değiştirildikten ve nesne silindikten sonra
   kopyanın uzunluğu yine 3 olmalıdır.
+
+`mixed_fields` aynı sekiz bayt içinde dört ayrı tamsayı alanını sınar.
+İşaretli alanların negatif değerleri ve işaretsiz alanların üst bitleri
+korunmalıdır. Ardından gömülü sıfır içeren STRING, F32 yöntem sonucu,
+negatif I32 ve 32 bit sınırını aşan I64 denetlenir.
+
+`unsigned_fields` yan yana iki U32 alanına 4294967295 ve 2147483648
+yazar. Üçüncü alandaki U64 değeri 18446744073709551615 olarak okunmalıdır.
+Son I64 alanı -9223372036854775807 değerini kayıpsız taşımalıdır.

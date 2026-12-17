@@ -12562,9 +12562,49 @@ two_fields.uxb iki farklı nesne ve iki alanı sınar. 2048 kez oluşturma,
 yöntem çağrısı ve silme denemesi AST, MIR ve bellek denetimli ELF64 üzerinde
 8192 verdi. Tekrar için linux/tests/check_text.sh kullanılabilir.
 
-### KAPSAM-134 — ELF64 sayısal sınıf alanları (açık)
+### KAPSAM-134 — ELF64 sayısal sınıf alanları (çözüldü)
 
 tests/oop_parity/ctor_this_me.uxb iki I32 alanını THIS ve ME üzerinden
-yazıyor. ELF64 üretimi 17 numaralı MIR_FIELD_STORE işleminde duruyor.
+yazıyor. İlk ELF64 denemesi 17 numaralı MIR_FIELD_STORE işleminde durdu.
 Alanların genişliği ve işaret bilgisi korunmalı. Yöntem toplamı 7 vermeli.
 Sanal çağrı ve kalıtım zinciri için ayrıca doğrulama gerekiyor.
+
+Alanlar artık MIR konumu ve sayısal tür kimliğine göre 1, 2, 4 veya 8
+bayt olarak okunup yazılıyor. Çalışma zamanı sayısal alanları metin
+sahipliğinden ayırıyor. ctor_this_me sonucu 7. f64_ctor_param ve
+f64_field_arith kayan nokta kurucu parametrelerini ve yöntem sonuçlarını
+sınıyor. mixed_fields dar tamsayıları aynı sekiz bayt içinde sınar.
+
+### KAPSAM-135 — Örtük yöntem sonucu ve TYPE başlatma (çözüldü)
+
+field_compound_ops içindeki Go çağrısı TYPE_RUNTIME taşırken kayıtlı
+dönüş türü I64 idi. ELF64 artık çağrının dönüş türünü yordam kaydından
+alıyor. Adlandırılmış sonuç yoksa yordamın __result__ alanını kullanıyor.
+Aynı testin TYPE P kaydı, ayrı alan atamalarından önce toplu sıfır
+işareti üretiyor. Yalnız bu kalıp tanındığında işaret atlanıyor.
+P.X ve P.Y atamaları korunuyor. Bu değişiklik bütün kaydı tek değer
+olarak aktarma desteği sağlamıyor.
+
+### KAPSAM-136 — WASM I64 ve U64 sınıf alanlarında hassasiyet (çözüldü)
+
+unsigned_fields örneğinde en büyük U64, JavaScript köprüsüne F64 ile
+aktarılırken 2 üzeri 64'e yuvarlanıyordu. Geri okuma sırasında
+i64.trunc_f64_u tuzak üretiyordu. Alan yazımı iki 32 bitlik parça ile
+yapılıyor. JavaScript köprüsü bitleri BigInt ile saklıyor. Okumada
+WASM iki parçayı birleştiriyor. Mevcut 91 ve 92 numaralı çağrıların
+15 numaralı argümanı parçalı aktarımı belirtiyor. WAT ile birlikte aynı
+sürümün ürettiği çalışma zamanı kullanılmalı. Bu çözüm yalnız alan
+erişimine yöneliktir. Diğer köprü çağrıları ayrıca sınanmalıdır.
+
+### KAPSAM-137 — ELF64 sanal çağrı ve taban sınıf başvurusu (açık)
+
+field_inherit sonucu 3. Ancak virtual_dispatch_new örneğinde ELF64,
+MIR_LOAD_CONST işleminde (MIR 2) duruyor. Beklenen sonuç 2. Taban türü
+ile gerçek nesne türü farklı olabiliyor. Sanal hedef gerçek türe göre
+belirlenmeli.
+
+### KAPSAM-138 — ELF64 kurucu zinciri (açık)
+
+constructor_inheritance_chain örneği MIR_METHOD_CALL işleminde (MIR 17)
+duruyor. Beklenen çıktı sırasıyla BASE_CTOR ve CHILD_CTOR. İki çağrı
+aynı nesneyi kullanmalı ve her kurucu yalnız bir kez çalışmalı.
