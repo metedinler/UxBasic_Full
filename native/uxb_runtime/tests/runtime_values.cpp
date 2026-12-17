@@ -161,6 +161,25 @@ static void collections() {
 }
 
 static void iteration() {
+    struct Row { int64_t id; const char *title, *tag; };
+    Row item{42, nullptr, "tag"};
+    RT(str_store, &item.title, "old");
+    int64_t named[] = {reinterpret_cast<int64_t>(&item), 0, 0};
+    auto capture = [&](const char* kind) {
+        return RT(host_call4, "ITER_CREATE", reinterpret_cast<int64_t>(named),
+                  reinterpret_cast<int64_t>(kind), reinterpret_cast<int64_t>("SNAPSHOT"));
+    };
+    assert(!capture("ARRAY:ROW:24:17"));
+    assert(!capture("ARRAY:ROW:24:8,9"));
+    auto owner = capture("ARRAY:ROW:24:8,16");
+    assert(owner);
+    RT(str_release, &item.title);
+    item.tag = "new";
+    assert(RT(host_call4, "ITER_NEXT", owner, 0, 0) == 42);
+    eq(reinterpret_cast<const char*>(RT(iter_field, 8, 8)), "old");
+    eq(reinterpret_cast<const char*>(RT(iter_field, 16, 8)), "tag");
+    RT(host_call4, "ITER_CLOSE", owner, 0, 0);
+
     int64_t row[] = {7, 11};
     int64_t desc[] = {reinterpret_cast<int64_t>(row), 1, 1};
     auto iterator = [&](const char* policy) {

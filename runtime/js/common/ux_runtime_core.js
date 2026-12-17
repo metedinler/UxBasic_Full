@@ -653,6 +653,7 @@
       let record = this.arrayLoad(array, index);
       if (record === 0) { record = {}; this.arrayStore(array, index, record); }
       if (!record || typeof record !== "object") return fail("UXB_RECORD_ARRAY_TYPE", "inline record expected");
+      uxb.object.inlineRecords.add(record);
       return record;
     },
     arrayFieldLoad(array, index, field, offset, width, type) {
@@ -763,7 +764,13 @@
       if (baseKind === "STRING") values = Array.from(String(source ?? ""));
       else if (baseKind === "ARRAY") {
         if (!Array.isArray(source)) return fail("UXB_ITER_PROVIDER", "ARRAY source is not an array");
-        if (p === "SNAPSHOT") values = Array.from(source);
+        if (p === "SNAPSHOT") values = Array.from(source, item => {
+          const bytes = uxb.object.recordBytes.get(item);
+          if (!bytes && !uxb.object.inlineRecords.has(item)) return item;
+          const copy = {...item};
+          if (bytes) uxb.object.recordBytes.set(copy, bytes.slice(0));
+          return copy;
+        });
         else liveArray = source;
       }
       else {
@@ -865,6 +872,7 @@
   uxb.object = {
     classes: new Map(),
     unions: new Map(),
+    inlineRecords: new WeakSet(),
     recordBytes: new WeakMap(),
     resolveUserRoutine(name, internal = false) {
       const key = String(name || "").toUpperCase();
@@ -966,14 +974,14 @@
       if (typeof fn !== "function") return fail("UXB_STATIC_METHOD_NOT_FOUND", target);
       return await fn(...(Array.isArray(args) ? args : []));
     },
-    async callMethod(object, target, args = [], internal = false) {
-      if (!object || object.__uxbDeleted) return fail("UXB_OBJECT_TARGET_MISSING", "callMethod target is missing (method call on a null object reference)");
+    async callMethod(object, target, args = [], internal = false, methodName = "") {
+      if (!object || object.__uxbDeleted) return fail("UXB_OBJECT_TARGET_MISSING", "callMethod target is missing (method call on a null object reference" + (methodName ? ": " + methodName : "") + ")");
       const fn = this.resolveUserRoutine(target, internal);
       if (typeof fn !== "function") return fail("UXB_METHOD_NOT_FOUND", `method not found: ${target}`);
       return await fn(object, ...(Array.isArray(args) ? args : []));
     },
-    async virtualCall(object, slot, args = [], internal = false) {
-      if (!object || object.__uxbDeleted) return fail("UXB_OBJECT_TARGET_MISSING", "virtualCall target is missing (method call on a null object reference)");
+    async virtualCall(object, slot, args = [], internal = false, methodName = "") {
+      if (!object || object.__uxbDeleted) return fail("UXB_OBJECT_TARGET_MISSING", "virtualCall target is missing (method call on a null object reference" + (methodName ? ": " + methodName : "") + ")");
       const index = Number(slot) | 0;
       const target = object.__uxbVTable && object.__uxbVTable[index];
       if (!target) return fail("UXB_VTABLE_SLOT_MISSING", `vtable slot ${index} is not bound for ${object.__uxbClass}`);

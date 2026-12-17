@@ -12934,3 +12934,18 @@ ikincide boş metin beklenir. AST ve MIR bu çıktıyı verdi. ELF64
 üreticisi kayıt düzenini reddetti. Sayısal kaydın bayt kopyası bu
 örneğe uygulanamaz. Metnin FOR EACH başlangıç kopyası ile DO EACH
 canlı okuması ve erken çıkışlarda belleğin bırakılması sınanmalı.
+
+### KAPSAM-164 güncellemesi — STRING alanlı kayıt örnekleri doğrulandı
+
+ELF64 kayıt alanı erişimi, boyut değişikliği, FOR EACH başlangıç
+kopyası ve DO EACH canlı okuması metin konumlarını ortak kayıt
+tablosundan alır. PRESERVE kalan hücrelerin sahipliğini aktarır.
+JS yalnız metin içeren hücreleri de kopyalar. WASM iç içe metinli
+kaydı çözümler. Win64 çalışma zamanı kayıt kopyasındaki metinlere
+ayrı sahiplik verir. AST ve MIR üreticileri kayıt değişkenine metni
+ayrıca kopyalar. Eski DLL ve ELF ara dosyalarını yenileyin.
+
+Dört örnek tests/iterators/expected/array_parity.list içinde.
+İzlemeli Win64 DLL'inde on bir programın iki üreticisinde toplam 43
+yineleyici açıldı ve hepsi kapandı. Bu sayaç metin tahsislerini ölçmez.
+Kayıt içindeki diziler ve sınıf nesneleri bu testin kapsamı dışındadır.

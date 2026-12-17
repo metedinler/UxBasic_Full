@@ -190,6 +190,11 @@ struct UxbIterator {
     std::vector<UxbCollValue> snapshot;
     std::vector<UxbCollValue> aux_snapshot;
     std::vector<char> array_snapshot;
+    // Slots must remain at a stable address for the STRING owner registry.
+    std::vector<const char*> record_text;
+    ~UxbIterator() {
+        for (auto& slot : record_text) __uxb_rt_str_release(&slot);
+    }
     std::size_t cursor = 0;
     bool closed = false;
     bool last_has_value = false;
@@ -231,11 +236,30 @@ int64_t iterator_create_native(int64_t source, const char* kindText, const char*
         if (first == std::string::npos) return 0;
         const std::string type = kind.substr(6, first - 6);
         int bytes = 0;
-        const auto width = kind.substr(first + 1);
+        // Optional native-only suffix lists owned STRING slots in each record.
+        const auto separator = kind.find(':', first + 1);
+        const auto width = kind.substr(first + 1, separator - (first + 1));
         if (source == 0 || type.empty() || width.empty() ||
             width.find_first_not_of("0123456789") != std::string::npos) return 0;
         try { bytes = std::stoi(width); } catch (...) { return 0; }
         if (bytes <= 0) return 0;
+        std::vector<std::size_t> offsets;
+        if (separator != std::string::npos) {
+            if (type == "STRING") return 0;
+            auto pos = separator + 1;
+            for (;;) {
+                auto end = kind.find(',', pos);
+                if (end == std::string::npos) end = kind.size();
+                std::size_t off = 0;
+                const auto parsed = std::from_chars(kind.data()+pos, kind.data()+end, off);
+                if (parsed.ec != std::errc{} || parsed.ptr != kind.data()+end ||
+                    off > static_cast<std::size_t>(bytes) || sizeof(char*) > bytes-off ||
+                    (!offsets.empty() && off < offsets.back()+sizeof(char*))) return 0;
+                offsets.push_back(off);
+                if (end == kind.size()) break;
+                pos = end + 1;
+            }
+        }
         const int64_t* desc = reinterpret_cast<const int64_t*>(source);
         const int64_t data = desc[0];
         const int64_t lower = desc[1];
@@ -262,6 +286,20 @@ int64_t iterator_create_native(int64_t source, const char* kindText, const char*
             } else {
                 // Keep every field, including bytes beyond the first packed word.
                 it->array_snapshot.assign(base, base + count * bytes);
+                if (!offsets.empty()) {
+                    it->record_text.resize(count * offsets.size(), nullptr);
+                    std::size_t n = 0;
+                    for (std::size_t i = 0; i < count; ++i) {
+                        for (auto off : offsets) {
+                            auto* field = it->array_snapshot.data() + i * bytes + off;
+                            const char* value = nullptr;
+                            std::memcpy(&value, field, sizeof value);
+                            auto& slot = it->record_text[n++];
+                            __uxb_rt_str_store(&slot, value);
+                            std::memcpy(field, &slot, sizeof slot);
+                        }
+                    }
+                }
             }
             it->array_descriptor = nullptr;
         }
