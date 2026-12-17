@@ -12447,3 +12447,17 @@ tests/elf_stack/mixed.uxb sekiz tamsayı ve on kayan nokta değeriyle 616.5 üre
 KAPSAM-114 sonrasında değer parametreleri çalışırken kayan nokta adresleri reddediliyordu. BYREF için System V tamsayı ve adres grubu kullanılıyor. Skaler F32 adresinden dört bayt okunuyor ve aynı genişlikte yazılıyor. Hesaplama sırasında değer genişletiliyor. F64 bellekte sekiz bayt kalıyor. Dizi hücrelerinin iç düzeni değişmedi.
 
 tests/elf_stack/float_ref.uxb bir değişkeni iki parametreye ve bir ara yordamdan geçirir. Sonuç 3.5 ve 14 olur. float_ref_stack.uxb altı tamsayıdan sonra iki adresi yığına, değer parametresini XMM0'a yerleştirir ve 34 üretir. linux/tests/check_mixed_abi.sh GCC ile iki yönde çağrı yapar. C tarafından verilen float alanının hemen arkasındaki 32 bit kontrol değeri yazma sonrası değişmemelidir. Dizi elemanları ile kayıt alanlarının BYREF davranışı bu kapsamda doğrulanmadı.
+
+### KAPSAM-116 — BYREF indisinin çağrı boyunca korunması (çözüldü)
+
+Bump(a(i)) içinde yordam i değerini 1'den 2'ye değiştirdiğinde MIR ve Windows AST-x64 sonucu ikinci elemana yazıyordu. AST yorumlayıcısı ilk elemanı güncelliyordu. MIR artık değişken indisi çağrıdan önce ayrı bir geçici değere yüklüyor. AST-x64 dönüşümünde yalnızca sayısal sabitler geçici indis adımını atlıyor.
+
+tests/byref_elements/index_snapshot.uxb çıktısı 14 ve 0 olmalı. resize_snapshot.uxb içinde REDIM PRESERVE alt sınırı 1'den -1'e taşır. Eski adres veya dizinin başına göre eski uzaklık kullanılırsa sonuç yanlış olur. Beklenen değerler 10, 120, 30 ve 3.
+
+### KAPSAM-117 — ELF64 sayısal dizi elemanının BYREF aktarımı (çözüldü)
+
+Linux üreticisi MIR_ARRAY_LOAD sonucunu BYREF çağrısına veremiyordu. Artık elemanın geçici kopyası çağrı için adreslenebilir. Dönüşte MIR_ARRAY_STORE güncel dizi sınırlarını denetler. Bu değişiklik hesaplanmış ifadeleri genel olarak adreslenebilir yapmaz.
+
+linux/test_elf64.sh altı örneği beklenen çıktıyla karşılaştırır. stale_index örneği yordamın diziyi küçültmesiyle 2 numaralı indisi geçersiz kılar. Test sınır hatası, çıkış kodu 1 ve boş standart çıktı bekler. Bu kapsam tek boyutlu sayısal dizilerle sınırlıdır.
+
+116 ve 117 doğrulaması için byref_elements, byref_record, byref_resize, byref_text ve byref_visibility gruplarındaki 23 program AST, MIR, JS, WASM ve Wine altında AST-x64 ile MIR-x64 üzerinde beklenen çıktıyı verdi. Toplam 138 karşılaştırma geçti. ELF64 kapsamı yukarıdaki altı olumlu örnek ve bir sınır hatası örneğidir.

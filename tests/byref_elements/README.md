@@ -24,3 +24,9 @@ Windows için derleyici yolunu değiştirin ve motorlara AST-x64 MIR-x64 ekleyin
 `grid` ve `grid_count` iki boyutlu sabit dizinin bir elemanını metoda
 aktarır. Boyutların alt sınırları farklıdır. İkinci örnekte sayaç iki
 indis için toplam iki kez artmalıdır.
+
+- `index_snapshot` içinde yordam indisi 1'den 2'ye değiştirir. Sonuç
+  ilk elemana yazılır. Ekranda sırasıyla 14 ve 0 görünür.
+- `resize_snapshot` içinde yordam hem indisi hem dizinin alt ve üst
+  sınırlarını değiştirir. Geri yazma yeni dizide 2 numaralı elemana
+  yapılır. Çıktı sırasıyla 10, 120, 30 ve 3 olur.
