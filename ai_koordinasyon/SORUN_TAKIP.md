@@ -12815,3 +12815,17 @@ Doğrulama — linux/test_iterator_web.sh ile 12 program dört motorda
 NASM ve MinGW ile üretildi. Wine çıktıları 24/24 eşleşti. Bu karşılaştırma
 yerel Windows sınamasını, erken RETURN/istisna ile çıkışlarda kaynak
 ömrü denetimini veya bütün TYPE türlerini kapsamıyor.
+
+### KAPSAM-156 güncellemesi — REDIM dizilerinde F32, F64 ve STRING
+
+Windows AST-x64, aynı türde değişkene bağlanan bu üç türün FOR EACH
+kopyasını artık kabul ediyor. ITER_NEXT ile taşınan F32 ve F64 bitleri
+kayan nokta yazma yoluna, metin de normal STRING atamasına gidiyor.
+dynamic_each_f32, dynamic_each_f64 ve dynamic_each_string dizinin ikinci
+öğesini ilk turda değiştiriyor. FOR EACH önceki, DO EACH yeni değeri
+görüyor. Metin örneği NEXT sonrasında son bağlanan değeri de denetliyor.
+
+15 programın ortak listesi tests/iterators/expected/array_parity.list
+içinde. AST, MIR, JS ve WASM 60/60, Windows'un iki x64 yolu Wine
+altında 30/30 geçti. Dinamik TYPE, WSTRING, dönüşüm gerektiren farklı
+bağlama türleri ve erken çıkışlarda kaynak ömrü ayrıca sınanmalı.
