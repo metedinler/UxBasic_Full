@@ -68,7 +68,7 @@ Type MIRFieldCell
     strideText As String
 End Type
 
-Declare Function MIRLowerCellAxes(ByRef ps As ParseState, ByVal callNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer, ByRef flatIndexOut As String, ByRef errText As String, lowerArr() As Integer, strideArr() As Integer, ByVal totalCount As Integer) As Integer
+Declare Function MIRLowerCellAxes(ByRef ps As ParseState, ByVal callNode As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer, ByRef flatIndexOut As String, ByRef errText As String, lowerArr() As Integer, strideArr() As Integer, ByVal totalCount As Integer, ByVal shapeKey As String = "") As Integer
 
 Private Function MIRLowerFieldCell(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer, ByRef cell As MIRFieldCell, ByRef errText As String, ByVal fi As Integer = -1) As Integer
     If fi < 0 Then fi = ps.ast.nodes(nodeIdx).indexedFieldId - 1
@@ -106,4 +106,81 @@ Private Function MIRLowerInlineIndex(ByRef ps As ParseState, ByVal nodeIdx As In
     If MIRLowerFieldCell(ps, nodeIdx, module, fnIdx, blkIdx, tempSeed, cell, errText, fi) = 0 Then Return 0
     resultName = cell.operand
     Return 1
+End Function
+
+
+Private Function MIRFieldBindingOrigin(ByRef ps As ParseState, ByVal node As Integer) As Integer
+    Dim cursorNode As Integer = node
+    Do
+        Dim decl As Integer = UXBStep3FindVisibleDeclAt(ps, ps.ast.nodes(cursorNode).value, cursorNode)
+        If decl < 0 OrElse decl >= cursorNode OrElse ps.ast.nodes(decl).kindId <> UXB_AST_KIND_DIM_DECL Then Exit Do
+        Dim init As Integer = UXBAstFirstChildById(ps.ast, decl, UXB_AST_KIND_INIT_EXPR)
+        If init < 0 Then Exit Do
+        Dim rhs As Integer = ps.ast.nodes(init).left
+        If rhs < 0 OrElse rhs >= cursorNode OrElse ps.ast.nodes(rhs).kindId <> UXB_AST_KIND_IDENTIFIER Then Exit Do
+        cursorNode = rhs
+    Loop
+    Return cursorNode
+End Function
+
+Private Sub MIRCopyFieldAxes(ByRef ps As ParseState, ByVal rhs As Integer, ByVal decl As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer)
+    Dim sourceDecl As Integer = UXBStep3FindVisibleDeclAt(ps, ps.ast.nodes(rhs).value, rhs)
+    If sourceDecl < 0 OrElse decl < 0 Then Exit Sub
+    Dim origin As Integer = MIRFieldBindingOrigin(ps, rhs)
+    Dim owner As String, member As String, element As String, disp As Integer, widthBytes As Integer, lo As Integer, cells As Integer, rootType As String
+    If MIRTryResolveInlineRefSource(ps, origin, owner, member, element, disp, widthBytes, lo, cells, 0) = 0 Then Exit Sub
+    If MIRResolveFieldRootType(ps, origin, owner, rootType) = 0 Then Exit Sub
+    Dim fi As Integer = MIRInlineLayoutField(rootType, member)
+    If fi < 0 OrElse gTypeLayoutFields(fi).dimCount < 2 Then Exit Sub
+    For axis As Integer = 0 To gTypeLayoutFields(fi).dimCount-1
+        For part As Integer = 0 To 2
+            Dim suffix As String = "_" & Str(axis) & "_" & Str(part)
+            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, "__mir_refaxis_" & Str(decl) & suffix, 1, "__mir_refaxis_" & Str(sourceDecl) & suffix
+        Next
+    Next
+End Sub
+
+' Keep runtime axis bounds local to the REF declaration. Only the selected
+' assignment updates them, including when a loop changes the active owner.
+Private Sub MIRBindFieldAxes(ByRef ps As ParseState, ByVal rhs As Integer, ByVal decl As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer)
+    If rhs < 0 OrElse ps.ast.nodes(rhs).kindId <> UXB_AST_KIND_CALL_EXPR OrElse UCase(ps.ast.nodes(rhs).value) <> "REF" Then Exit Sub
+    Dim arg As Integer = ps.ast.nodes(rhs).firstChild
+    If arg < 0 OrElse ps.ast.nodes(arg).kindId <> UXB_AST_KIND_FIELD_EXPR Then Exit Sub
+    Dim owner As String, member As String, element As String, disp As Integer, widthBytes As Integer, rootType As String
+    If MIRTryResolveInlineFieldArray(ps, arg, owner, member, element, disp, widthBytes) = 0 Then Exit Sub
+    If MIRResolveFieldRootType(ps, arg, owner, rootType) = 0 Then Exit Sub
+    Dim fi As Integer = MIRInlineLayoutField(rootType, member)
+    If fi < 0 OrElse gTypeLayoutFields(fi).dimCount < 2 OrElse decl < 0 Then Exit Sub
+    Dim stride As Integer = 1
+    For axis As Integer = gTypeLayoutFields(fi).dimCount-1 To 0 Step -1
+        Dim key As String = "__mir_refaxis_" & Str(decl) & "_" & Str(axis)
+        With gTypeLayoutDims(gTypeLayoutFields(fi).firstDim+axis)
+            For part As Integer = 0 To 2
+                Dim v As Integer = IIf(part = 0, .lowerBound, IIf(part = 1, .upperBound, stride))
+                Dim tmp As String = MIRNextTemp(tempSeed)
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_CONST, tmp, 1, LTrim(Str(v))
+                MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_STORE_VAR, key & "_" & Str(part), 1, tmp
+            Next
+            stride *= .extent
+        End With
+    Next
+End Sub
+
+Private Function MIRLowerBoundAxes(ByRef ps As ParseState, ByVal node As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByVal blkIdx As Integer, ByRef tempSeed As Integer, ByRef resultName As String, ByRef errText As String) As Integer
+    Dim rank As Integer = MIRChildCount(ps, node)
+    Dim decl As Integer = UXBStep3FindVisibleDeclAt(ps, ps.ast.nodes(node).value, node)
+    Dim owner As String, member As String, element As String, disp As Integer, widthBytes As Integer, lo As Integer, cells As Integer, rootType As String
+    Dim origin As Integer = MIRFieldBindingOrigin(ps, node)
+    For candidate As Integer = 0 To ps.ast.count
+        If MIRTryResolveInlineRefSource(ps, origin, owner, member, element, disp, widthBytes, lo, cells, candidate) = 0 Then
+            If candidate = 0 AndAlso rank <> 1 Then errText = "mir: missing REF field dimensions": Return 0
+            Exit For
+        End If
+        If MIRResolveFieldRootType(ps, node, owner, rootType) = 0 Then errText = "mir: missing REF owner": Return 0
+        Dim fi As Integer = MIRInlineLayoutField(rootType, member)
+        If fi < 0 OrElse gTypeLayoutFields(fi).dimCount <> rank Then errText = "mir: REF index count mismatch": Return 0
+    Next
+    If rank = 1 Then Return MIRLowerExprNode(ps, ps.ast.nodes(node).firstChild, module, fnIdx, blkIdx, tempSeed, resultName, errText)
+    ReDim lows(0 To rank-1) As Integer, steps(0 To rank-1) As Integer
+    Return MIRLowerCellAxes(ps, node, module, fnIdx, blkIdx, tempSeed, resultName, errText, lows(), steps(), 0, "__mir_refaxis_" & Str(decl) & "_")
 End Function

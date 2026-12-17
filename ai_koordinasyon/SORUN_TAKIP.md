@@ -13154,3 +13154,25 @@ Koşullu yeniden bağlama için çok eksenli alanlarda her eksene ait
 sınırların çalışma anında taşınması gerekiyor. Yerel kapsam dışına
 çıkan bağların ve dolaylı REF kopyalarının sahibiyle aynı kuşakta
 kalması E-018 kapsamında ayrıca doğrulanmalı.
+
+#### KAPSAM-171 çok eksenli alan erişimi
+
+Aynı sayıda hücresi olan 3×2 ve 2×3 alan dizileri aynı indis
+düzenine sahip değildir. REF ataması artık her eksenin alt ve üst
+sınırlarıyla adımını da günceller. MIR okuma ve yazma yolları aynı
+eksen denetimini kullanır. Windows AST etkin alanın sınırlarını
+seçtikten sonra her indisi yalnızca bir kez hesaplar.
+
+* inline_ref_sameaxes aynı şekle sahip iki farklı kaydı kullanır.
+* inline_ref_multi ilk dizide (0,4), ikinci dizide (-3,6) okur.
+  (-4,7) konumuna yazma ilk kayda ve ikinci kaydın etiketine dokunmaz.
+* inline_ref_cubeloop üç eksenli dizide bağı döngü içinde değiştirir.
+* inline_ref_multi_bounds ikinci ekseni 5..7 olan dizide (-3,4)
+  konumuna yazmayı reddeder. Düz ofset 2 tek başına geçerli olurdu.
+* inline_ref_copyone ve inline_ref_copymulti ilk bağı DIM ile kopyalar.
+  Asıl değişken ikinci kaydı gösterirken kopya ilk kaydı göstermelidir.
+
+Bu testlerin kapsamı aynı sayıda eksene sahip yerel alan dizileridir.
+Sahibin kapsam dışına çıkması, zincirleme kopyalar, kopyaya daha sonra
+başka bir REF atanması ve geçersiz kuşakların tüm hedeflerde denetimi
+açık kalıyor.
