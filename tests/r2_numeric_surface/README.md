@@ -45,3 +45,25 @@ flow.uxb için tanımlı satırlar da sonuç dizinine yazılır.
 
 UXB_TEST_JOBS değişkeni olumsuz örneklerin aynı anda kaç ayrı dizinde
 çalışabileceğini belirler. Varsayılan değer 1'dir.
+
+R2 381 için `SQR` denetimleri `unary` ve `edges` programlarını, eksik ve
+fazla argümanları ve metin argümanını kapsar. Negatif sayı için beklenen
+F64 sonuç NaN'dır. `PRINT` bunu `NAN` olarak yazar ve `ISNAN` sonucu -1 olur.
+R2 382 yalnızca kaldırılan `SQRT` yazımının TIP-P6 tanısını izler.
+
+S-816 kayıt tablosunu derleyicinin ürettiği CSV ile ayrıca sınayın.
+Windows'ta ilk komutta derleyicinin yolunu kullanın.
+
+```bash
+linux/run_uxb.sh run tests/r2_numeric_surface/unary.uxb --type-infer-report-csv-out builtin.csv
+python3 tests/r2_numeric_surface/check_sqr_registry.py builtin.csv
+```
+
+Değişken, sonsuz ve eksi sıfır girdileri için ek sınama aşağıdadır.
+Full üzerinde `ELF64` seçeneğini çıkarın.
+
+```bash
+python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh \
+  --suite tests/r2_sqr --out build/r2-sqr --exact-lines \
+  --engines AST MIR AST-x64 MIR-x64 JS WASM ELF64
+```

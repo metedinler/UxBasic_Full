@@ -50,6 +50,8 @@ def write_coverage(directory):
                 elif stem:
                     keys = [stem, operator_id(name)] if name in operators else [
                         stem, "missing_" + name, "extra_" + name]
+                    if name == "SQR":
+                        keys.extend(("edges", "text_SQR"))
                     if name in flow:
                         keys = [stem, flow[name]]
                     results = [checks.get(f"{key}/{engine}") for key in keys]

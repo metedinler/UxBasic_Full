@@ -13352,3 +13352,21 @@ KAPSAM-174 ertelendi. BIGINT yazımı ve diğer Ek D maddeleri açık.
 
 Full PE32+ derleyicisi Wine altında 984/984 geçti. 96 çalıştırma ve
 888 olumsuz girdi denetlendi. DATA paketi ayrıca 54/54 geçti.
+
+#### 17 Aralık 2026 — S-437 karekök ve S-816 adlandırma
+
+Dil yüzeyinde yalnızca `SQR` var. `SQRT` kullanımı TIP-P6 tanısı verir.
+S-437 için AST ve MIR artık negatif girdide x64 ve web motorlarıyla aynı
+IEEE NaN değerini döndürüyor. Bu karar KAPSAM-066 kaydındaki eski
+`SQR(-1)` hata davranışının yerini aldı. `LOG(0)` farkı açık.
+
+R2 381 için `edges.uxb` artık 16, 0.25, iç içe çağrı, farklı harf
+büyüklükleri, -1, -0.25 ve NaN girdilerini de sınar. Kapsam raporu
+`edges` veya metin argümanı denetimi eksikse 381'i geçti saymaz.
+
+Full ve Linux derleyicilerinin ürettiği 119 satırlık yerleşik işlev
+tabloları aynı. `check_sqr_registry.py` tek bir SQR kaydı, F64 sonuç,
+NUMONLY:1 ve ALL ilkelerini denetliyor. `tests/r2_sqr` ek paketi F64
+değişkeni, sonsuz değerler ve eksi sıfırın yazdırılmasını sınar.
+
+Wine altında Windows x64 derlemesiyle yüzey 984/984, DATA 54/54 ve ek SQR 6/6 geçti.
