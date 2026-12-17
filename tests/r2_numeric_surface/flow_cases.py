@@ -1,4 +1,5 @@
 """Invalid source, expected diagnostic and corresponding R2 surface rows."""
+import oop_cases
 FLOW = {
     "name": ("DIM AS I32", "DIM: 'as' is a reserved", "DIM"),
     "type": ("DIM x AS", "type expected near EOL", "AS"),
@@ -327,3 +328,6 @@ SYNTAX["END CHECK"] = (*CHECK_PROGRAMS, "missing_end_check", "stray_end_check")
 REJECTIONS["missing_end_check"] = ("CHECK\nPRINT 1", "missing END CHECK")
 REJECTIONS["stray_end_check"] = ("END CHECK", "END: unexpected arguments")
 SYNTAX["WSTRING"] = ("wstring_each", "wstring_assign", "wstring_astral", "invalid_wstring")
+
+SYNTAX.update(oop_cases.CASES)
+REJECTIONS.update(oop_cases.ERRORS)

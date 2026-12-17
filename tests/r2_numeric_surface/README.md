@@ -249,3 +249,10 @@ python tests/r2_numeric_surface/check_pipe_ir.py build/pipe_ast.json build/pipe_
 
 ONE ve ZERO için operators_codex2/aliases.uxb, CHECK ve END CHECK için
 tip_p5_check_20261121 içindeki dört program ve cases.json kullanılır.
+
+`oop_cases.py` sınıf ve ad çözümleme örneklerini eski paketlerden alır.
+Bu paketlerde motor kısıtı olsa bile R2 koşusu her örneği altı motorda
+çalıştırır. FINAL ve SEALED için hem geçerli örnek hem de kalıtım reddi
+sınanır. Sınıf değiştiricisi ile birleşik sınıf bildirimi aynı kanıtı
+paylaşır. ALIAS denetimi düz ALIAS ifadesi içindir. Makro biçimi olan
+%%ALIAS ayrı bir ön işlemci özelliğidir.

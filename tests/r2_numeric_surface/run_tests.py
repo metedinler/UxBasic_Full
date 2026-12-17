@@ -5,6 +5,7 @@ from pathlib import Path
 import importlib.util, json, sys
 from flow_cases import CHECK_PROGRAMS, FLOW, RETIRED, TYPES, REJECTIONS
 from operator_cases import OPERATORS, operator_id
+from oop_cases import fixtures as oop_fixtures
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("six", ROOT / "tests/support/run_six_engine_parity.py")
@@ -54,6 +55,10 @@ def main():
         (positive / (stem + ".uxb")).write_bytes((folder / (stem + ".uxb")).read_bytes())
         if stem == "channel":
             (positive / "expected/channel.txt").write_bytes((folder / "expected/channel.txt").read_bytes())
+    for stem, source, expected in oop_fixtures():
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes(source)
+        (positive / "expected" / (stem + ".txt")).write_bytes(expected)
     alias_root = fixture_root.parent / "operators_codex2"
     positives.append("aliases")
     (positive / "aliases.uxb").write_bytes((alias_root / "aliases.uxb").read_bytes())

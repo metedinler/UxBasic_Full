@@ -13838,3 +13838,15 @@ derleyici, çalışma zamanı ve kaynak dosyalarıyla ilişkilendirir.
 
 Her motorda 283 satır örnekle, kaldırılmış 14 satır ret sonucuyla
 doğrulandı. Kalan 193 satır henüz eşlenmedi. ELF64 bu koşuya dahil değil.
+
+### R2 — eksik ALIAS hedefi ve sınıf örnekleri
+
+Ön işlemci düz ALIAS satırını ayrıştırıcıya göndermeden tüketiyordu.
+Hedef olmadığında program başarıyla bitiyordu. AS veya eşittir
+sonrası boş bırakılan ya da yorumla başlayan hedef için artık
+`ALIAS: alias name and target expected` hatası veriliyor.
+
+Hedefli denemede geçerli üç düz takma ad biçimi, modül değişkenleri ve
+statik yöntemler altı motorda 24/24 geçti. Yeni 24 olumsuz örnek AST
+yolunda beklenen tanıyı verdi. Sınıf ve ad çözümleme örnekleri için
+R2 koşucusu eski paketlerdeki motor listelerini uygulamıyor.
