@@ -201,3 +201,13 @@ Altı motorun her birinde aynı adların kullanıcı kodundan çağrılmasını
 sınar. Kapsam raporu ilgili satırı geçirmek için hem val programının
 başarısını hem de doğrudan çağrının reddini arar. Bu ek denetim ELF64
 için kanıt üretmez.
+
+Bağımsız tamsayı hesabıyla iki çalışma zamanında 53 bitlik sonuçların
+tamamını karşılaştırmak ve dört büyük tohum için altı motorun çıktılarını
+sınamak üzere aşağıdaki komutları çalıştırın. Programlar her tohumun
+ilk üç sonucunun milyonda bir basamaklarını yazdırır.
+
+```powershell
+python tests/r2_numeric_surface/check_rng.py --suite build/rng-wide
+python tests/support/run_six_engine_parity.py --compiler bin/uxb.exe --suite build/rng-wide --out build/rng-wide-run --exact-lines --engines AST MIR AST-x64 MIR-x64 JS WASM
+```

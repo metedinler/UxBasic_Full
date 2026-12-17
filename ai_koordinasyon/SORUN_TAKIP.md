@@ -13735,3 +13735,17 @@ SQR 6/6 geçti. Her motorda 245 satır örnekle doğrulandı, kaldırılan
 * Windows x64 sayısal IR testi 218 AST ve 762 MIR kaydıyla geçti.
   Denetim etkin kodda 0 metin tabanlı dağıtım, arşivde 609 eşleşme
   bildirdi. Bu sayım tüm dil özelliklerinin uygulandığı anlamına gelmez.
+
+### R2 — e51962a9 derlemesi, Windows x64 (Wine ve Node)
+
+Altı motorda ana paket 2844/2844 geçti. Bunun 486'sı beklenen çıktıyla
+karşılaştırılan program yürütmesi, 2358'i beklenen hata denetimidir.
+Dahili VAL için ek 66 ret denetimi ve üretilen çağrıların AST/MIR
+doğrulaması rapora bağlandı. Her motorda 263 örnek ve kaldırılmış
+14 öğe doğrulandı. 213 satır eşlenmedi. SQR geçerli, SQRT kaldırıldı.
+
+REF ve DATA ayrı ayrı 54/54, TIMER 48/48, SQR 6/6 geçti. Büyük tohumlar için 24/24
+yürütmede ilk üç sayının milyonda bir basamakları eşleşti. Bağımsız
+tamsayı hesabıyla JS ve WASM üreticilerinin her birinde sekiz tohumdan
+16'şar çekilişin 53 biti karşılaştırıldı. Görev başına RNG durumu,
+QuickJS ve doğrudan Windows çalıştırması bu koşuda sınanmadı.
