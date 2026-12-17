@@ -13245,3 +13245,17 @@ Açık kapsam eski AST-x64 üreticisi ve ödünç alınmış üç alanlı
 tanımlayıcılardır. Bu parametrelerde yalnızca adres denetlenir.
 Fonksiyonlar arasında paylaşılan REF değerleri ve farklı sahiplere
 koşullu yeniden bağlama ayrıca sınanmalıdır.
+
+#### KAPSAM-175 — HEX, OCT ve BIN argüman sayısı (ÇÖZÜLDÜ)
+
+HEX() çağrısında AST hata verirken MIR 0 yazıp başarıyla çıkıyordu.
+JS ve WAT üretimi de çağrıyı kabul ediyordu. Ortak anlam denetimi artık
+yerleşik HEX, OCT ve BIN için tam bir argüman arıyor. Eksik veya fazla
+argümanda UXB_RADIX_ARGUMENT_COUNT ile üretimden önce duruyor.
+
+Windows x64 derleyicisi Wine altında sınandı. tests/r2_numeric_surface
+içindeki radix, radix_signed ve radix_wide için AST, MIR, AST-x64,
+MIR-x64, JS ve WASM çıktıları beklenen metinlerle eşleşti (18/18).
+HEX(), OCT(1, 2) ve BIN() altı yolda da çıkış kodu 1 ve aynı tanı
+kodu ile reddedildi (18/18). x64 için NASM ve MinGW, web için Node
+ve wat2wasm kullanıldı. Test betiği eksik sonuçları artık reddediyor.

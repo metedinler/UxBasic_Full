@@ -1,6 +1,6 @@
-"""R2 radix text builtins: six-engine positive parity."""
+"""R2 radix text builtins: six-engine output and diagnostic parity."""
 from pathlib import Path
-import importlib.util, json, subprocess, sys
+import importlib.util, json, sys
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("six", ROOT / "tests/support/run_six_engine_parity.py")
@@ -14,7 +14,9 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    for src in fixture_root.glob("*.uxb"):
+    positives = ["radix", "radix_signed", "radix_wide"]
+    for stem in positives:
+        src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
     for expected in (fixture_root / "expected").glob("*.txt"):
         (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
@@ -22,7 +24,30 @@ def main():
     run = six.run([sys.executable, ROOT / "tests/support/run_six_engine_parity.py", "--compiler", compiler,
                    "--suite", positive, "--out", parity], ROOT, 180)
     results = json.loads((parity / "results.json").read_text(encoding="utf-8")) if (parity / "results.json").is_file() else {}
-    checks = [("positive/" + c.get("engine", ""), bool(c.get("passed"))) for c in results.get("cases", [])]
+    cases = results.get("cases", [])
+    required = {(stem, engine) for stem in positives for engine in six.ENGINES}
+    actual = {(Path(c["source"]).stem, c["engine"]) for c in cases}
+    if run["exitCode"] or run["timedOut"] or actual != required or len(cases) != len(required):
+        print(run["stdout"], run["stderr"], file=sys.stderr)
+        print("Positive parity run failed or incomplete", file=sys.stderr)
+        return 1
+    checks = [(Path(c["source"]).stem + "/" + c["engine"], c["passed"]) for c in cases]
+    commands = {
+        "AST": ["run", "-e", "ast"], "MIR": ["run", "-e", "mir"],
+        "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
+        "JS": ["js"], "WASM": ["wat"],
+    }
+    for stem, name in [("negative_text", "HEX"), ("negative_oct", "OCT"), ("negative_bin", "BIN")]:
+        for engine, args in commands.items():
+            folder = out / stem / engine
+            folder.mkdir(parents=True)
+            stage = six.run([compiler, *args, fixture_root / (stem + ".uxb"),
+                             "--out-root", folder], folder, 30)
+            (folder / "stage.json").write_text(json.dumps(stage, indent=2), encoding="utf-8")
+            diagnostic = "UXB_RADIX_ARGUMENT_COUNT: " + name + " expects one argument"
+            ok = (stage["exitCode"] > 0 and not stage["timedOut"]
+                  and diagnostic in stage["stdout"] + stage["stderr"])
+            checks.append((stem + "/" + engine, ok))
     passed = sum(ok for _, ok in checks); failed = len(checks) - passed
     print(f"Six-engine numeric checks: {len(checks)} PASS: {passed} FAIL: {failed}")
     (out / "results.json").write_text(json.dumps({"compiler": str(compiler), "passed": passed, "failed": failed,
