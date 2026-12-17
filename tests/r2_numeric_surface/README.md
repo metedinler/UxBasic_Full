@@ -10,6 +10,7 @@ python tests/r2_wstring_each/run_tests.py bin/uxb.exe build/r2-run/wstring
 python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin --out build/r2-run/filetypes
 python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
 python tests/r2_numeric_surface/check_declare.py bin/uxb.exe build/r2-run/declare
+python tests/r2_numeric_surface/check_events.py bin/uxb.exe build/r2-run/events
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
@@ -335,3 +336,22 @@ de doğrular. Aynı `SUB` çağrısının sayı, koşul, çıktı, argüman ve a
 değeri olarak kullanımı `UXB_VOID_VALUE` vermelidir. `DIM n AS VOID`
 için ayrıca bilinmeyen tür tanısı aranır. Bu satır içsel değer yokluğunu
 test eder. `VOID` bir değişken türü olarak açılmadı.
+
+### EVENT, SLOT, TRIGGER, ON ve OFF
+
+`check_events.py` altı motor için 24 program ve 12 hatalı örnek çalıştırır.
+İç içe tetiklemede TASKIN değerinin geri yüklenmesini, açma ve kapamayı,
+aynı numarada değiştirmeyi, etkin olmayan olayları ve sınır kimliklerini
+sınar. Negatif örnekler bilinmeyen hedef, eski takma ad, kesirli kimlik,
+yanlış argüman sayısı ve belirsiz olay bağlantısını kapsar.
+
+`check_declare.py` ile ortak doğrulama kodu, aynı derleyicinin ve çalışma
+zamanının kullanıldığını kontrol eder. Kaynak özeti, beklenen çıktı,
+gerçek çıktı ve her negatif komutun tanısı ayrı doğrulanır. İlgili
+çalıştırma eksik olduğunda matris satırı başarılı sayılmaz.
+
+### SADD
+
+Ana paket yedi metin adresi programını ve iki tür reddini çalıştırır.
+Web sınır ve yazma denetimleri için `tests/r2_address/README.md` içindeki
+ayrı komutu da çalıştırın.

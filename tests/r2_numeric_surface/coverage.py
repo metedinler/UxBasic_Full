@@ -75,6 +75,11 @@ def read_checks(directory):
         from check_declare import checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
         data["checks"].extend(checks(declarations.resolve(), main))
+    events = directory / "events"
+    if events.exists():
+        from check_events import checks as event_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        data["checks"].extend(event_checks(events.resolve(), main))
     return data["checks"]
 
 

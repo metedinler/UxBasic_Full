@@ -444,3 +444,17 @@ REJECTIONS["sadd_bad_literal"] = ("DIM p AS PTR\np = SADD(5)",
                                   "SADD expects a string literal or identifier argument")
 SYNTAX["SADD"] = ("sadd_variable", "sadd_literal", "sadd_empty", "sadd_length_scan",
                   "sadd_dword", "sadd_utf8", "sadd_alias", "sadd_bad_variable", "sadd_bad_literal")
+
+# Require execution and rejection evidence separately for each event surface.
+SYNTAX["EVENT"] = ("event_nested", "event_payload", "event_pair", "event_off",
+                   "neg_unknown_event", "neg_extra_event", "ambiguous_event")
+SYNTAX["SLOT"] = ("slot_edges", "slot_radix", "slot_independent", "slot_independent_replace",
+                  "slot_replace", "slot_replace_off", "slot_replace_same", "slot_radix_replace",
+                  "fractional_id", "stale_alias", "stale_target")
+SYNTAX["TRIGGER"] = ("slot_direct", "slot_alias", "event_nested", "slot_do", "slot_case",
+                     "slot_else", "slot_if", "slot_loop", "fractional_trigger", "neg_extra_event",
+                     "neg_unknown_event", "ambiguous_event")
+SYNTAX["ON"] = ("slot_toggle", "slot_toggle_alias", "slot_toggle_rebind", "slot_radix_toggle",
+                "missing_on", "neg_wrong_on")
+SYNTAX["OFF"] = ("event_off", "slot_disabled", "slot_toggle", "slot_toggle_alias", "slot_radix_toggle",
+                 "range_off", "neg_wrong_off", "ambiguous_event_control")

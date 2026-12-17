@@ -14039,3 +14039,26 @@ tür kontrolü eklendikten sonra iki hatalı örneğin 12 denetimi geçti.
 Beş eski ve iki yeni örneğin 42 yürütmesi geçti. `çĞ` için baytlar
 195, 167, 196, 158, 0 olarak doğrulandı. Web sınır ve yazma
 denetimleri 24/24 geçti. Önceki VARPTR testlerinin 36/36 sonucu korundu.
+
+### R2 — EVENT, SLOT, TRIGGER, ON ve OFF
+
+`tests/r2_call_context` içindeki 24 programın altı motordaki 144 yürütmesi
+beklenen çıktıyla eşleşti. Bunlara iç içe tetikleme, TASKIN aktarımı,
+0 ve 255 kimlikleri, farklı tabanda yazılmış kimlikler, kayıt değiştirme
+ve bağımsız açma kapama örnekleri dahil. 12 olumsuz örneğin 72 tanısı
+da eşleşti. Özellikle aynı olaya birden fazla kayıt bağlı olduğunda
+belirsiz çağrı ve kapatma işlemleri reddediliyor.
+
+`check_events.py` ve `check_declare.py` aynı doğrulama kodunu kullanıyor.
+Farklı derleyici, değiştirilmiş kaynak özeti, yanlış beklenen veya gerçek
+çıktı, yinelenmiş ve eksik yürütme ile yapılan altı denetim tutarsızlığı
+yakaladı. Eski kaynaklarda izin verilen tek satırlık EVENT bildirimi
+korundu. Bu yüzden END EVENT olmayan bildirim tek başına olumsuz
+örnek olarak kullanılmadı.
+
+SADD ve beş olay satırıyla birlikte 359 örnek ve 14 kaldırma reddi
+altı motorda doğrulandı. 490 maddeden 117'si açık. Ana paket 936
+yürütme ve 2.952 ret denetiminden oluşuyor. Ayrı olay paketinin 216
+sonucu bu toplama dahil değil. Windows x64 çalıştırmaları Wine,
+JS ve WASM çalıştırmaları Node üzerinden yapıldı. Linux ELF64 ile
+KAPSAM-174 beklemede.
