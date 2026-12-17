@@ -196,10 +196,6 @@ Private Sub MIRX64EnsureRedimScratch(ByRef cg As MIRX64Context)
     End If
 End Sub
 
-Private Sub MIRX64EnsureRefStaleScratch(ByRef cg As MIRX64Context)
-    If InStr(cg.bssText, "__uxb_ref_stale_ptr") = 0 Then MIRX64EmitBss cg, "__uxb_ref_stale_ptr: resq 1"
-End Sub
-
 ' S-068: every DIM'd array owns a three-qword DESCRIPTOR at its .bss label:
 '   +0  heap pointer to the element block   (what every pre-S-068 access already read)
 '   +8  lower bound
@@ -381,7 +377,7 @@ Function MIRX64EnsureArraySlot(ByRef cg As MIRX64Context, ByRef nameText As Stri
         Return 1
     End If
 
-    MIRX64EmitBss cg, cg.arrays(idx).labelText & ": resq 3"
+    MIRX64EmitBss cg, cg.arrays(idx).labelText & ": resq 4"
     If deferAllocation = 0 Then
         If MIRX64EmitArrayAlloc(cg, cg.arrays(idx).labelText, cg.arrays(idx).byteLength, errText) = 0 Then Return 0
         MIRX64EmitArrayDescriptorBounds cg, cg.arrays(idx).labelText, lowerBound, upperBound
@@ -432,6 +428,31 @@ End Function
 ' refuse it). The backing array's live descriptor gives the bounds: same storage while the REF is not stale
 ' (REDIM with live REFs swaps storage and is caught by the stale check before this), upper = lower - 1 after
 ' ERASE -> "array index out of bounds <backing>".
+Private Function MIRX64RefSnapshot(ByRef key As String) As String
+    Return MIRX64FrameArraySlotName(key, "REF_VERSION")
+End Function
+
+' Private descriptors append one version word to the runtime's three-word ABI.
+' Never touch this extension on a borrowed descriptor.
+Private Function MIRX64OwnsVersion(ByRef cg As MIRX64Context, ByVal idx As Integer) As Integer
+    Return cg.arrays(idx).isParam = 0 OrElse MIRX64IsFrameArray(cg, cg.arrays(idx).nameText) <> 0
+End Function
+
+Private Function MIRX64TransferVersion(ByRef cg As MIRX64Context, ByRef ins As MIRIRInstruction, ByRef errText As String) As Integer
+    Dim dstOff As Integer, srcOff As Integer, ai As Integer
+    If MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(ins.result), dstOff) = 0 Then Return 1
+    If MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(ins.operands(0)), srcOff) Then
+        MIRX64Emit cg, "    mov r10, " & MIRX64RbpRef(srcOff)
+    ElseIf MIRX64FindArrayIndex(cg, ins.operands(0), ai) AndAlso MIRX64OwnsVersion(cg, ai) Then
+        If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "r10", errText) = 0 Then Return 0
+        MIRX64Emit cg, "    mov r10, [r10 + 24]"
+    Else
+        MIRX64Emit cg, "    mov r10, -1"
+    End If
+    MIRX64Emit cg, "    mov " & MIRX64RbpRef(dstOff) & ", r10"
+    Return 1
+End Function
+
 Private Function MIRX64EmitRefAliasElementAddress(ByRef cg As MIRX64Context, ByVal arrIdx As Integer, ByRef indexOperand As String, ByRef regName As String, ByRef errText As String) As Integer
     If MIRX64LoadOperandToReg(cg, indexOperand, "rax", errText) = 0 Then Return 0
     If MIRX64EmitArrayBoundsCheck(cg, arrIdx, "rax", errText) = 0 Then Return 0
@@ -453,29 +474,26 @@ Function MIRX64EmitArrayAddressToReg(ByRef cg As MIRX64Context, ByRef arrayName 
     Dim isRefAlias As Integer = MIRX64ResolveRefArrayAlias(cg, arrayName, refAliasName)
     If isRefAlias <> 0 And UCase(Trim(refAliasName)) <> UCase(Trim(arrayName)) Then
         If MIRX64FindArrayIndex(cg, refAliasName, arrIdx) = 0 Then errText = "MIR x64 arrays: REF backing array not declared: " & refAliasName: Return 0
-        MIRX64EnsureRefStaleScratch cg
         If MIRX64LoadOperandToReg(cg, arrayName, "r11", errText) = 0 Then Return 0
-        Dim staleOkAlias As String = MIRX64NextLabel(cg, "ref_not_stale")
-        MIRX64Emit cg, "    cmp r11, qword [rel __uxb_ref_stale_ptr]"
-        MIRX64Emit cg, "    jne " & staleOkAlias
-        If MIRX64EmitArrayAllocErrorExit(cg, "stale REF after REDIM", errText) = 0 Then Return 0
-        MIRX64Emit cg, staleOkAlias & ":"
+        If MIRX64EmitArrayDescriptorAddrToReg(cg, refAliasName, "r10", errText) = 0 Then Return 0
+        Dim invalidRef As String = MIRX64NextLabel(cg, "ref_expired")
+        Dim validRef As String = MIRX64NextLabel(cg, "ref_valid")
+        Dim snapOff As Integer
+        If MIRX64OwnsVersion(cg, arrIdx) AndAlso MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(arrayName), snapOff) Then
+            MIRX64Emit cg, "    mov rax, " & MIRX64RbpRef(snapOff)
+            MIRX64Emit cg, "    cmp rax, [r10 + 24]"
+            MIRX64Emit cg, "    jne " & invalidRef
+        End If
+        MIRX64Emit cg, "    cmp r11, [r10]"
+        MIRX64Emit cg, "    je " & validRef
+        MIRX64Emit cg, invalidRef & ":"
+        If MIRX64EmitArrayAllocErrorExit(cg, "invalid or expired REF generation: stale REF after REDIM or ERASE", errText) = 0 Then Return 0
+        MIRX64Emit cg, validRef & ":"
         Return MIRX64EmitRefAliasElementAddress(cg, arrIdx, indexOperand, regName, errText)
     End If
     If MIRX64FindArrayIndex(cg, arrayName, arrIdx) = 0 Then
-        Dim aliasName As String
-        If MIRX64ResolveRefArrayAlias(cg, arrayName, aliasName) = 0 Or MIRX64FindArrayIndex(cg, aliasName, arrIdx) = 0 Then
-            errText = "MIR x64 arrays: array not declared in MIR x64 static array table: " & arrayName
-            Return 0
-        End If
-        MIRX64EnsureRefStaleScratch cg
-        If MIRX64LoadOperandToReg(cg, arrayName, "r11", errText) = 0 Then Return 0
-        Dim staleOk As String = MIRX64NextLabel(cg, "ref_not_stale")
-        MIRX64Emit cg, "    cmp r11, qword [rel __uxb_ref_stale_ptr]"
-        MIRX64Emit cg, "    jne " & staleOk
-        If MIRX64EmitArrayAllocErrorExit(cg, "stale REF after REDIM", errText) = 0 Then Return 0
-        MIRX64Emit cg, staleOk & ":"
-        Return MIRX64EmitRefAliasElementAddress(cg, arrIdx, indexOperand, regName, errText)
+        errText = "MIR x64 arrays: array not declared in MIR x64 static array table: " & arrayName
+        Return 0
     End If
 
     If MIRX64LoadOperandToReg(cg, indexOperand, regName, errText) = 0 Then Return 0
@@ -570,11 +588,10 @@ Private Function MIRX64EmitLiveResize(ByRef ins As MIRIRInstruction, ByRef cg As
     ' All source expressions have already been evaluated into MIR operands.
     ' Release the old MemoryRef registration and register the actual new block.
     MIRX64EnsureMemoryModeHelpers cg
-    MIRX64EnsureRefStaleScratch cg
     If MIRX64EmitArrayBasePtrToReg(cg, arrIdx, "rcx", errText) = 0 Then Return 0
-    MIRX64Emit cg, "    mov qword [rel __uxb_ref_stale_ptr], rcx"
     MIRX64Emit cg, "    call __uxb_memref_release"
     If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "rcx", errText) = 0 Then Return 0
+    If MIRX64OwnsVersion(cg, arrIdx) Then MIRX64Emit cg, "    inc qword [rcx + 24]"
     If MIRX64LoadOperandToReg(cg, ins.operands(1), "rdx", errText) = 0 Then Return 0
     If MIRX64LoadOperandToReg(cg, ins.operands(2), "r8", errText) = 0 Then Return 0
     Dim flags As ULongInt = CULngInt(cg.arrays(arrIdx).elementBytes)
@@ -611,6 +628,7 @@ Function MIRX64EmitDimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Con
         If MIRX64EmitArrayBasePtrToReg(cg, arrIdx, "rcx", errText) = 0 Then Return 0
         MIRX64Emit cg, "    call __uxb_memref_release"
         If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "rcx", errText) = 0 Then Return 0
+        If MIRX64OwnsVersion(cg, arrIdx) Then MIRX64Emit cg, "    inc qword [rcx + 24]"
         MIRX64Emit cg, "    xor edx, edx"
         MIRX64Emit cg, "    mov r8, -1"
         Dim resetFlags As ULongInt = 13835058055282163712ULL Or CULngInt(cg.arrays(arrIdx).elementBytes)

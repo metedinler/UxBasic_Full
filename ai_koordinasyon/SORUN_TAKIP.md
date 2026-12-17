@@ -13231,3 +13231,17 @@ Eski AST-x64 yolunda adlandırılmış REF(a) çözümlemesi eksik.
 MIR-x64 REDIM denetiminde tek bir eski adres saklanıyor. İki ayrı
 dizinin peş peşe boyutlandırılması ve aynı adresin tekrar tahsisi için
 kuşak denetimi gerekiyor. ERASE tanısı da diğer motorlarla eşitlenmeli.
+
+17 Aralık 2026 — MIR-x64 için kısmi çözüm
+
+Derleyicinin kendi oluşturduğu dizi tanımlayıcılarında ilk üç alanın
+yerleşimi korundu. Dördüncü alan REDIM ve ERASE ile artan kuşaktır.
+Saklanan REF ve kopyaları kendi kuşak değerlerini taşır. ref_two_bad
+önceden 777 yazıp normal çıkıyordu. Şimdi geçersiz REF hatası veriyor.
+ref_other_live yalnızca b değişince a başvurusunun 99 yazabildiğini
+doğrular. ERASE artık aynı kuşak tanısını veriyor.
+
+Açık kapsam eski AST-x64 üreticisi ve ödünç alınmış üç alanlı
+tanımlayıcılardır. Bu parametrelerde yalnızca adres denetlenir.
+Fonksiyonlar arasında paylaşılan REF değerleri ve farklı sahiplere
+koşullu yeniden bağlama ayrıca sınanmalıdır.
