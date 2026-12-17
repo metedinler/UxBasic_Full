@@ -13013,3 +13013,12 @@ Wine altında Win64 AST ile Win64 MIR yollarında geçti. İkinci örnek
 değerlerin silinmesini ve kaynak dizinin korunmasını denetler.
 Doğrulama I32 alanları içindir. Bu sonuç 64 bit tamsayıların web
 hedeflerindeki kesinliği veya yönetilen alanlar için genellenmemelidir.
+
+### KAPSAM-166 güncellemesi — işaretli sabitler
+
+Tek boyutlu sayısal alanın işaretli sabit iç indisi artık yerleşim
+tablosunun sabit ifade hesaplayıcısıyla çözülür. record_array_signed
+örneği -2 TO -1 aralığının iki ucunu kullanır. AST, MIR, ELF64,
+Wine altında Win64 AST ve Win64 MIR, JS ve WASM sonuçları 17 ve 19
+oldu. -3 indisini AST ile MIR reddetti ve ELF64 üretimi de durdu.
+Değişken iç indisli rows(i).samples(k) ve çok boyutlu iç alanlar açık.
