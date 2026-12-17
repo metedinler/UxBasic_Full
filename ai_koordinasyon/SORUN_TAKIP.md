@@ -12596,15 +12596,40 @@ WASM iki parçayı birleştiriyor. Mevcut 91 ve 92 numaralı çağrıların
 sürümün ürettiği çalışma zamanı kullanılmalı. Bu çözüm yalnız alan
 erişimine yöneliktir. Diğer köprü çağrıları ayrıca sınanmalıdır.
 
-### KAPSAM-137 — ELF64 sanal çağrı ve taban sınıf başvurusu (açık)
+### KAPSAM-137 — ELF64 sanal çağrı ve taban sınıf başvurusu (çözüldü)
 
-field_inherit sonucu 3. Ancak virtual_dispatch_new örneğinde ELF64,
-MIR_LOAD_CONST işleminde (MIR 2) duruyor. Beklenen sonuç 2. Taban türü
-ile gerçek nesne türü farklı olabiliyor. Sanal hedef gerçek türe göre
-belirlenmeli.
+virtual_dispatch_new eskiden MIR 2'de taban sınıfı tanımıyordu.
+ELF64 artık sınıf kimliğini MIR sınıf tablosundan alıyor. Sanal yuvayı
+alıcının gerçek sınıfıyla eşleştiriyor. Doğrudan çağrı hedefi korunuyor.
+virtual_dispatch_new ve virtual_dispatch_assign sonucu 2. virtual_rebind
+aynı çağrı yerinde sırasıyla taban, türev ve yöntemi miras alan ikinci
+türev için 6, 10, 10 üretiyor. virtual_stack yedi argümanla 775 veriyor.
 
-### KAPSAM-138 — ELF64 kurucu zinciri (açık)
+### KAPSAM-138 — ELF64 kurucu zinciri (çözüldü)
 
-constructor_inheritance_chain örneği MIR_METHOD_CALL işleminde (MIR 17)
-duruyor. Beklenen çıktı sırasıyla BASE_CTOR ve CHILD_CTOR. İki çağrı
-aynı nesneyi kullanmalı ve her kurucu yalnız bir kez çalışmalı.
+constructor_inheritance_chain MIR 17'de SUPER alıcısını çözemiyordu.
+SUPER kurucuyu mevcut nesneyle çağırıyor. Çıktı önce BASE_CTOR sonra
+CHILD_CTOR. ctor_chain_derived_without_ctor iki ayrı türev için 12 veriyor.
+ctor_this_virtual_direct taban kurucusunda doğrudan çağrı hedefini koruyor.
+
+### KAPSAM-139 — ELF64 kalıtımda DELETE (çözüldü)
+
+İlk koşuda virtual_sub_with_destructor 3 ve 9, delete_real_type 2 ve 9
+yazdı. Taban yıkıcıları eksikti. Artık nesneye bağlı silme yordamı,
+MIR tablosundaki yıkıcıları gerçek sınıftan tabana doğru aynı nesneyle
+çağırıyor. Yeni çıktılar sırasıyla 3, 7, 9 ve 2, 1, 9.
+
+### KAPSAM-140 — ELF64 sınıf ve arayüz parametreleri (çözüldü)
+
+param_receiver_virtual ve interface_arg_ok ilk denemede yordam imzasında,
+interface_dispatch ise MIR 2'de durdu. Değer olarak aktarılan sınıf ve
+arayüz başvuruları nesne kimliğini koruyor. Arayüz çağrısı modülün
+arayüz yuvası ve uygulayıcı sınıf üzerinden çözülüyor. Sınıf değişkenini
+BYREF ile yeniden bağlamak ayrı bir kapsamdır.
+
+### KAPSAM-141 — ELF64 nesne başvurusu taşıyan alanlar (açık)
+
+tests/oop_parity altında delete_child_in_destructor ve delete_field_target
+MIR 7'de MIR_FIELD_STORE işleminde durdu. class_field_nested yordam
+imzasında reddedildi. Nesne alanına atama başvuruyu korumalı. Yıkıcıda
+başka bir nesnenin silinmesi için beklenen sıra 7, 5, 8, 9.
