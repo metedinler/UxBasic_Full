@@ -377,8 +377,7 @@
       const a = Array.isArray(args) ? args : [];
       switch (op) {
         case "ABS": return typeof a[0] === "bigint" ? (a[0] < 0n ? -a[0] : a[0]) : Math.abs(Number(a[0] ?? 0));
-        case "SQR":
-        case "SQRT": return Math.sqrt(Number(a[0] ?? 0));
+        case "SQR": return Math.sqrt(Number(a[0] ?? 0));
         case "SIN": return Math.sin(Number(a[0] ?? 0));
         case "COS": return Math.cos(Number(a[0] ?? 0));
         case "TAN": return Math.tan(Number(a[0] ?? 0));

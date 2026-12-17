@@ -50,9 +50,11 @@ def main():
     parser.add_argument('--suite', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--timeout', type=int, default=90)
-    parser.add_argument('--engines', nargs='+', choices=ENGINES, default=ENGINES)
+    parser.add_argument('--engines', nargs='+', choices=ENGINES + ('ELF64',), default=ENGINES)
     parser.add_argument('--raw-cases', action='store_true',
                         help='Compare exact UTF-8 stdout bytes with suite/cases.json raw_stdout')
+    parser.add_argument('--exact-lines', action='store_true',
+                        help='Allow CRLF/LF differences only, preserving spaces and blank lines')
     parser.add_argument('--only', nargs='*')
     opts = parser.parse_args()
     compiler, suite, out = opts.compiler.resolve(), opts.suite.resolve(), opts.out.resolve()
@@ -77,6 +79,7 @@ def main():
         report['nativeRuntime'] = {'directory': str(runtime_dll.parent),
                                   'dllSha256': digest(runtime_dll),
                                   'importLibrarySha256': digest(implib)}
+    cross = os.name != 'nt' and runtime_dll is not None
     raw_cases = None
     if opts.raw_cases:
         raw_cases = json.loads((suite / 'cases.json').read_text(encoding='utf-8-sig'))
@@ -90,20 +93,33 @@ def main():
         elif not expected_file.is_file():
             raise RuntimeError(f'Positive oracle missing: {expected_file}')
         else:
-            expected = normalized(expected_file.read_text(encoding='utf-8-sig'))
+            expected = expected_file.read_text(encoding='utf-8-sig')
+            if not opts.exact_lines:
+                expected = normalized(expected)
         for engine in opts.engines:
             folder = out / source.stem / engine
             folder.mkdir(parents=True)
             common = [compiler, 'run', source, '--out-root', folder]
             stages = []
             native_runtime = None
+            expected_stages = 2
             if engine in ('AST', 'MIR'):
                 capture = folder / 'program_stdout.txt'
                 common += ['--interpreter-backend', engine, '--console-mode', 'CAPTURE',
                            '--program-output-out', capture]
                 stages.append(run(common, folder, opts.timeout))
             else:
-                if engine in ('MIR-x64', 'AST-x64'):
+                if engine == 'ELF64':
+                    artifact = folder / 'program'
+                    build = [compiler, 'elf64', source, '-o', artifact]
+                    execute = [artifact]
+                elif cross and engine in ('MIR-x64', 'AST-x64'):
+                    artifact = folder / 'program.exe'
+                    build = [compiler, 'asm', source, '--x64-mode', engine.split('-')[0],
+                             '--emit-x64-nasm-out', 'program.asm', '--out-root', folder]
+                    execute = [os.environ.get('WINE', 'wine'), artifact]
+                    expected_stages = 4
+                elif engine in ('MIR-x64', 'AST-x64'):
                     artifact = folder / 'program.exe'
                     build = [compiler, 'bld', source, '--out-root', folder, '-o', artifact]
                     if engine == 'AST-x64':
@@ -120,7 +136,19 @@ def main():
                              f'--wat2wasm={w2w}']
                     execute = [node, folder / 'run_wasm.js']
                 stages.append(run(build, folder, opts.timeout))
-                if engine in ('MIR-x64', 'AST-x64'):
+                if cross and engine in ('MIR-x64', 'AST-x64'):
+                    for command in (
+                        [os.environ.get('NASM', 'nasm'), '-f', 'win64', 'program.asm', '-o', 'program.obj'],
+                        [os.environ.get('CCWIN', 'x86_64-w64-mingw32-gcc'), 'program.obj',
+                         implib, '-o', artifact],
+                    ):
+                        if stages[-1]['exitCode'] or stages[-1]['timedOut']:
+                            break
+                        stages.append(run(command, folder, opts.timeout))
+                    if artifact.is_file():
+                        for dll in runtime_dll.parent.glob('*.dll'):
+                            shutil.copyfile(dll, folder / dll.name)
+                elif engine in ('MIR-x64', 'AST-x64'):
                     match = re.search(r'build tamamlandi:\s*([^\r\n]+)', stages[-1]['stdout'])
                     if match:
                         produced = Path(match.group(1).strip()).resolve()
@@ -144,10 +172,10 @@ def main():
             if opts.raw_cases:
                 matches = output == expected.encode('utf-8')
             else:
-                actual = normalized(actual)
+                actual = actual.replace("\r\n", "\n") if opts.exact_lines else normalized(actual)
                 matches = output is not None and actual == expected
             passed = (all(s['exitCode'] == 0 and not s['timedOut'] for s in stages)
-                      and (engine in ('AST', 'MIR') or len(stages) == 2) and matches
+                      and (engine in ('AST', 'MIR') or len(stages) == expected_stages) and matches
                       and (native_runtime is None or native_runtime['matchesConfigured']))
             case = {'source': str(source), 'sourceSha256': digest(source), 'engine': engine,
                     'expected': expected, 'actual': actual, 'passed': passed, 'stages': stages}

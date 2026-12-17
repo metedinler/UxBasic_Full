@@ -13268,3 +13268,50 @@ sınandı. Windows x64 Wine ortamında 6 çalıştırmanın her birinde 18
 satır beklenen metinle eşleşti. Her işlevin boş çağrısı ayrı kaynakla
 altı yolda reddedildi (108/108). LEN bir veya iki argüman, diğerleri
 tek argüman beklediğini bildirdi. Bunlar seçili örneklerdir.
+
+#### 17 Aralık 2026 — R2 işlev ve işleç eşliği (KISMİ)
+
+Kullanıcı kararıyla KAPSAM-174 ertelendi. Karekökün tek kaynak adı SQR.
+SQRT(49) TIP-P6 ile reddedilir. Tür raporunda 119 kayıt var. SQR,
+INSTANCEOF ve VALU64N korunuyor. İç MIR_SQRT ve çalışma zamanı sqrt
+adları dilde ikinci bir yazım oluşturmaz. R2 matrisinin tarihsel 382.
+satırını kaldırılmış adın negatif testi olarak izliyoruz.
+
+[Denetimi çalıştırma](../tests/r2_numeric_surface/README.md) ·
+[490 satırlık sonuç dizini](../docs/analiz/R2_20261217.tsv)
+
+13 olumlu program ve 131 hatalı girdi kullanıldı. LEFT, RIGHT, TRIM
+argüman sayıları yerel bildirimler çözüldükten sonra denetleniyor.
+Windows AST-x64 rapor dizini iki farklı yol ayracıyla oluşturulabiliyor.
+WASM tamsayı üs alma işlemi bağlı olmayan host çağrısı yerine tamsayı
+yardımcısını kullanıyor. x64 programları NASM ve MinGW ile üretildi,
+Wine altında çalıştı. JS ve gerçek WASM çıktıları Node ile çalıştı.
+
+R2'de 85 öğenin seçili örnekleri geçti. SQRT reddi ayrı sayıldı.
+404 satırın bu pakette iki yönlü kanıtı yok. Bu sayılar tüm tip,
+profil, yan etki ve sınır durumlarının kapsandığı anlamına gelmez.
+
+#### 17 Aralık 2026 — Kılavuz Ek D ve eski yazımlar (AÇIK)
+
+analiz.zip içindeki UXB_DIL_YUZEYI_KULLANIM_KLAVUZU_20261209.md
+17 Aralık sürümü incelendi. tests/r2_data_read_restore/data_read_restore.uxb
+için beklenen iki satır 10 ve 20. Linux derleyicisinde AST, MIR, MIR-x64,
+JS ve WASM geçti. AST-x64 DATA_STMT düğümünü reddetti. ELF64 yordam
+imzası veya MIR hatası verdi. Beş başarılı koşu bu açığı kapatmıyor.
+
+Ek D.8 ile karşılaştırıldığında PRINT 1 NXOR 0, EQV, EQA ve işleç IFF
+yedi yolda da kabul ediliyor. DIM x AS BIGINT altı yolda kabul ediliyor,
+ELF64 üretimi 18 ile duruyor. Bunlar eski adları reddetme tanısının
+yerine geçmez. IFF işlevi ile IFF işleci ayrı sınanmalı.
+Ek D.1–D.4 kapsamındaki demetler, koleksiyon metotları, akış ve görev
+yapıları, sözleşmeler ve DISPOSE için tam eşlik kanıtı henüz yok.
+
+#### Full Windows x64 koşusu
+
+Bulutta Full kaynaklarından üretilen PE32+ derleyici Wine altında
+864/864 geçti. 78 olumlu çalıştırma ve 786 tanı sınandı. FreeBASIC
+1.10.1 çalışma zamanı ThreadCall kapalı olarak çapraz derlendi.
+Bu koşu yerel Windows veya görev kitaplıklarının tüm profillerini
+kapsamaz. Full dizininde ELF64 sütunu INCOMPLETE olarak kalır.
+[Linux koşusu](https://github.com/metedinler/uXBasiC-Linux/blob/a87f3da6/docs/analiz/R2_20261217.tsv)
+aynı testlerin ELF64 dahil 1.008/1.008 sonucunu içerir.

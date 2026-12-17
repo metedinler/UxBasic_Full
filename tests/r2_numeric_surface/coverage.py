@@ -1,0 +1,55 @@
+"""Join this suite's actual results to all 490 R2 rows. No inference from spelling."""
+import csv
+import json
+from pathlib import Path
+import sys
+from operator_cases import OPERATORS, operator_id
+
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX = ROOT / "doc/tasarim/UXB_20261201_TASARIM_FINAL_R2/04_MOTOR_TAM_YUZEY_MATRISI_R2.tsv"
+ENGINES = ["AST", "MIR", "AST-x64", "MIR-x64", "JS", "WASM", "ELF64"]
+PROBES = {
+    "unary": "ABS ASC ATN CHR COS EXP FIX INT LCASE LEN LOG LTRIM RTRIM SGN SIN SQR TAN UCASE",
+    "text": "LEFT RIGHT MID TRIM SPACE STR",
+    # STRING is a type row in R2. STRING(count, text) alone does not cover that contract.
+    "conversions": "CINT CLNG CDBL CSNG ISNAN ISINF ISFINITE",
+}
+
+
+def write_coverage(directory):
+    data = json.loads((directory / "results.json").read_text(encoding="utf-8"))
+    checks = {item["name"]: item["passed"] for item in data["checks"]}
+    if len(checks) != len(data["checks"]):
+        raise ValueError("Duplicate test result")
+    with MATRIX.open(encoding="utf-8-sig") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    if len(rows) != 490:
+        raise ValueError("R2 matrix changed, review probe mapping")
+    probes = {name: stem for stem, names in PROBES.items() for name in names.split()}
+    operators = {op: stem for stem, tokens in OPERATORS.items() for op in tokens}
+    probes.update(operators)
+    if probes.keys() - {row["Öğe"] for row in rows}:
+        raise ValueError("Unknown R2 item")
+    with (directory / "r2.tsv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(["R2", "Öğe", "Tür", "Test", *ENGINES])
+        for index, row in enumerate(rows, 1):
+            name = row["Öğe"]
+            stem = "negative_sqrt" if name == "SQRT" else probes.get(name)
+            statuses = []
+            for engine in ENGINES:
+                status = "UNMAPPED"
+                if name == "SQRT":
+                    rejected = checks.get(f"negative_sqrt/{engine}")
+                    status = "INCOMPLETE" if rejected is None else ("REMOVED_PASS" if rejected else "FAIL")
+                elif stem:
+                    keys = [stem, operator_id(name)] if name in operators else [
+                        stem, "missing_" + name, "extra_" + name]
+                    results = [checks.get(f"{key}/{engine}") for key in keys]
+                    status = "FAIL" if False in results else "SAMPLE_PASS" if all(results) else "INCOMPLETE"
+                statuses.append(status)
+            writer.writerow([index, name, row["Tür"], stem or "", *statuses])
+
+
+if __name__ == "__main__":
+    write_coverage(Path(sys.argv[1]))

@@ -1,31 +1,33 @@
-"""R2 radix text builtins: six-engine output and diagnostic parity."""
+"""R2 numeric and text builtins across six engines and optional Linux ELF64."""
 from pathlib import Path
 import importlib.util, json, sys
+from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("six", ROOT / "tests/support/run_six_engine_parity.py")
 six = importlib.util.module_from_spec(spec); spec.loader.exec_module(six)
 
 def main():
-    if len(sys.argv) != 3:
-        print("usage: run_tests.py COMPILER OUT", file=sys.stderr); return 2
+    if len(sys.argv) != 3 and not (len(sys.argv) == 4 and sys.argv[3] == '--elf64'):
+        print("usage: run_tests.py COMPILER OUT [--elf64]", file=sys.stderr); return 2
     compiler = Path(sys.argv[1]).resolve(); out = Path(sys.argv[2]).resolve(); out.mkdir(parents=True, exist_ok=False)
     positive = out / "positive"
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    positives = ["radix", "radix_signed", "radix_wide", "unary"]
+    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
     for expected in (fixture_root / "expected").glob("*.txt"):
         (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
+    engines = six.ENGINES + (("ELF64",) if len(sys.argv) == 4 else ())
     parity = out / "six_engines"
     run = six.run([sys.executable, ROOT / "tests/support/run_six_engine_parity.py", "--compiler", compiler,
-                   "--suite", positive, "--out", parity], ROOT, 180)
+                   "--suite", positive, "--out", parity, "--exact-lines", "--engines", *engines], ROOT, 600)
     results = json.loads((parity / "results.json").read_text(encoding="utf-8")) if (parity / "results.json").is_file() else {}
     cases = results.get("cases", [])
-    required = {(stem, engine) for stem in positives for engine in six.ENGINES}
+    required = {(stem, engine) for stem in positives for engine in engines}
     actual = {(Path(c["source"]).stem, c["engine"]) for c in cases}
     if run["exitCode"] or run["timedOut"] or actual != required or len(cases) != len(required):
         print(run["stdout"], run["stderr"], file=sys.stderr)
@@ -37,29 +39,63 @@ def main():
         "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
         "JS": ["js"], "WASM": ["wat"],
     }
-    negatives = []
+    if "ELF64" in engines:
+        commands["ELF64"] = ["elf64"]
+    negatives = [(fixture_root / "negative_sqrt.uxb", "SQRT kaldirildi; SQR kullanin (TIP-P6)")]
     for stem, name in [("negative_text", "HEX"), ("negative_oct", "OCT"), ("negative_bin", "BIN")]:
         negatives.append((fixture_root / (stem + ".uxb"),
                           "UXB_RADIX_ARGUMENT_COUNT: " + name + " expects one argument"))
-    for line in (positive / "unary.uxb").read_text(encoding="utf-8").splitlines():
-        name = line.split("(", 1)[0].split()[1]
-        source = out / ("missing_" + name + ".uxb")
-        source.write_text(f"PRINT {name}()\n", encoding="utf-8")
-        count = "1 to 2" if name == "LEN" else "exactly 1"
-        negatives.append((source, f"{name} expects {count} argument(s)"))
+    arities = {"LEN": "1 to 2", "MID": "2 to 3", "LEFT": "exactly 2",
+               "RIGHT": "exactly 2", "STRING": "exactly 2"}
+    functions = [line.split("(", 1)[0].split()[1] for line in
+                 (positive / "unary.uxb").read_text(encoding="utf-8").splitlines()]
+    functions += ["LEFT", "RIGHT", "MID", "TRIM", "SPACE", "STR", "CINT", "CLNG",
+                  "CDBL", "CSNG", "ISNAN", "ISINF", "ISFINITE", "STRING"]
+    for name in functions:
+        count = arities.get(name, "exactly 1")
+        diagnostic = f"{name} expects {count} argument(s)"
+        if name in ("LEFT", "RIGHT", "TRIM"):
+            diagnostic = "UXB_TEXT_ARGUMENT_COUNT: " + diagnostic
+        for label, args in (("missing", ""), ("extra", "1, 2, 3, 4")):
+            source = out / f"{label}_{name}.uxb"
+            source.write_text(f"PRINT {name}({args})\n", encoding="utf-8")
+            negatives.append((source, diagnostic))
+    for name in ("ABS", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "SQR", "SGN"):
+        source = out / f"text_{name}.uxb"
+        source.write_text(f'PRINT {name}("5")\n', encoding="utf-8")
+        negatives.append((source, f"{name} takes a number, not text"))
+    for tokens in OPERATORS.values():
+        for token in tokens:
+            source = out / (operator_id(token) + ".uxb")
+            if token in OPERATORS["assign"]:
+                prefix = "DIM x AS I32 = 1\nx "
+            elif token in ("NOT", "~", "!"):
+                prefix = "PRINT "
+            else:
+                prefix = "PRINT 7 "
+            source.write_text(prefix + token + "\n", encoding="utf-8")
+            negatives.append((source, "expression expected near EOL"))
     for source, diagnostic in negatives:
         stem = source.stem
         for engine, args in commands.items():
             folder = out / stem / engine
             folder.mkdir(parents=True)
-            stage = six.run([compiler, *args, source,
-                             "--out-root", folder], folder, 30)
+            extra = ["--out-root", folder]
+            log = folder / "elf64.log"
+            if engine == "ELF64":
+                extra = ["-o", folder / "program"]
+            cmd = [compiler, *args, source, *extra]
+            if engine == "ELF64":
+                cmd = ["env", f"UXB_ELF64_LOG={log}", *cmd]
+            stage = six.run(cmd, folder, 30)
+            if engine == "ELF64" and log.is_file():
+                stage["stderr"] += log.read_text(encoding="utf-8")
             (folder / "stage.json").write_text(json.dumps(stage, indent=2), encoding="utf-8")
             ok = (stage["exitCode"] > 0 and not stage["timedOut"]
                   and diagnostic in stage["stdout"] + stage["stderr"])
             checks.append((stem + "/" + engine, ok))
     passed = sum(ok for _, ok in checks); failed = len(checks) - passed
-    print(f"Six-engine numeric checks: {len(checks)} PASS: {passed} FAIL: {failed}")
+    print(f"{len(engines)}-engine numeric checks: {len(checks)} PASS: {passed} FAIL: {failed}")
     (out / "results.json").write_text(json.dumps({"compiler": str(compiler), "passed": passed, "failed": failed,
         "checks": [{"name": n, "passed": ok} for n, ok in checks]}, ensure_ascii=False, indent=2), encoding="utf-8")
     return int(failed != 0)
