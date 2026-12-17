@@ -13082,3 +13082,17 @@ ayrı denetlenir. record_grid_bounds geçerli bir komşu hücreye taşabilecek
 hatalı son ekseni yakalar. FOR EACH değişkeni üzerinde item.cells(i,j)
 ayrıca ele alınmalı. İlk denemede iki yorumlayıcı da yöntem çağrısı
 hatası verdi.
+
+### KAPSAM-166 ve KAPSAM-167 — tek kayıt ve döngüde çok boyutlu alan
+
+inline_grid, record_grid_each ve inline_grid_bounds yedi yürütme
+yolunda doğrulandı. Önceden Win64 AST iki indisli erişimi yöntem
+çağrısı olarak ele alıyordu. JS boş bir sonraki kayda geçerken eski
+dizi değerini koruyordu. Yeni test ikinci turda sıfırları, kayıt
+kopyasına yazılan 51 değerini ve kaynakta kalan 31 değerini denetler.
+
+Doğrudan kayıt dizisi ve tek kayıt erişimi aynı MIR eksen denetimini
+kullanır. ELF64 çok boyutlu alanı sıfır tabanlı düz depoda tutar.
+Tek boyutlu alanların özgün alt sınırları korunur. Bu denetimler
+sayısal I32 hücrelere aittir. İç dizinin elemanının başka bir kayıt
+olduğu durum, çok boyutlu REF ve bütün taşıyıcı türleri açık kalıyor.
