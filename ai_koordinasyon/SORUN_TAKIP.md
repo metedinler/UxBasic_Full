@@ -13792,3 +13792,16 @@ için metin örneğinde dosyalar bayt düzeyinde farklı.
   uygular. Derleyiciyle birlikte uxb_runtime.dll de yeniden derlenmelidir.
 
 Bu örnekler dosya sonunu aşma ve hatalı kip davranışını doğrulamaz.
+
+### R2 — e835b010 ve SQR sözcük denetimi
+
+Windows x64 derlemesiyle Wine ve Node üzerinde 2952/2952 denetim
+(516 yürütme ve 2436 hata), dahili VAL 66/66, DATA 54/54, SQR 6/6
+geçti. Her motorda 276 örnek ve kaldırılan 14 öğe doğrulandı. Kalan
+200 satır eşlenmedi. INPUT satırının kanıtı dosya kanalından okumadır.
+
+Sonraki derlemede SQRT artık anahtar sözcük tablosunda yer almıyor.
+SQR tek karekök yerleşik işlevi. Büyük ve karışık harflerle sözcük
+türü ve çağrı denetimi 24/24, çalışma zamanı 6/6 geçti. Tür kayıt
+çıktısında yalnızca SQR var. Ana paket sözcük değişikliğinden önce,
+hedefli SQR testleri değişiklikten sonra çalıştırıldı.

@@ -231,3 +231,8 @@ kaydedilir. İkili örneklerde iki konumun arasındaki boş kayıt da dahil
 tüm baytlar aynı olmalıdır. Metin kanalında Windows programları CRLF,
 Node kendi platformunun satır sonunu kullanır. Girdi denetimi bu pakette
 INPUT # ile sınırlıdır. Bir dosya eksik veya farklıysa örnek başarısızdır.
+
+`python tests/r2_numeric_surface/check_sqr_tokens.py bin/uxb.exe build/r2-sqr-tokens`
+komutu büyük ve karışık harflerle SQR ve SQRT için altı motorun sözcük
+çıktısını inceler. Yalnızca SQR anahtar sözcüktür. SQRT bir işlev
+olarak çağrıldığında TIP-P6 hatası beklenir.
