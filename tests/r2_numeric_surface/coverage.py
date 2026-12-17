@@ -70,6 +70,11 @@ def read_checks(directory):
     if exports.exists():
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
         data["checks"].extend(export_checks(exports, main))
+    declarations = directory / "declare"
+    if declarations.exists():
+        from check_declare import checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        data["checks"].extend(checks(declarations.resolve(), main))
     return data["checks"]
 
 

@@ -9,6 +9,7 @@ python tests/r2_numeric_surface/check_internal_val.py bin/uxb.exe build/r2-run
 python tests/r2_wstring_each/run_tests.py bin/uxb.exe build/r2-run/wstring
 python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin --out build/r2-run/filetypes
 python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
+python tests/r2_numeric_surface/check_declare.py bin/uxb.exe build/r2-run/declare
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```

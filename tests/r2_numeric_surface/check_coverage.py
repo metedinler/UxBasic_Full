@@ -60,6 +60,9 @@ def check(run):
     if exports.exists():
         check_export_integrity(run)
         positives.extend(json.loads(exports.read_text(encoding="utf-8"))["cases"])
+    declarations = run / "declare/six_engines/results.json"
+    if declarations.exists():
+        positives.extend(json.loads(declarations.read_text(encoding="utf-8"))["cases"])
     programs = {Path(c["source"]).stem for c in positives}
     engines = {c["engine"] for c in positives}
     if not programs or not set(ENGINES[:6]) <= engines:

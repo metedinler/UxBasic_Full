@@ -13936,3 +13936,15 @@ Sayısal genişlik düzenlemesinden önceki geniş koşu 732 pozitif
 sonra yukarıdaki odaklı testler ile S-023 ve SQR tekrar çalıştı.
 R2 matrisinde motor başına 343 örnek ve 14 kaldırılmış öğe
 doğrulandı. 133 satır henüz eşlenmedi. ELF64 ve KAPSAM-174 ertelendi.
+
+### R2 — b845946c, tip sorguları ve DECLARE
+
+Ana Windows x64 koşusunda 138 örneğin 828 çalıştırması ile 2.820 ret
+geçti. Ayrı DECLARE paketinde ileri çağrı, karşılıklı özyineleme ve
+ad alanı için 24 çıktı doğrulandı. İmza uyuşmazlığı ve eksik tanım
+12 denemede beklenen tanıları verdi. Derleyici özeti değiştirildiğinde
+kanıt birleştirme kontrolü reddetti.
+
+IS, ISANY, PTR, PTR TO T, OBJECT ve DECLARE eklendi. Altı motorun
+her birinde 349 örnek ve 14 kaldırılmış öğenin reddi doğrulandı.
+127 satır açık. Linux ELF64 ve KAPSAM-174 beklemede.
