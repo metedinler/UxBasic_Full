@@ -14025,3 +14025,17 @@ bu örneklerle doğrulanmadı.
 
 Adres matrisi altı motorda 353 örnek ve 14 kaldırma reddiyle 367 satıra ulaştı.
 894 yürütme ve 2.940 ret denetimi geçti. 123 satır açık.
+
+### S-076 — SADD metin adresleri
+
+JS ve WASM artık MAIN içindeki SADD çağrısından gelen adresle bir,
+iki veya dört bayt okuyabiliyor. Web uygulaması metin değiştiğinde
+yeni bir tampon ayırıyor. Tampon UTF-8 baytlarını ve sondaki sıfırı
+içeriyor. Sayısal alanla metin alanı ayrıldı. Metin adresine yazma,
+sınır aşımı ve doğrulanamayan kaynaklar web hedeflerinde reddediliyor.
+
+İlk denemede JS ve WASM tamsayı değişkeni kabul etti. Ortak anlamsal
+tür kontrolü eklendikten sonra iki hatalı örneğin 12 denetimi geçti.
+Beş eski ve iki yeni örneğin 42 yürütmesi geçti. `çĞ` için baytlar
+195, 167, 196, 158, 0 olarak doğrulandı. Web sınır ve yazma
+denetimleri 24/24 geçti. Önceki VARPTR testlerinin 36/36 sonucu korundu.

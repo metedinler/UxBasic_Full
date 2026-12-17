@@ -9,6 +9,7 @@ Type UXBWebAddress
     byteCount As Integer
     arrayFlag As Integer
     lowIndex As Integer
+    textKey As Integer
     operation As Integer
     unsignedFlag As Integer
 End Type
@@ -22,7 +23,7 @@ Private Function UXBWebRegion(ByRef m As MIRModule, ByRef fn As MIRFunction, ByR
         Case Else
             Return 0
         End Select
-        Dim span As Integer = (&H7FFFFFFF \ (m.globalVarCount + 1)) And -4
+        Dim span As Integer = (&H3FFFFFFF \ (m.globalVarCount + 1)) And -4
         If span < 4 Then Return 0
         info.unsignedFlag = (InStr(UCase(m.globalVarTypes(g)), "U32") > 0)
         info.symbol = key
@@ -49,7 +50,27 @@ Private Function UXBWebRegion(ByRef m As MIRModule, ByRef fn As MIRFunction, ByR
     Return 0
 End Function
 
-' Only an unambiguous VARPTR origin permits a native-mode load/store to
+Private Function UXBWebTextRegion(ByRef fn As MIRFunction, ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress) As Integer
+    If ins.operandCount <> 2 OrElse UXBExactOpcodeId(UCase(ins.operands(0))) <> UXB_OPID_SADD Then Return 0
+    ' Use the first use of this binding as a stable per-function key.
+    Dim key As String = UCase(ins.operands(1))
+    Dim textOrdinal As Integer = 0
+    For b As Integer = 0 To fn.blockCount - 1
+        For j As Integer = 0 To fn.blocks(b).instructionCount - 1
+            Dim candidate As MIRIRInstruction Ptr = @fn.blocks(b).instructions(j)
+            If UXBMIRCanonicalId(*candidate) <> UXB_OPID_MIR_CALL OrElse candidate->operandCount <> 2 Then Continue For
+            If UXBExactOpcodeId(UCase(candidate->operands(0))) <> UXB_OPID_SADD Then Continue For
+            textOrdinal += 1
+            If UCase(candidate->operands(1)) = key Then
+                info.textKey = textOrdinal
+                Return 1
+            End If
+        Next j
+    Next b
+    Return 0
+End Function
+
+' Only an unambiguous VARPTR or SADD origin permits a native-mode load/store to
 ' be handled in web storage. A zero initializer cannot authorize access.
 Private Function UXBWebAddressOrigin(ByRef m As MIRModule, ByRef fn As MIRFunction, ByRef valueName As String, ByRef info As UXBWebAddress, ByVal depth As Integer, ByVal useBlock As Integer, ByVal useIndex As Integer) As Integer
     If depth > 16 Then Return 0
@@ -72,6 +93,8 @@ Private Function UXBWebAddressOrigin(ByRef m As MIRModule, ByRef fn As MIRFuncti
             If UCase(producer->result) <> key OrElse producer->operandCount = 0 Then Continue For
             Dim status As Integer
             Select Case UXBMIRCanonicalId(*producer)
+            Case UXB_OPID_MIR_CALL
+                status = UXBWebTextRegion(fn, *producer, info)
             Case UXB_OPID_MIR_VARPTR
                 status = UXBWebRegion(m, fn, producer->operands(0), info)
             Case UXB_OPID_MIR_LOAD_CONST
@@ -94,14 +117,24 @@ End Function
 
 Private Function UXBWebResolveAddress(ByRef m As MIRModule, ByRef fn As MIRFunction, ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress, ByVal useBlock As Integer, ByVal useIndex As Integer) As Integer
     info.operation = UXBMIRCanonicalId(ins)
+    info.textKey = 0
     Select Case info.operation
+    Case UXB_OPID_MIR_CALL
+        If UCase(fn.name) <> "MAIN" Then Return 0
+        Return UXBWebTextRegion(fn, ins, info)
     Case UXB_OPID_MIR_VARPTR
         If ins.operandCount <> 1 OrElse UCase(fn.name) <> "MAIN" Then Return 0
         Return UXBWebRegion(m, fn, ins.operands(0), info)
     Case UXB_OPID_MIR_MEMORY_LOAD, UXB_OPID_MIR_MEMORY_STORE
         If ins.operandCount <> IIf(info.operation = UXB_OPID_MIR_MEMORY_LOAD, 3, 4) Then Return 0
-        If ins.operands(0) <> "NATIVE" OrElse ins.operands(ins.operandCount - 1) <> "4" OrElse UCase(fn.name) <> "MAIN" Then Return 0
-        Return IIf(UXBWebAddressOrigin(m, fn, ins.operands(1), info, 0, useBlock, useIndex) = 1, 1, 0)
+        If ins.operands(0) <> "NATIVE" OrElse UCase(fn.name) <> "MAIN" Then Return 0
+        If UXBWebAddressOrigin(m, fn, ins.operands(1), info, 0, useBlock, useIndex) <> 1 Then Return 0
+        Dim widthText As String = ins.operands(ins.operandCount - 1)
+        If info.textKey <> 0 Then
+            If info.operation <> UXB_OPID_MIR_MEMORY_LOAD Then Return 0
+            Return (widthText = "1" OrElse widthText = "2" OrElse widthText = "4")
+        End If
+        Return (widthText = "4")
     End Select
     Return 0
 End Function

@@ -17,11 +17,17 @@ def check(compiler, out):
         raise RuntimeError("node and wat2wasm are required")
     out.mkdir(parents=True)
     results = []
-    for key, expr in (("before", "@x - 4"), ("past", "@x + 4"),
-                      ("unaligned", "@x + 1"), ("raw", "PTR(1234)")):
-        for op, statement in (("read", "PRINT PEEKD(p)"), ("write", "POKED p, 42")):
+    scenarios = (
+        ("before", "@x - 4"), ("past", "@x + 4"), ("unaligned", "@x + 1"),
+        ("raw", "PTR(1234)"), ("text_before", "SADD(t) - 1"), ("text_past", "SADD(t) + 4"),
+    )
+    for key, expr in scenarios:
+        text = key.startswith("text_")
+        decl = 'DIM t AS STRING = "abc"' if text else "DIM x AS I32 = 20"
+        read = "PRINT PEEKB(p)" if text else "PRINT PEEKD(p)"
+        for op, statement in (("read", read), ("write", "POKED p, 42")):
             source = out / f"{key}_{op}.uxb"
-            source.write_text(f"DIM x AS I32 = 20\nDIM p AS PTR\np = {expr}\n{statement}\n",
+            source.write_text(f"{decl}\nDIM p AS PTR\np = {expr}\n{statement}\n",
                               encoding="utf-8")
             for engine in ("JS", "WASM"):
                 folder = out / source.stem / engine
@@ -36,7 +42,7 @@ def check(compiler, out):
                             folder / "program.wasm", f"--wat2wasm={wat}"]
                 build = six.run([compiler, *args], folder, 60)
                 stages = [build]
-                if key == "raw":
+                if key == "raw" or (text and op == "write"):
                     error = "NATIVE_ONLY_UNSUPPORTED_ON_" + engine
                     ok = build["exitCode"] > 0 and not build["timedOut"]
                 else:

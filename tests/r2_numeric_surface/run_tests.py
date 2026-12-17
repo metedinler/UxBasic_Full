@@ -77,6 +77,13 @@ def main():
             (positive / (stem + ".uxb")).write_bytes((check_root / (stem + ".uxb")).read_bytes())
             oracle = oracles[stem]["output"].rstrip("\n") + "\n"
             (positive / "expected" / (stem + ".txt")).write_text(oracle, encoding="utf-8")
+    sadd = fixture_root.parent / "sadd_model"
+    for stem in ("sadd_variable", "sadd_literal", "sadd_empty", "sadd_length_scan", "sadd_dword",
+                 "sadd_utf8", "sadd_alias"):
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes((sadd / (stem + ".uxb")).read_bytes())
+        (positive / "expected" / (stem + ".txt")).write_bytes(
+            (sadd / "expected" / (stem + ".txt")).read_bytes())
     address = fixture_root.parent / "r2_address"
     for name in ("identity", "scalar", "element", "direct", "rebind", "unsigned"):
         stem = "address_" + name

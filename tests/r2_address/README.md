@@ -38,3 +38,14 @@ Sınırdan önceki ve sonraki adresler ile hizasız adresler için gerçek
 Node yürütmesinde `UXB_ADDRESS_RANGE` gerekir. Ham sayısal adres
 kullanıldığında derleyici hedefe özgü NATIVE reddi vermelidir. Bu
 denetimler yalnızca JS ve WASM için geçerlidir.
+
+## SADD
+
+JS ve WASM metin okumalarında aynı UTF-8 tamponunu kullanır. İlk
+sıfır baytı dahil okuma geçerlidir. Sınır testinde metnin öncesi ve
+sonlandırıcıdan sonrası reddedilir. Web hedeflerinde metin adresine
+yazma desteklenmez. Betik 16 sayısal ve 8 metin denetimi çalıştırır.
+
+`tests/sadd_model` örnekleri boş metni, sabiti, metin değişkenini,
+sıfır baytına kadar taramayı, iki ve dört baytlık okumaları, adres
+eşitliğini ve `çĞ` metninin UTF-8 baytlarını kapsar.

@@ -437,3 +437,10 @@ for form, expression in (("at_literal", "@4"), ("at_nested", "@@x"),
 SYNTAX["@"] = ("address_scalar", "address_identity", "address_element", "address_direct", "address_rebind", "address_unsigned",
                "at_literal", "at_nested")
 SYNTAX["VARPTR"] = ("address_direct", "address_identity", "address_rebind", "address_unsigned", "varptr_text", "varptr_sum")
+
+REJECTIONS["sadd_bad_variable"] = ("DIM n AS I32\nDIM p AS PTR\np = SADD(n)",
+                                   "SADD requires a STRING argument")
+REJECTIONS["sadd_bad_literal"] = ("DIM p AS PTR\np = SADD(5)",
+                                  "SADD expects a string literal or identifier argument")
+SYNTAX["SADD"] = ("sadd_variable", "sadd_literal", "sadd_empty", "sadd_length_scan",
+                  "sadd_dword", "sadd_utf8", "sadd_alias", "sadd_bad_variable", "sadd_bad_literal")
