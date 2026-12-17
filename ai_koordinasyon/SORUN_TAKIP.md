@@ -12425,3 +12425,13 @@ Linux deposundaki python3 linux/tests/check_u64.py sekiz sınır değeriyle 688 
 ### KAPSAM-111 — MIR bit işlemlerinde işaretsiz sonuç (çözüldü)
 
 Kanonik sonuç U64 iken OR, XOR ve NOT işlemlerinin yüksek biti açık sonuçları MIR yorumlayıcısında negatif görünüyordu. Örneğin U64 türünde 1 değerinin NOT sonucu 18446744073709551614 yerine -2 idi. AND, OR, XOR, NOT ile karşılık gelen B önekli işlemler ortak sonuç üreticisini kullanıyor. U64 kararı sayısal resultTypeId ile verilir. Mantıksal NOT için BOOL davranışı korunur. tests/elf_numeric/unsigned_ops.uxb işaretsiz bölüm, kalan, kaydırma, karşılaştırma, taşma ve bit işlemlerini sınar.
+
+### KAPSAM-112 — Linux ELF64 kayan nokta işlemleri ve dizi parametreleri (kısmen çözüldü)
+
+Tek boyutlu F32 ve F64 dizilerinde yükleme, saklama ve parametre aktarımı ile F64 yordam dönüşü destekleniyor. tests/array_params/element_types.uxb ve float_param_contexts.uxb mevcut beklenen çıktılarıyla çalışıyor. Linux üreticisi MIR_FADD, MIR_FSUB, MIR_FMUL, MIR_FDIV ve MIR_FNEG işlem kimliklerini kullanıyor. F32 değerleri depolama sırasında tek duyarlığa yuvarlanıyor. İki F32 değerin gerçek bölümü F64, açık CSNG ile sonuç F32 olur. linux/tests/check_float.py bu ayrımı da içeren 420 sonucu Python hesabıyla karşılaştırır.
+
+ELF64 PRINT artık kayan nokta değerlerini doğrudan yazdırır. Önceden olumsuz örnek olan PRINT 3.5 çıktısı 3.5 olarak denetlenir. Desteklenmeyen STR(3.5) için dosya üretilmediği ayrıca doğrulanır. Skaler F32 yordam parametreleri, birden fazla skaler kayan nokta parametresi ve U64 değerlerinden doğrudan kayan noktaya dönüşüm açık kalıyor.
+
+### KAPSAM-113 — AST doğrudan CSNG çıktısı (çözüldü)
+
+AST doğrudan CSNG sonucunu yazdırırken tek duyarlığa yuvarlanmış değeri 16 anlamlı basamakla gösteriyordu. Çağrıdaki CSNG işlem kimliği ve kayıtlı F32 türü sayısal olarak denetlenir. tests/elf_numeric/floats.uxb içinde 2.5 / 7.5 işlemi 0.3333333333333333, CSNG ile 0.3333333 verir. Örnek INF, -INF, NAN ve sıfır gösterimini de denetler.
