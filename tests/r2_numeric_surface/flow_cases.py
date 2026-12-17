@@ -489,3 +489,5 @@ REJECTIONS.update({
     "castptr_text": ('PRINT CASTPTR(I32, "x")', "CASTPTR requires a pointer or integer address"),
     "castptr_variable": ("DIM n AS I32\nPRINT CASTPTR(n, 0)", "CASTPTR requires a concrete type"),
 })
+SYNTAX["CASTPTR"] = ("castptr", "castptr_number", "castptr_unknown", "castptr_missing",
+                     "castptr_extra", "castptr_float", "castptr_text", "castptr_variable")

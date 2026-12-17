@@ -14098,3 +14098,12 @@ Derleme 75 tür adının yerleşimini denetleyip adresi genel PTR dönüşümün
 indiriyor. Altı motorda dört örnek 24/24, yedi hatalı kullanım 42/42,
 r2_address 114/114 geçti. Wine ve Node kullanıldı. Ana paketin sonuçları
 ve matris güncellemesi ayrıca izleniyor.
+
+### R2 matrisi — 74
+
+Altı motorun her birinde 360 madde için örnekler geçti, 14 kaldırılmış
+öğe reddedildi, 116 madde açık. 391 STRPTR eklendi. Dosya türleri 212,
+dışa aktarma 12 çalıştırma ve 42 ret, DECLARE 36, EVENT ve SLOT 216
+denetim geçti. Eksik veya başarısız kanıt simülasyonunda 374 satırın
+sınıflandırması denetlendi. CASTPTR eşlemesi sonraki çalıştırma için
+eklendi. Linux ve KAPSAM-174 bekliyor.
