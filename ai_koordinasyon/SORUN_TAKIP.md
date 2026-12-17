@@ -12743,3 +12743,40 @@ aktardığı sembollerle birleşim 866/1015 oldu. Bu sayı çalıştırma sayac�
 değildir. linux/check_library_exports.py, C++ adlarını hariç tutarak
 güçlü T sembollerini karşılaştırır. libuxb_runtime.so için bu kapsamda
 18/167 kayıt var. Kalan 149 işlevin ayrı testlerle eşlenmesi gerekiyor.
+
+KAPSAM-151 güncellemesi — Sembol eşlemesi tamamlandı. Linux'ta 11 ayrı
+süreçte runtime_values.cpp ile 149 ek işlevin çağrısı ve sonuçları
+denetlendi. Önceki 18 ile birlikte runtime 167/167. 21 kitaplıkta 917
+doğrudan çağrı hedefi ve 98 ek bağlantı kaydıyla 1015/1015 eşleme var.
+Bağlantı tek başına yürütme kanıtı sayılmaz. Her işlevin tüm kullanım
+biçimlerinin sınanması açık. Wine altında sekiz doğrudan grup geçti.
+
+### KAPSAM-152 — TYPE dizisinin FOR EACH kopyası (AST ve Windows x64 düzeltildi)
+
+S-031 K9 için tests/iterators/type_array_snapshot.uxb ilk turda bir sonraki
+kaydın B alanını 22'den 99'a değiştiriyor. AST 99, MIR 22 okuyordu. AST
+artık kayıt baytlarını başlangıçta saklıyor. Yerel runtime da ilk sözcük
+yerine tüm kaydı saklıyor ve ITER_FIELD erişim sınırlarını denetliyor.
+DO EACH canlı okumada 88 görüyor. Yerel dizi yineleyicisinin mevcut
+16 baytlık öğe sınırı korunuyor.
+
+### KAPSAM-153 — Web yineleyicilerinde kayıt ve kesir kaybı (örnekler doğrulandı)
+
+JavaScript FOR EACH kayıt nesnesini paylaşıyordu. WASM her alanı
+ofset sıfırdan I32 okuyordu. JavaScript kayıt baytlarını kopyalıyor.
+WASM seçilen öğeyi ve TYPE alanının yerleşimini kullanıyor. Ayrıca
+array_each_float.uxb için 1.5 ve 2.5 değerlerini tamsayıya kesen
+ITER_NEXT dönüşü düzeltildi. AST tarafında yalnızca yerleşim tablosunda
+bulunan kayıtlar bayt olarak kopyalanır. STRING dizisi ExecValue kullanır.
+Tekrar denetim için Linux deposunda linux/test_iterator_web.sh çalıştırılır.
+
+Dokuz örneğin AST, MIR, JS ve WASM sonuçları 36/36 eşleşti. İki alanlı
+TYPE örneği Windows MIR-x64 ve AST-x64 yollarında Wine ile de geçti.
+
+### KAPSAM-154 — ELF64 TYPE dizisinde EACH (açık)
+
+linux/run_uxb.sh elf64 tests/iterators/type_array_snapshot.uxb -o /tmp/pair
+MIR doğrulamasından sonra imza veya MIR hatasıyla duruyor. ELF64
+yolunda kayıt dizileri, alan erişimi ve yineleyici komutlarının birlikte
+desteklenmesi ve bu örneğin dokuz satırlık beklenen çıktısıyla doğrulanması
+gerekiyor.

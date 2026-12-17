@@ -189,6 +189,7 @@ struct UxbIterator {
     int64_t source = 0;
     std::vector<UxbCollValue> snapshot;
     std::vector<UxbCollValue> aux_snapshot;
+    std::vector<char> array_snapshot;
     std::size_t cursor = 0;
     bool closed = false;
     bool last_has_value = false;
@@ -199,7 +200,9 @@ struct UxbIterator {
 };
 std::mutex iterators_mutex;
 std::vector<std::unique_ptr<UxbIterator>> iterators;
-thread_local const char* iterator_last_aggregate_cell = nullptr;
+// ITER_FIELD reads the element selected by the last NEXT, never borrowed storage.
+thread_local std::array<char, 16> iterator_last_aggregate_cell{};
+thread_local int64_t iterator_last_handle = 0;
 thread_local int64_t iterator_last_aggregate_bytes = 0;
 
 UxbCollection* collection_at(int64_t handle, const char* expectedKind);
@@ -237,20 +240,26 @@ int64_t iterator_create_native(int64_t source, const char* kindText, const char*
         it->array_descriptor = desc;
         it->array_element_bytes = bytes;
         it->array_element_type = type;
-        const int64_t count = upper - lower + 1;
         if (policy == "SNAPSHOT") {
-            for (int64_t i = 0; i < count; ++i) {
-                UxbCollValue v;
-                const char* cell = reinterpret_cast<const char*>(data + i * bytes);
-                if (type == "STRING" && bytes >= static_cast<int>(sizeof(const char*))) {
+            const uint64_t span = static_cast<uint64_t>(upper) - static_cast<uint64_t>(lower);
+            if (span >= it->array_snapshot.max_size() / bytes) return 0;
+            const auto count = static_cast<std::size_t>(span + 1);
+            const char* base = reinterpret_cast<const char*>(data);
+            if (type == "STRING") {
+                if (bytes < static_cast<int>(sizeof(const char*))) return 0;
+                for (std::size_t i = 0; i < count; ++i) {
                     const char* text = nullptr;
-                    std::memcpy(&text, cell, sizeof(text));
+                    std::memcpy(&text, base + i * bytes, sizeof(text));
+                    UxbCollValue v;
                     v.kind = 3;
                     v.strv = text_or_empty(text);
-                } else if (type == "F64" && bytes >= 8) { v.kind = 2; std::memcpy(&v.f64v, cell, sizeof(double)); }
-                else { v.kind = 1; std::memcpy(&v.i64v, cell, std::min<int>(bytes, 8)); }
-                it->snapshot.push_back(std::move(v));
+                    it->snapshot.push_back(std::move(v));
+                }
+            } else {
+                // Keep every field, including bytes beyond the first packed word.
+                it->array_snapshot.assign(base, base + count * bytes);
             }
+            it->array_descriptor = nullptr;
         }
     } else if (kind == "LIST" || kind == "DICT" || kind == "SET") {
         std::lock_guard<std::mutex> lock(collections_mutex);
@@ -285,20 +294,32 @@ int64_t iterator_create_native(int64_t source, const char* kindText, const char*
 
 int64_t iterator_next_native(int64_t handle) {
     std::lock_guard<std::mutex> lock(iterators_mutex);
+    iterator_last_handle = handle;
+    iterator_last_aggregate_bytes = 0;
     UxbIterator* it = iterator_at(handle);
     if (!it || it->closed) { if (it) it->last_has_value = false; return 0; }
     UxbCollValue liveValue;
     const UxbCollValue* value = nullptr;
-    if (it->kind.rfind("ARRAY:", 0) == 0 && it->policy != "SNAPSHOT") {
-        const int64_t* desc = it->array_descriptor;
-        if (!desc) { it->last_has_value = false; return 0; }
-        const int64_t data = desc[0], lower = desc[1], upper = desc[2];
-        const int64_t count = upper >= lower ? upper - lower + 1 : 0;
-        if (data == 0 || it->cursor >= static_cast<std::size_t>(count)) { it->last_has_value = false; return 0; }
-        liveValue = UxbCollValue{};
-        const char* cell = reinterpret_cast<const char*>(data + static_cast<int64_t>(it->cursor) * it->array_element_bytes);
-        iterator_last_aggregate_cell = cell;
+    if (it->array_descriptor || !it->array_snapshot.empty()) {
+        const char* base;
+        if (it->array_descriptor) {
+            const int64_t* desc = it->array_descriptor;
+            const auto span = static_cast<uint64_t>(desc[2]) - static_cast<uint64_t>(desc[1]);
+            if (!desc[0] || desc[2] < desc[1] || it->cursor > span) {
+                it->last_has_value = false;
+                return 0;
+            }
+            base = reinterpret_cast<const char*>(desc[0]);
+        } else {
+            if (it->cursor >= it->array_snapshot.size() / it->array_element_bytes) {
+                it->last_has_value = false;
+                return 0;
+            }
+            base = it->array_snapshot.data();
+        }
+        const char* cell = base + it->cursor * it->array_element_bytes;
         iterator_last_aggregate_bytes = it->array_element_bytes;
+        std::memcpy(iterator_last_aggregate_cell.data(), cell, it->array_element_bytes);
         if (it->array_element_type == "STRING" && it->array_element_bytes >= static_cast<int64_t>(sizeof(const char*))) {
             const char* text = nullptr;
             std::memcpy(&text, cell, sizeof(text));
@@ -308,8 +329,6 @@ int64_t iterator_next_native(int64_t handle) {
         else { liveValue.kind = 1; std::memcpy(&liveValue.i64v, cell, static_cast<std::size_t>(std::min<int64_t>(it->array_element_bytes, 8))); }
         ++it->cursor; it->last_has_value = true; value = &liveValue;
     } else if (it->policy != "SNAPSHOT" && (it->kind == "LIST" || it->kind == "DICT" || it->kind == "SET")) {
-        iterator_last_aggregate_cell = nullptr;
-        iterator_last_aggregate_bytes = 0;
         std::lock_guard<std::mutex> collectionsLock(collections_mutex);
         UxbCollection* c = collection_at(it->source, it->kind.c_str());
         if (!c || it->cursor >= (it->kind == "LIST" ? c->values.size() : c->keys.size())) { it->last_has_value = false; return 0; }
@@ -319,21 +338,6 @@ int64_t iterator_next_native(int64_t handle) {
         value = &liveValue;
     } else {
         if (it->cursor >= it->snapshot.size()) { it->last_has_value = false; return 0; }
-        if (it->kind.rfind("ARRAY:", 0) == 0 && it->array_descriptor) {
-            const int64_t* desc = it->array_descriptor;
-            const int64_t data = desc[0], lower = desc[1], upper = desc[2];
-            const int64_t count = upper >= lower ? upper - lower + 1 : 0;
-            if (data != 0 && it->cursor < static_cast<std::size_t>(count)) {
-                iterator_last_aggregate_cell = reinterpret_cast<const char*>(data + static_cast<int64_t>(it->cursor) * it->array_element_bytes);
-                iterator_last_aggregate_bytes = it->array_element_bytes;
-            } else {
-                iterator_last_aggregate_cell = nullptr;
-                iterator_last_aggregate_bytes = 0;
-            }
-        } else {
-            iterator_last_aggregate_cell = nullptr;
-            iterator_last_aggregate_bytes = 0;
-        }
         const std::size_t n = it->cursor++;
         value = &it->snapshot[n];
         if ((it->kind == "DICT" || it->kind == "SET") && n < it->aux_snapshot.size()) it->last_aux = it->aux_snapshot[n];
@@ -346,9 +350,9 @@ int64_t iterator_next_native(int64_t handle) {
 }
 
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_iter_field(int64_t offset, int64_t width) {
-    if (!iterator_last_aggregate_cell || offset < 0 || width <= 0 || offset + width > iterator_last_aggregate_bytes) return 0;
+    if (offset < 0 || width <= 0 || width > iterator_last_aggregate_bytes || offset > iterator_last_aggregate_bytes - width) return 0;
     int64_t value = 0;
-    std::memcpy(&value, iterator_last_aggregate_cell + offset,
+    std::memcpy(&value, iterator_last_aggregate_cell.data() + offset,
                 static_cast<std::size_t>(std::min<int64_t>(width, sizeof(value))));
     return value;
 }
@@ -374,7 +378,9 @@ int64_t iterator_close_native(int64_t handle) {
     std::lock_guard<std::mutex> lock(iterators_mutex);
     UxbIterator* it = iterator_at(handle);
     if (!it) return 0;
-    it->closed = true; it->snapshot.clear(); it->last_has_value = false;
+    if (iterator_last_handle == handle) iterator_last_aggregate_bytes = 0;
+    // Do not retain large buffers in tombstones. Handles remain monotonic.
+    iterators[static_cast<std::size_t>(handle - 1)].reset();
     return 0;
 }
 

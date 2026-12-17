@@ -898,8 +898,29 @@ Private Function ExecRunSingleArrayEachLoop(ByRef ps As ParseState, ByRef es As 
     End If
     Dim snapshotCount As Integer = CInt(snapshotCountWide)
 
+    Dim takeSnapshot As Integer = (UXBAstExactKindId(UCase(Trim(loopKind))) = UXB_AST_KIND_FOR AndAlso (st.flags And AST_FLAG_EACH_STATIC) = 0)
+    Dim sourceDecl As String = UCase(Trim(ExecVarAt(es, varIdx).declType))
+    Dim aggregateSize As Integer = 0
+    If FindTypeLayoutIndex(sourceDecl) >= 0 AndAlso ExecFindClassDeclNode(ps, sourceDecl) = -1 AndAlso ExecFindInterfaceDeclNode(ps, sourceDecl) = -1 Then
+        Dim layoutError As String
+        If TypeLayoutSizeOf(ps, sourceDecl, aggregateSize, layoutError) = 0 Then aggregateSize = 0
+    End If
+
+    ' S-031 K9: TYPE elements live inline, outside their scalar ExecValue cells.
+    Dim recordSnapshot As String
     Dim arraySnapshot() As ExecValue
-    If UXBAstExactKindId(UCase(Trim(loopKind))) = UXB_AST_KIND_FOR And (st.flags And AST_FLAG_EACH_STATIC) = 0 And snapshotCount > 0 Then
+    If takeSnapshot AndAlso snapshotCount > 0 AndAlso aggregateSize > 0 Then
+        Dim byteCount As LongInt = snapshotCountWide * aggregateSize
+        If byteCount > 2147483647 Then
+            errText = "exec: record snapshot exceeds interpreter string capacity"
+            Return 0
+        End If
+        recordSnapshot = VMemPeekS(ExecVarAt(es, varIdx).addr, CUInt(byteCount))
+        If Len(recordSnapshot) <> byteCount Then
+            errText = "exec: record snapshot read failed for " & sourceDecl
+            Return 0
+        End If
+    ElseIf takeSnapshot AndAlso snapshotCount > 0 Then
         ReDim arraySnapshot(snapshotCount - 1)
         Dim snapshotPos As Integer
         For snapshotPos = 0 To snapshotCount - 1
@@ -915,34 +936,43 @@ Private Function ExecRunSingleArrayEachLoop(ByRef ps As ParseState, ByRef es As 
     Dim rawIndex As Integer
     For rawIndex = snapshotLower To snapshotUpper
         Dim elemValue As ExecValue
-        If UXBAstExactKindId(UCase(Trim(loopKind))) = UXB_AST_KIND_FOR And (st.flags And AST_FLAG_EACH_STATIC) = 0 Then
-            elemValue = arraySnapshot(rawIndex - snapshotLower)
+        If aggregateSize > 0 Then
+            ' Copy into the iteration variable. Never alias a source element after NEXT.
+            Dim loopVarIdx As Integer = ExecEnsureVar(es, st.value)
+            If loopVarIdx < 0 OrElse loopVarIdx >= es.count Then
+                errText = "exec: missing record iteration variable"
+                Return 0
+            End If
+            If UCase(Trim(ExecVarAt(es, loopVarIdx).declType)) <> sourceDecl Then
+                If VMemInRange(es.nextVarAddr, CUInt(aggregateSize)) = 0 Then
+                    errText = "exec: record iteration variable allocation out of range"
+                    Return 0
+                End If
+                ExecVarAt(es, loopVarIdx).addr = es.nextVarAddr
+                es.nextVarAddr += CUInt(aggregateSize)
+                ExecVarAt(es, loopVarIdx).declType = sourceDecl
+            End If
+            Dim targetAddr As UInteger = ExecVarAt(es, loopVarIdx).addr
+            Dim copied As Integer
+            If takeSnapshot Then
+                Dim recordValue As String = Mid(recordSnapshot, (rawIndex - snapshotLower) * aggregateSize + 1, aggregateSize)
+                copied = VMemPokeSLength(targetAddr, recordValue, CUInt(aggregateSize))
+            ElseIf rawIndex >= ExecVarAt(es, varIdx).arrayLower AndAlso rawIndex <= ExecVarAt(es, varIdx).arrayUpper Then
+                Dim sourceOffset As UInteger = CUInt((rawIndex - ExecVarAt(es, varIdx).arrayLower) * aggregateSize)
+                copied = VMemCopyB(ExecVarAt(es, varIdx).addr + sourceOffset, targetAddr, CUInt(aggregateSize))
+            End If
+            If copied = 0 Then
+                errText = "exec: record array element read failed for " & sourceDecl
+                Return 0
+            End If
         Else
-            If ExecGetArrayElement(es, varIdx, rawIndex - snapshotLower, elemValue) = 0 Then
+            If takeSnapshot Then
+                elemValue = arraySnapshot(rawIndex - snapshotLower)
+            ElseIf ExecGetArrayElement(es, varIdx, rawIndex - snapshotLower, elemValue) = 0 Then
                 errText = "exec: array element read failed for " & UCase(Trim(st.value))
                 Return 0
             End If
-        End If
-        ExecSetVarValue es, st.value, elemValue
-
-        ' S-031/K9: TYPE array elements are laid out inline at the array
-        ' variable address; their ExecValue element cell is only a scalar
-        ' placeholder.  Bind the loop TYPE variable to the selected element
-        ' address so ITEM.FIELD resolves against the aggregate bytes instead
-        ' of the zero placeholder.  Scalar and class arrays keep their
-        ' established value/handle path.
-        Dim loopVarIdx As Integer = ExecFindVar(es, st.value)
-        If loopVarIdx >= 0 And loopVarIdx < es.count Then
-            Dim sourceDecl As String = UCase(Trim(ExecVarAt(es, varIdx).declType))
-            If ExecFindClassDeclNode(ps, sourceDecl) = -1 And sourceDecl <> "" And ExecDeclTypeIsNativeScalar(sourceDecl) = 0 Then
-                Dim aggregateSize As Integer = 0
-                Dim aggregateSizeErr As String = ""
-                If TypeLayoutSizeOf(ps, sourceDecl, aggregateSize, aggregateSizeErr) = 0 Then aggregateSize = 0
-                If aggregateSize > 0 Then
-                    ExecVarAt(es, loopVarIdx).addr = ExecVarAt(es, varIdx).addr + CUInt((rawIndex - snapshotLower) * aggregateSize)
-                    ExecVarAt(es, loopVarIdx).declType = sourceDecl
-                End If
-            End If
+            ExecSetVarValue es, st.value, elemValue
         End If
 
         If Trim(st.op) <> "" Then

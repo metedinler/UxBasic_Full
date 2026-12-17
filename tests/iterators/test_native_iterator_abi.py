@@ -4,9 +4,10 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[2]
-dll = root / "bin" / "uxb_runtime.dll"
+dll = (root / "linux" / "out" / "lib" / "libuxb_runtime.so" if sys.platform.startswith("linux")
+       else root / "bin" / "uxb_runtime.dll")
 if not dll.is_file():
-    raise SystemExit(f"K4_FAIL: runtime DLL missing: {dll}")
+    raise SystemExit(f"K4_FAIL: runtime library missing: {dll}")
 rt = CDLL(str(dll))
 I64 = c_int64
 rt.__uxb_rt_list_new.restype = I64
