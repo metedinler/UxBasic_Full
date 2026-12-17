@@ -13464,3 +13464,34 @@ dinamik ASCII hatası 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36
 geçti. R2 dizini 150 seçili olumlu ve olumsuz örnekli satır ile 7
 kaldırma tanısı içeriyor. 333 satır eşlenmedi. Test sayısı tüm
 satırların veya profillerin doğrulandığı anlamına gelmez.
+
+## D-056 / D-058 — Unicode grafemleri ve Win64 metin uzunlukları
+
+Önceki kayıtta açık kalan LEN(GRAPHEME, metin) için Unicode 17.0.0
+UAX #29 geçiş tablosu eklendi. tools/unicode/README.md üretim ve
+sınama adımlarını içeriyor. Derleyici ve yerel çalışma zamanı birlikte
+yeniden derlenmeli. Eski DLL yeni uzunluk işlevlerini dışa aktarmıyor.
+
+İlk denemede iki x64 yolu U+0000 sonrasını atladı. UTF16, UTF32,
+CODEPOINT, ASCII, GRAPHEME ve CPLEN artık saklanan bayt uzunluğunu
+kullanıyor. Üreteç 766 dizinin sınır kararlarını doğruladı. Altı motorda
+692 normal ve 74 gömülü sıfır içeren dizinin grafem sayısı beklenen
+değerle eşleşti. Toplam 4596 sonuç, 78 program yürütmesinde denetlendi.
+Geçersiz seçicili LEN çağrılarının yanında metin olmayan ikinci argüman
+ve IF olmadan ELSE kullanımı için de derleme hatası aranıyor.
+
+Windows x64 PE derleyicisi ve yerel çıktılar Wine altında, JS ve WASM
+Node ile çalıştırıldı. ThreadCall devre dışıydı. S-438 çıkış kodu farkı
+açık. AST ve MIR kimlik taramasında arşiv dışında doğrudan ve dolaylı
+metinle yönlendirme bulgusu sıfır. Bu tarama bütün kütüphane adlarının
+ve görev işlemlerinin sayısal olduğunu kanıtlamıyor.
+
+Koleksiyonlarda LISTNEW, DICTNEW ve SETNEW örnekleri çalıştı.
+CSV hâlâ eski adları gösterdi ve eksik argümanlar AST yürütmesine
+ulaştı. Bu iki konu sonraki değişiklikte ayrıca sınanacak.
+
+Altı motorda 192 olumlu yürütme ve 1680 hatalı girdi geçti (1872/1872).
+DATA 54/54, dinamik ASCII 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36
+geçti. R2 matrisinde 173 örnekli, 7 kaldırılmış, 310 eşlenmemiş satır
+var. ELSE, ELSEIF, SELECT, CASE, bildirimler, rutinler ve sekiz TipN
+türü için yeni örnekler eklendi.

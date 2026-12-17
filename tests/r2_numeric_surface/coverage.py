@@ -59,6 +59,7 @@ def write_coverage(directory):
                         keys = [stem, "invalid_" + name]
                     if name == "LEN":
                         keys.extend(("lengths", "len_bad_selector", "len_bad_ascii"))
+                        keys.extend(("grapheme", "grapheme_missing", "grapheme_extra", "grapheme_type"))
                     if name == "LOG":
                         keys.extend(("edges", "text_LOG"))
                     if name == "SQR":

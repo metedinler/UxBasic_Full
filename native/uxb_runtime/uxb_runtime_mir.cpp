@@ -2,6 +2,7 @@
 #include "uxb_runtime_state.h"
 #include "uxb_runtime_print.h"
 #include "uxb_runtime_text.h"
+#include "grapheme_data.h"
 
 #include <algorithm>
 #include <array>
@@ -909,6 +910,66 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_randomize(int64_t seed) {
     std::lock_guard<std::mutex> lock(random_mutex);
     random_engine.seed(static_cast<uint64_t>(seed));
     return seed;
+}
+
+enum class LengthMode { Grapheme, Scalar, Ascii, Utf16 };
+
+static int64_t unicode_length(const char* value, LengthMode mode) {
+    const auto text = text_or_empty(value);
+    const auto* p = reinterpret_cast<const unsigned char*>(text.data());
+    const auto* end = p + text.size();
+    unsigned state = 0;
+    int64_t count = 0;
+    while (p != end) {
+        const unsigned lead = *p++;
+        if (lead >= 0x80 && (lead < 0xc2 || lead > 0xf4)) return __uxb_rt_runtime_error_exit("UXB_LEN_UTF8: invalid UTF-8");
+        const unsigned extra = lead < 0x80 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        unsigned cp = lead & (0x7f >> (extra ? extra + 1 : 0));
+        for (unsigned i = 0; i < extra; ++i) {
+            if (p == end || (*p & 0xc0) != 0x80) return __uxb_rt_runtime_error_exit("UXB_LEN_UTF8: invalid UTF-8");
+            cp = (cp << 6) | (*p++ & 63);
+        }
+        if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
+            (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) return __uxb_rt_runtime_error_exit("UXB_LEN_UTF8: invalid UTF-8");
+        if (mode == LengthMode::Ascii && cp > 127)
+            return __uxb_rt_runtime_error_exit("UXB_LEN_ASCII: LEN invalid selector or text encoding: ASCII");
+        if (mode != LengthMode::Grapheme) {
+            count += 1 + (mode == LengthMode::Utf16 && cp > 0xffff);
+            continue;
+        }
+        size_t lo = 0, hi = sizeof(gcbRanges) / sizeof(gcbRanges[0]);
+        while (lo + 1 < hi) {
+            const size_t mid = (lo + hi) / 2;
+            if ((gcbRanges[mid] >> 5) <= cp) lo = mid; else hi = mid;
+        }
+        const auto transition = gcbSteps[state * gcb_width + (gcbRanges[lo] & 31)];
+        count += transition & 1;
+        state = transition >> 1;
+    }
+    return count;
+}
+
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_graphemes(const char* value) {
+    return unicode_length(value, LengthMode::Grapheme);
+}
+
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_cplen(const char* value) {
+    return unicode_length(value, LengthMode::Scalar);
+}
+
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_asciilen(const char* value) {
+    return unicode_length(value, LengthMode::Ascii);
+}
+
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_utf16len(const char* value) {
+    return unicode_length(value, LengthMode::Utf16);
+}
+
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_cpwidth(const char* value, int64_t offset) {
+    const auto text = text_or_empty(value);
+    if (offset < 0 || static_cast<size_t>(offset) >= text.size()) return 1;
+    const unsigned char lead = text[offset];
+    return lead < 192 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
 }
 
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_strlen(const char* value) { return static_cast<int64_t>(text_or_empty(value).size()); }

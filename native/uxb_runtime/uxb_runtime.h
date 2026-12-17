@@ -149,6 +149,11 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_randomize(int64_t seed);
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_str_store(const char** slot, const char* src);
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_str_release(const char** slot);
 UXB_RT_API const char* UXB_RT_CDECL __uxb_rt_str_temp(const char* value);
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_graphemes(const char* value);
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_cplen(const char* value);
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_asciilen(const char* value);
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_utf16len(const char* value);
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_cpwidth(const char* value, int64_t offset);
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_strlen(const char* value);
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_val_i64(const char* value);
 // S-179: the language's VAL() itself returns a Double; __uxb_rt_val_i64 truncates and is for other
