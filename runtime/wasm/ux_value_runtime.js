@@ -472,6 +472,27 @@ const stringOp = (id, a, b) => {
     case 18: return text(a).length;
     case 19: { const str = text(a); if (/[^\x00-\x7f]/.test(str)) throw new Error('UXB_LEN_ASCII: LEN invalid selector or text encoding: ASCII'); return str.length; }
     case 16: { const raw = new TextEncoder().encode(text(a)); const p = b|0; if (p < 0 || p >= raw.length) return 1; const c = raw[p]; return c < 192 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4; }
+    // BIGI uses canonical decimal text handles, never a JS Number.
+    case 21: {
+      const digits = text(a).trim();
+      if (!/^[+-]?[0-9]+$/.test(digits)) throw new Error('BIGI invalid integer');
+      return internText(BigInt(digits).toString());
+    }
+    case 22: return internText((BigInt(text(a)) + BigInt(text(b))).toString());
+    case 23: return internText((BigInt(text(a)) - BigInt(text(b))).toString());
+    case 24: return internText((BigInt(text(a)) * BigInt(text(b))).toString());
+    case 25: return internText((BigInt(text(a)) / BigInt(text(b))).toString());
+    case 26: {
+      // Match GMP mpz_mod for both signs of the divisor.
+      const divisor = BigInt(text(b));
+      const remainder = BigInt(text(a)) % divisor;
+      return internText(String(remainder < 0n ? remainder + (divisor < 0n ? -divisor : divisor) : remainder));
+    }
+    case 27: return internText((-BigInt(text(a))).toString());
+    case 28: {
+      const left = BigInt(text(a)), right = BigInt(text(b));
+      return left === right ? 0 : left < right ? -1 : 1;
+    }
     case 99: throw new Error(text(a));
     default: throw new Error('UXB_WASM_STRING_OPERATION_UNBOUND:' + id);
   }

@@ -13572,3 +13572,26 @@ Son değişiklik tek x64 üreticisini etkiliyor. Bu derlemede AST-x64
 49/49, altı motorun yakalama paketi 42/42, STATIC 18/18, SQR 6/6,
 TIP-P2 36/36 geçti. Önceki 2346 denetimin tamamı son değişiklikten
 sonra tekrarlanmadı. Kapsam sayıları değişmedi.
+
+## S-808 / S-760 — BIGI adı ve WASM büyük tamsayı işlemleri
+
+S-806 sonrasındaki tam tekrar 2346/2346 geçti. DATA 54/54 ve Unicode
+78/78 doğrulandı. Ardından kılavuzdaki S-808 kararı uygulandı.
+Kullanıcı kaynaklarında BIGINT tür adı reddediliyor. Sıradan metin
+sabitindeki BIGINT korunuyor. Derleyicinin iç tür kimliği ve BIGI
+üzerindeki çalışma zamanı arabirimi korundu. 29 eski kaynak örneği
+ve test dosyası BIGI biçimine taşındı.
+
+BIGINIT sayısal girdi aldığında AST-x64 bu değeri doğrudan adres
+olarak geçiriyordu. Artık metne dönüştürüyor. WASM büyük tamsayıları
+ondalık metin tutamaçlarıyla taşır. İşlemler JS BigInt kullanır.
+MOD sonucu GMP mpz_mod ile aynı şekilde negatif değildir. Negatif
+bölünen ve ±97 bölenlerinde beklenen sonuç 45. İlk WASM denemesinde
+JS kalan işleci -52 veriyordu.
+
+MinGW Win64 derlemesi, Wine, GMP 6.3.0, MPFR 4.2.2 ve Node ile sekiz
+program altı motorda 48/48 geçti. Kitaptaki büyük sayı örneği ayrıca
+6/6 geçti. Sınananlar 30 basamaklı sayılar, sıfır, işaret, toplama,
+çıkarma, çarpma, tamsayı bölümü, MOD, karşılaştırma, STR, sayı ve
+metin girdileri. BIGD, BIGF, BALL, tüm hata yolları ve tüm hassasiyet
+profilleri için eşitlik iddiası yoktur.

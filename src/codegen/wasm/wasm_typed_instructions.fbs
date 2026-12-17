@@ -264,6 +264,12 @@ Private Function UXBWasmFindVirtualTargetFn(ByRef m As MIRModule, ByRef ins As M
     Return -1
 End Function
 
+Private Function UXBWasmBigIntOperand(ByVal operand As String, ByVal operandType As String) As String
+    If operandType = "BIGINT" Then Return UXBWasmEmitValue(operand)
+    Dim unsignedArg As Integer = IIf(operandType = "U64" Or operandType = "U32", 1, 0)
+    Return UXBWasmTypedValue(operand, IIf(unsignedArg, "U64", "I64")) & "      i32.const " & LTrim(Str(unsignedArg)) & Chr(10) & "      call $ux_str_i64" & Chr(10)
+End Function
+
 Private Function UXBWasmTypedInstruction(ByRef m As MIRModule, ByRef ins As MIRIRInstruction, ByRef handled As Integer, ByRef errText As String) As String
     Dim dispatchId As Integer = UXBWasmCanonicalOpcodeId(ins)
     Dim op As String = UXBOpcodeNameFromId(dispatchId)
@@ -366,6 +372,24 @@ Private Function UXBWasmTypedInstruction(ByRef m As MIRModule, ByRef ins As MIRI
         Dim isCmp As Integer = IIf(dispatchId = UXB_OPID_EQ Or dispatchId = UXB_OPID_NE Or dispatchId = UXB_OPID_LT Or dispatchId = UXB_OPID_LE Or dispatchId = UXB_OPID_GT Or dispatchId = UXB_OPID_GE, 1, 0)
         Dim isFloat As Integer = IIf(Left(op, 1) = "F", 1, 0)
         If Left(UXBWasmCarrier(aType), 1) = "f" Or Left(UXBWasmCarrier(bType), 1) = "f" Or Left(UXBWasmCarrier(resultType), 1) = "f" Then isFloat = 1
+        If aType = "BIGINT" OrElse bType = "BIGINT" Then
+            Dim bigService As Integer
+            Select Case dispatchId
+            Case UXB_OPID_ADD: bigService = 22
+            Case UXB_OPID_SUB: bigService = 23
+            Case UXB_OPID_MUL: bigService = 24
+            Case UXB_OPID_DIV: bigService = 25
+            Case UXB_OPID_MOD: bigService = 26
+            Case Else
+                If isCmp = 0 Then errText = "WASM unsupported BIGI operator " & op: Return ""
+                bigService = 28
+            End Select
+            s = "      i32.const " & LTrim(Str(bigService)) & Chr(10)
+            s &= UXBWasmBigIntOperand(ins.operands(0), aType) & UXBWasmBigIntOperand(ins.operands(1), bType)
+            s &= "      call $uxb_string_op" & Chr(10)
+            If isCmp <> 0 Then s &= "      i32.const 0" & Chr(10) & "      i32." & LCase(op) & IIf(dispatchId = UXB_OPID_EQ Or dispatchId = UXB_OPID_NE, "", "_s") & Chr(10) & "      i32.const -1" & Chr(10) & "      i32.mul" & Chr(10)
+            Return s & UXBWasmConvert("I32", resultType) & UXBWasmEmitVarSet(ins.result)
+        End If
         If UXBWasmIsText(aType) Or UXBWasmIsText(bType) Then
             If UXBWasmIsText(aType) = 0 Or UXBWasmIsText(bType) = 0 Then errText = "WASM text operator requires two strings": Return ""
             If dispatchId <> UXB_OPID_ADD And isCmp = 0 Then errText = "WASM invalid text arithmetic operator " & op: Return ""
@@ -433,6 +457,9 @@ Private Function UXBWasmTypedInstruction(ByRef m As MIRModule, ByRef ins As MIRI
         End If
     Case UXB_OPID_NEG, UXB_OPID_FNEG, UXB_OPID_NOT
         If ins.operandCount >= 1 And Trim(ins.result) <> "" Then
+            If dispatchId = UXB_OPID_NEG AndAlso UXBWasmValueType(ins.operands(0)) = "BIGINT" Then
+                Return "      i32.const 27" & Chr(10) & UXBWasmEmitValue(ins.operands(0)) & "      i32.const 0" & Chr(10) & "      call $uxb_string_op" & Chr(10) & UXBWasmEmitVarSet(ins.result)
+            End If
             Dim unCarrier As String = UXBWasmCarrier(resultType)
             If Left(unCarrier, 1) = "f" Then
                 If dispatchId = UXB_OPID_NOT Then handled = 0: Return ""
@@ -551,9 +578,25 @@ Private Function UXBWasmTypedInstruction(ByRef m As MIRModule, ByRef ins As MIRI
             If ins.result <> "" Then Return s & UXBWasmConvert("F64", resultType) & UXBWasmEmitVarSet(ins.result)
             Return s & "      drop" & Chr(10)
         End If
+        If UXBExactOpcodeId(callName) = UXB_OPID_BIGINIT AndAlso ins.operandCount >= 3 Then
+            Dim bigKind As String = UCase(Trim(ins.operands(1)))
+            If bigKind = "BIGI" OrElse bigKind = "BIGINT" Then
+                Dim initType As String = UXBWasmValueType(ins.operands(2))
+                s = "      i32.const 21" & Chr(10)
+                If UXBWasmIsText(initType) Then
+                    s &= UXBWasmEmitValue(ins.operands(2))
+                Else
+                    s &= UXBWasmBigIntOperand(ins.operands(2), initType)
+                End If
+                s &= "      i32.const 0" & Chr(10) & "      call $uxb_string_op" & Chr(10)
+                If ins.result = "" Then Return s & "      drop" & Chr(10)
+                Return s & UXBWasmEmitVarSet(ins.result)
+            End If
+        End If
+        If callName = "STR" AndAlso ins.operandCount = 2 AndAlso UXBWasmValueType(ins.operands(1)) = "BIGINT" Then Return UXBWasmEmitValue(ins.operands(1)) & UXBWasmEmitVarSet(ins.result)
         If callName = "PRINT" And ins.operandCount >= 2 Then
             Dim vType As String = UXBWasmValueType(ins.operands(1))
-            If UXBWasmIsText(vType) <> 0 Then Return UXBWasmEmitValue(ins.operands(1)) & "      call $uxb_print_string" & Chr(10)
+            If vType = "BIGINT" OrElse UXBWasmIsText(vType) <> 0 Then Return UXBWasmEmitValue(ins.operands(1)) & "      call $uxb_print_string" & Chr(10)
             If vType = "F32" Then Return UXBWasmEmitValue(ins.operands(1)) & "      call $ux_print_f32" & Chr(10)
             ' S-085: 64-bit integers print exactly (BigInt host text); U32 prints its unsigned value.
             If UXBWasmSourceType(vType) = "I64" Then Return UXBWasmTypedValue(ins.operands(1), "I64") & "      call $ux_print_i64" & Chr(10)
