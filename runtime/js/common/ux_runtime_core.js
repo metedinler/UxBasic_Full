@@ -562,6 +562,7 @@
     return { lo, hi: lo + array.length - 1 };
   };
   const arrayIndex = (array, index) => {
+    if (array && array.__uxbRefStale) return fail("UXB_REF_STALE", "invalid or expired REF generation: " + array.__uxbRefStale);
     const bounds = arrayBounds(array);
     const ix = Number(index);
     if (!Number.isSafeInteger(ix)) return fail("UXB_ARRAY_INDEX", "array index out of bounds");
@@ -612,7 +613,7 @@
         for (let i = first; i <= last; i++) next[i-lo] = array[i-oldLo];
       }
     // REF aliases keep the old array generation alive; REDIM returns a replacement.
-    if ((array.__uxbRefCount|0) > 0) { array.__uxbRefStale = true; next.__uxbLower = lo; return next; }
+    if ((array.__uxbRefCount|0) > 0) { array.__uxbRefStale = 'stale REF after REDIM'; next.__uxbLower = lo; return next; }
     // Preserve descriptor identity for forwarded array parameters.
       array.length = n;
       for (let i = 0; i < n; i++) array[i] = next[i];
@@ -683,7 +684,7 @@
     // later access through such a holder fail with "array index out of bounds" (as on the other engines)
     // instead of reading/writing storage the program has released.
     arrayRelease(array) {
-      if (Array.isArray(array)) { array.length = 0; }
+      if (Array.isArray(array)) { if (array.__uxbRefCount) array.__uxbRefStale = 'array index out of bounds after ERASE'; array.length = 0; }
       return 0;
     },
     // S-101: LBOUND/UBOUND of an array whose bounds exist only at run time (REDIM'd array,

@@ -13205,7 +13205,7 @@ tüm veri akışını kanıtlamaz. BYREF parametreleri, alan üzerinden kaçış
 GOTO ile denetim akışı ve çalışma anında kuşak yenileme E-018 kapsamında
 ayrıca incelenmelidir.
 
-#### KAPSAM-173 — REDIM sonrasında adlandırılmış dizinin eski REF bağı (AÇIK)
+#### KAPSAM-173 — REDIM sonrasında adlandırılmış dizinin eski REF bağı (AST ve MIR yorumlayıcılarında çözüldü)
 
 tests/r2_ptr_ref/ref_redim_bad.uxb AST'de geçersiz kuşak hatası
 verirken MIR'de 0 yazdırıyor. MIR dökümünde LOAD_VAR ile alınan r
@@ -13213,3 +13213,21 @@ başvurusu yerine LOAD_INDEXED doğrudan a dizisini kullanıyor.
 ref_erase_bad.uxb örneğinde de MIR geçersiz kuşak yerine dizi sınırı
 hatası bildiriyor. Okuma ve yazma işlemleri saklanan bağın geçerliliğini
 denetlemeli. REDIM PRESERVE ve kopyalanan başvurular da sınanmalı.
+
+Çözüm ve doğrulama (17 Aralık 2026)
+
+MIR artık adlandırılmış diziye erişirken REF değişkeninin saklanan bağını
+kullanıyor. Yeniden boyutlandırmadan önce alınan kopyaya yazma da reddediliyor.
+ELF64 yerel dizi tanımlayıcısında kuşak sayacı tutuyor, JS ve WASM eski
+nesneyi geçersiz işaretliyor. WASM yeni tanıtıcıyı diziye geri yazıyor.
+ref_fresh testinde yeni bağ önce 42 okuyor, ardından sahibine 81 yazıyor.
+linux/test_ref_generation.sh altı örneği beş motorda denetliyor.
+Windows MIR için test_event_win64.sh --ref-generation aynı örnekleri
+çalıştırıyor. ERASE burada dizi sınırı hatası üretiyor.
+
+#### KAPSAM-174 — Windows x64 REF kuşak eşliği (AÇIK)
+
+Eski AST-x64 yolunda adlandırılmış REF(a) çözümlemesi eksik.
+MIR-x64 REDIM denetiminde tek bir eski adres saklanıyor. İki ayrı
+dizinin peş peşe boyutlandırılması ve aynı adresin tekrar tahsisi için
+kuşak denetimi gerekiyor. ERASE tanısı da diğer motorlarla eşitlenmeli.
