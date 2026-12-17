@@ -111,3 +111,22 @@ virgül ayrıca sınanır. Tipli işlevler için kayıt tablosunu doğrulamak
 ```bash
 python3 tests/r2_numeric_surface/check_parse_registry.py builtin.csv
 ```
+
+`grapheme.uxb` birleşen işaretleri, emojileri, bayrak çiftlerini ve
+gömülü U+0000 karakterini sınar. Unicode 17 dizilerinin tümü için
+[üretim ve test adımlarına](../../tools/unicode/README.md) bakın.
+
+`list`, `dict`, `set` ve `typed_*` örnekleri genel ve tipli koleksiyon
+bildirimlerini ayrı ayrı çalıştırır. `conditional` döngü hedefini,
+`steps` artırma ve azaltmayı, `labels` GOSUB dönüşünü ve GOTO atlamasını
+denetler. UXB_TEST_JOBS varsayılan olarak 1 çalışandır. Birden büyük
+olduğunda olumlu paket ile bağımsız hata denetimleri eşzamanlı yürür.
+
+Başarılı çalıştırmanın ardından raporun her motor için eksik sonuçları
+ve başarısız denetimleri ayırt ettiğini sınamak için aşağıdaki komutları
+kullanın. İkinci komut deneme raporlarını geçici dizinde oluşturur.
+
+```bash
+python3 tests/r2_numeric_surface/coverage.py build/r2-run
+python3 tests/r2_numeric_surface/check_coverage.py build/r2-run
+```

@@ -163,3 +163,26 @@ for kind, operations in {
             REJECTIONS[key] = (source, f"UXB_COLLECTION_ARGUMENT_COUNT: {fn} expects {arity} argument(s)")
             failures.append(key)
         SYNTAX[fn] = (program, *failures)
+
+for name, stem, key, code, diagnostic in (
+    ("GOTO", "labels", "goto", "GOTO", "GOTO: label expected"),
+    ("GOSUB", "labels", "gosub", "GOSUB", "GOSUB: label expected"),
+    ("INC", "steps", "inc", "INC", "INC: identifier expected"),
+    ("DEC", "steps", "dec", "DEC", "DEC: identifier expected"),
+    ("++", "steps", "post_inc", "DIM n AS I32\nn++ 5", "UXB_POSTFIX_TRAILING: unexpected token after ++"),
+    ("--", "steps", "post_dec", "DIM n AS I32\nn-- 5", "UXB_POSTFIX_TRAILING: unexpected token after --"),
+    ("/=", "steps", "divide_assign", "DIM n AS I32\nn /=", "expression expected near EOL"),
+    ("CONTINUE", "conditional", "continue_for", "CONTINUE FOR", "CONTINUE used outside matching loop"),
+    ("EXIT", "conditional", "exit_for", "EXIT FOR", "EXIT used outside matching loop"),
+    ("PRINT", "inline", "print_expr", "PRINT (", "expression expected near EOL"),
+    (":", "inline", "colon", "PRINT 1 : DIM AS I32", "DIM: 'as' is a reserved"),
+    ("LIST OF T", "typed_list", "list_type", "DIM x AS LIST OF", "type expected near EOL"),
+    ("SET OF T", "typed_set", "set_type", "DIM x AS SET OF", "type expected near EOL"),
+    ("DICT OF K,V", "typed_dict", "dict_type", "DIM x AS DICT OF STRING,", "type expected near EOL"),
+):
+    SYNTAX[name] = (stem, key)
+    REJECTIONS[key] = (code, diagnostic)
+for word in ("EXIT", "CONTINUE"):
+    key = "mismatched_" + word
+    SYNTAX[word] += (key,)
+    REJECTIONS[key] = (f"DO\n{word} WHILE\nLOOP UNTIL 1", f"{word} used outside matching loop")

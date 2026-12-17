@@ -13509,3 +13509,29 @@ Windows x64, Wine ve Node ile altı motorda 210 olumlu ve 1926 olumsuz
 denetim geçti (2136/2136). DATA 54/54, Unicode 78/78, dinamik ASCII
 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36 geçti. R2 matrisinde 195
 örnekli satır ve 10 kaldırma tanısı var. 285 satır eşlenmedi.
+
+## R2 — Döngü hedefi, son ekler, etiketler ve tipli koleksiyonlar
+
+EXIT ve CONTINUE için kapsayan döngü AST türü ve sayısal işlem
+kimliğiyle eşleştiriliyor. Döngü dışında veya yanlış döngü türünde
+kullanıldığında ön uç hata veriyor. EXIT IF ayrı denetleniyor.
+Artırma ve azaltma deyimlerinin sonundaki beklenmeyen sayı artık
+sessizce kabul edilmiyor. Etiketler, GOTO, GOSUB, PRINT, aynı satırda
+iki deyim ve tipli LIST, DICT, SET örnekleri eklendi.
+
+Bulutta Windows x64 PE ve Wine, web hedeflerinde Node kullanıldı.
+252 olumlu ve 2022 olumsuz denetim geçti (2274/2274). DATA 54/54,
+Unicode 78/78, dinamik ASCII 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2
+36/36 geçti. Dinamik ASCII hatasında S-438 sürüyor. AST 5, MIR 13,
+diğer dört yol 1 döndürüyor. Sayısal IR testi AST 218 ve MIR 763
+kaydını doğruladı. Arşiv dışındaki doğrudan ve dolaylı tarama sıfır.
+
+R2 toplamı 209 örnekli satır, 10 kaldırma tanısı, 271 eşlenmemiş
+satır. check_coverage.py, her motorda olumlu veya olumsuz sonuçlar
+eksildiğinde ya da başarısız olduğunda 219 satırın sınıflandırmasını
+doğruladı. Bu örnekler tüm profil ve uç durumları kapsamıyor.
+
+Ek denemede kısa CATCH e biçiminin alanları altı yolda ayrıştı
+(S-805). Kod aralığı ile FINALLY birleşiminde WASM istisna değerini
+i32 tutarken yedek değişkeni i64 bildiriyor. Bu iki durum yukarıdaki
+başarılı koşulara dahil değil.

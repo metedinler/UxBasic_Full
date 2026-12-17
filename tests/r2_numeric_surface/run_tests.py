@@ -18,7 +18,8 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "space", "tipn", "grapheme", "list", "dict", "set", *OPERATORS]
+    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "space", "tipn", "grapheme", "list", "dict", "set",
+                 "typed_list", "typed_set", "typed_dict", "conditional", "steps", "labels", "inline", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -26,17 +27,20 @@ def main():
         (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
     engines = six.ENGINES + (("ELF64",) if len(sys.argv) == 4 else ())
     parity = out / "six_engines"
-    run = six.run([sys.executable, ROOT / "tests/support/run_six_engine_parity.py", "--compiler", compiler,
-                   "--suite", positive, "--out", parity, "--exact-lines", "--engines", *engines], ROOT, 600)
-    results = json.loads((parity / "results.json").read_text(encoding="utf-8")) if (parity / "results.json").is_file() else {}
-    cases = results.get("cases", [])
-    required = {(stem, engine) for stem in positives for engine in engines}
-    actual = {(Path(c["source"]).stem, c["engine"]) for c in cases}
-    if run["exitCode"] or run["timedOut"] or actual != required or len(cases) != len(required):
-        print(run["stdout"], run["stderr"], file=sys.stderr)
-        print("Positive parity run failed or incomplete", file=sys.stderr)
-        return 1
-    checks = [(Path(c["source"]).stem + "/" + c["engine"], c["passed"]) for c in cases]
+
+    def run_positive():
+        run = six.run([sys.executable, ROOT / "tests/support/run_six_engine_parity.py", "--compiler", compiler,
+                       "--suite", positive, "--out", parity, "--exact-lines", "--engines", *engines], ROOT, 600)
+        results = json.loads((parity / "results.json").read_text(encoding="utf-8")) if (parity / "results.json").is_file() else {}
+        cases = results.get("cases", [])
+        required = {(stem, engine) for stem in positives for engine in engines}
+        actual = {(Path(c["source"]).stem, c["engine"]) for c in cases}
+        if run["exitCode"] or run["timedOut"] or actual != required or len(cases) != len(required):
+            print(run["stdout"], run["stderr"], file=sys.stderr)
+            print("Positive parity run failed or incomplete", file=sys.stderr)
+            return None
+        return [(Path(c["source"]).stem + "/" + c["engine"], c["passed"]) for c in cases]
+
     commands = {
         "AST": ["run", "-e", "ast"], "MIR": ["run", "-e", "mir"],
         "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
@@ -121,7 +125,13 @@ def main():
         return results
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("UXB_TEST_JOBS", "1"))) as pool:
-        for results in pool.map(run_negative, negatives):
+        # Each case has its own output directory. Keep the single-worker default serial.
+        positive_job = pool.submit(run_positive)
+        negative_jobs = pool.map(run_negative, negatives)
+        checks = positive_job.result()
+        if checks is None:
+            return 1
+        for results in negative_jobs:
             checks.extend(results)
     passed = sum(ok for _, ok in checks); failed = len(checks) - passed
     print(f"{len(engines)}-engine numeric checks: {len(checks)} PASS: {passed} FAIL: {failed}")
