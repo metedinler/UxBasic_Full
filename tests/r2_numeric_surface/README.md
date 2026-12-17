@@ -135,3 +135,35 @@ python3 tests/r2_numeric_surface/check_coverage.py build/r2-run
 ve FINALLY yürütmesini sınar. S-732 uyumluluğunda tek kısa yakalayıcıda
 `PRINT problem` bayrağı, `PRINT problem.Code` hata kodunu verir.
 S-805 alanları aynı anlamsal geçişte çözümlenir.
+
+### Büyük tamsayılar ve yeni R2 örnekleri
+
+S-808 kapsamında kaynakta büyük tamsayı tipi `BIGI` olarak yazılır.
+`BIGINT` tür adı olarak veya BIGINIT'in tür argümanında reddedilir.
+Sıradan bir metinde eski yazıma izin verilir. Derleyicinin iç tür
+etiketi TYPE_BIGINT olarak kalır.
+
+Windows x64 çalıştırmaları için [büyük sayı çalışma zamanını](../../runtime_ext/bigfp/build_bigfp_dll.bat)
+derleyin. Yorumlayıcılar için uxb_bigfp.dll, GMP ve MPFR DLL'leri ile
+bağımlılıkları derleyicinin yanında bulunmalıdır. Wine ve MinGW ile
+sınarken UXB_NATIVE_RUNTIME_DIR içinde bu dosyalarla birlikte
+libuxb_bigfp.dll.a ve normal Win64 çalışma zamanı bulunmalıdır.
+Koşucu bu içe aktarma kitaplığını bulduğunda iki yerel hedefe de
+bağlar ve sonuçlarda DLL ile kitaplığın SHA-256 özetlerini kaydeder.
+
+`bigi_ops` aritmetik ve karşılaştırmaları, `bigi_boundary` negatif sayıları
+ve 2^53 üzerindeki bir tamsayıyla toplamayı sınar. Sıfıra doğru kesilen
+tamsayı bölümü ve negatif olmayan GMP kalanı ayrı ayrı doğrulanır.
+`bigi_initializer` sayı, metin ve hassasiyet argümanını dener.
+`bigi_zero` sıfırın metin gösterimini kontrol eder.
+
+`layout` ABI C alan ofsetlerini, UNION örtüşmesini, PACK 1 ve ALIGN 16
+boyutlarını denetler. `records` TYPE alanlarını okur ve yazar.
+`optional` NONE ile başlayan OPTION ve RESULT değerlerini, `assertions`
+yakalanan ASSERT hatasını, `rotations` ROL ve ROR ile bileşik atamalarını
+sınar. Her eşlenmiş satırın beklenen hata örnekleri flow_cases.py içindedir.
+
+Geniş kayan nokta deneylerinde aynı dizine uxb_fp80.dll ve
+libuxb_fp80.dll.a ya da uxb_fp128.dll ve libuxb_fp128.dll.a eklenebilir.
+Koşucu her bulunan içe aktarma kitaplığı için eşleşen DLL'yi arar ve
+ikisini de sonuç dosyasında SHA-256 ile tanımlar.

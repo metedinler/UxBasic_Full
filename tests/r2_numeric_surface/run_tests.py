@@ -20,7 +20,8 @@ def main():
     fixture_root = Path(__file__).parent
     positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "space", "tipn", "grapheme", "list", "dict", "set",
                  "typed_list", "typed_set", "typed_dict", "conditional", "steps", "labels", "inline",
-                 "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested", *OPERATORS]
+                 "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested",
+                 "layout", "records", "rotations", "assertions", "optional", "bigi", "bigi_ops", "bigi_boundary", "bigi_initializer", "bigi_zero", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

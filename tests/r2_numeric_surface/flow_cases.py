@@ -197,3 +197,41 @@ REJECTIONS["catch_invalid"] = ("TRY\nTHROW 1\nCATCH e AS I32\nPRINT 1\nEND TRY",
 REJECTIONS["catch_write"] = ("TRY\nTHROW 1\nCATCH e\ne.Code = 2\nEND TRY", "ERROR alanlari salt okunurdur")
 REJECTIONS["finally_incomplete"] = ("TRY\nPRINT 1\nFINALLY\nPRINT 2", "missing END TRY")
 REJECTIONS["throw_empty"] = ("THROW", "THROW: expression expected")
+
+for name, program, bad, diagnostic in (
+    ("TYPE", "records", "TYPE Coord\nx AS I32", "missing END TYPE"),
+    ("STRUCT", "layout", "STRUCT Point ABI C\nx AS I32", "missing END STRUCT"),
+    ("UNION", "layout", "UNION Bits ABI C\nx AS I32", "missing END UNION"),
+    ("ABI", "layout", "STRUCT Point ABI ZZZ\nx AS I32\nEND STRUCT", "STRUCT: ABI must be C or UX"),
+    ("ALIGN", "layout", "STRUCT Point ABI C ALIGN 3\nx AS I32\nEND STRUCT", "STRUCT: ALIGN must be"),
+    ("PACK", "layout", "STRUCT Point ABI C PACK 3\nx AS I32\nEND STRUCT", "STRUCT: PACK must be"),
+    ("SIZEOF", "layout", "PRINT SIZEOF()", "SIZEOF expects exactly 1"),
+    ("OFFSETOF", "layout", 'TYPE Point\nx AS I32\nEND TYPE\nPRINT OFFSETOF(Point, "z")', "OFFSETOF unknown field: Z"),
+    ("ASSERT", "assertions", "ASSERT", "ASSERT: condition expression expected"),
+    ("ROL", "rotations", "PRINT 1 ROL", "expression expected near EOL"),
+    ("ROR", "rotations", "PRINT 1 ROR", "expression expected near EOL"),
+    ("OPTION", "optional", "DIM opt AS OPTION OF I32 = 1", "cannot convert TYPE_I32 to TYPE_OPTION"),
+    ("OPTION OF T", "optional", "DIM opt AS OPTION OF NO_SUCH_TYPE", "unknown type: NO_SUCH_TYPE"),
+    ("RESULT", "optional", "DIM outcome AS RESULT OF I32, STRING = 42", "cannot convert TYPE_I32 to TYPE_RESULT"),
+    ("RESULT OF T,E", "optional", "DIM outcome AS RESULT OF I32", "RESULT OF T,E icin virgul"),
+    ("NONE", "optional", "DIM n AS I32 = NONE", "UXB_NULL_TYPE"),
+    ("BIGI", "bigi", 'DIM x AS BIGI = "bad"', "cannot convert TYPE_STRING to TYPE_BIGINT"),
+    ("BIGINIT", "bigi", "PRINT BIGINIT()", "BIGINIT expects 2 to 3 argument(s)"),
+):
+    key = "invalid_" + name.replace(" ", "_").replace(",", "_")
+    SYNTAX[name] = (program, key)
+    REJECTIONS[key] = (bad, diagnostic)
+
+SYNTAX["BIGI"] += ("bigi_ops", "bigi_boundary", "bigi_zero")
+SYNTAX["BIGINIT"] += ("bigi_ops", "bigi_initializer", "big_extra", "big_decimal", "big_old_kind")
+REJECTIONS["big_extra"] = ('PRINT BIGINIT(BIGI, "1", 2, 3)', "BIGINIT expects 2 to 3 argument(s)")
+REJECTIONS["big_decimal"] = ('DIM x AS BIGI\nx = BIGINIT(BIGI, "3.14")', "decimal string not allowed")
+REJECTIONS["big_old_kind"] = ('PRINT BIGINIT("BIGINT", "42")', "BIGINT kaldirildi; BIGI kullanin (S-808)")
+OTHER_RETIRED = {
+    "BIGINT": ("DIM n AS BigInt", "BIGINT kaldirildi; BIGI kullanin (S-808)"),
+    "NULL": ("PRINT NULL", "NULL kaldirildi; yokluk adi NONE"),
+    "THREAT": ("THREAT t", "forbidden keyword form: THREAT"),
+    "SIHIRLIMETOT": ("SIHIRLIMETOT f()", "forbidden keyword form: SIHIRLIMETOT"),
+}
+for name, rejection in OTHER_RETIRED.items():
+    REJECTIONS["removed_" + name] = rejection

@@ -13595,3 +13595,30 @@ program altı motorda 48/48 geçti. Kitaptaki büyük sayı örneği ayrıca
 çıkarma, çarpma, tamsayı bölümü, MOD, karşılaştırma, STR, sayı ve
 metin girdileri. BIGD, BIGF, BALL, tüm hata yolları ve tüm hassasiyet
 profilleri için eşitlik iddiası yoktur.
+
+### R2 Windows x64 — BIGI sınırları, yerleşim ve seçenek türleri
+
+Bulutta a1d0a3ec tabanlı Win64 derlemesiyle Wine ve Node üzerinde
+AST, MIR, AST-x64, MIR-x64, JS ve WASM koşusu tamamlandı. İlk koşu
+inode sınırına takıldı. Eski geçici sonuçları arşivledikten sonra
+boş çıktı dizininde 354 olumlu ve 2202 olumsuz kontrol geçti (2556/2556).
+DATA/READ/RESTORE ayrıca 54/54 geçti. R2_20261217.tsv dosyasındaki
+490 satırda 231 örnek, 14 kaldırma denetimi geçti, 245 satır eşlenmedi.
+SQR tek kayıt, SQRT altı motorda da SQR yönlendirmesiyle reddedildi.
+BIGI sınırları, BIGINIT, TYPE/STRUCT/UNION, PACK/ALIGN, ABI, SIZEOF,
+OFFSETOF, ASSERT, OPTION, RESULT, NONE, ROL ve ROR örnekleri eklendi.
+
+Win64 sayısal IR testi 218 AST ve 763 MIR girdisiyle geçti. Tarayıcı
+arşiv dışında 0 doğrudan ve 0 dolaylı metin tabanlı tür seçimi buldu.
+609 arşiv eşleşmesi ve 25 inceleme kaydı var. Bu tarama tüm sağlayıcı
+yollarında semantik eşitlik kanıtı sağlamaz.
+
+Ayrı denemelerde açık kalanlar (yukarıdaki toplamlara dahil değil)
+
+- S-538-L kapsamında AST-x64 LIST_LITERAL, RATIONAL ve REF için
+  çözülemeyen simge hatası veriyor. Diğer beş motor bu örnekleri geçti.
+- FP80 ve FP128 çalışma zamanlarıyla 18 kontrolden 16'sı geçti.
+  MIR-x64 üzerinde DIM x AS F128 = 1.5 ardından PRINT x sonucu 1.
+  AST-x64 üzerinde DIM f AS F80 = 1.5 ardından PRINT f + 0.5
+  ifadesinde BINARY için adres üretimi eksik. Beklenen sonuç 2.
+- S-438 dinamik hata çıkış kodları motor sırasıyla 5/13/1/1/1/1.

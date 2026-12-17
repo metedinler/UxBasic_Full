@@ -84,19 +84,22 @@ def main():
     runtime_dll = Path(runtime_dir).resolve() / 'uxb_runtime.dll' if runtime_dir else None
     if runtime_dll and any(e in opts.engines for e in ('MIR-x64', 'AST-x64')):
         implib = runtime_dll.parent / 'libuxb_runtime.dll.a'
-        big_implib = runtime_dll.parent / 'libuxb_bigfp.dll.a'
-        big_libs = [big_implib] if big_implib.is_file() else []
         if not runtime_dll.is_file() or not implib.is_file():
             raise RuntimeError(f'Configured native DLL/import library pair is incomplete: {runtime_dll.parent}')
         report['nativeRuntime'] = {'directory': str(runtime_dll.parent),
                                   'dllSha256': digest(runtime_dll),
                                   'importLibrarySha256': digest(implib)}
-        if big_libs:
-            big_dll = runtime_dll.parent / 'uxb_bigfp.dll'
-            if not big_dll.is_file():
-                raise RuntimeError(f'Missing runtime for {big_implib}')
-            report['nativeRuntime']['bigNumberDllSha256'] = digest(big_dll)
-            report['nativeRuntime']['bigNumberImportLibrarySha256'] = digest(big_implib)
+        numeric_libs = []
+        for module, label in (("bigfp", "bigNumber"), ("fp80", "fp80"), ("fp128", "fp128")):
+            library = runtime_dll.parent / f'libuxb_{module}.dll.a'
+            if not library.is_file():
+                continue
+            dll = runtime_dll.parent / f'uxb_{module}.dll'
+            if not dll.is_file():
+                raise RuntimeError(f'Missing runtime for {library}')
+            numeric_libs.append(library)
+            report['nativeRuntime'][label + 'DllSha256'] = digest(dll)
+            report['nativeRuntime'][label + 'ImportLibrarySha256'] = digest(library)
     cross = os.name != 'nt' and runtime_dll is not None
     errors = {}
     if opts.runtime_errors:
@@ -167,7 +170,7 @@ def main():
                     for command in (
                         [os.environ.get('NASM', 'nasm'), '-f', 'win64', 'program.asm', '-o', 'program.obj'],
                         [os.environ.get('CCWIN', 'x86_64-w64-mingw32-gcc'), 'program.obj',
-                         implib, *big_libs, '-o', artifact],
+                         implib, *numeric_libs, '-o', artifact],
                     ):
                         if stages[-1]['exitCode'] or stages[-1]['timedOut']:
                             break

@@ -3,7 +3,7 @@ import csv
 import json
 from pathlib import Path
 import sys
-from flow_cases import FLOW, RETIRED, TYPES, SYNTAX, PARSE_RETIRED, COLLECTION_RETIRED
+from flow_cases import FLOW, RETIRED, TYPES, SYNTAX, PARSE_RETIRED, COLLECTION_RETIRED, OTHER_RETIRED
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +34,7 @@ def write_coverage(directory):
     probes.update(dict.fromkeys(TYPES, "types"))
     probes.update({name: keys[0] for name, keys in SYNTAX.items()})
     retired = {name: "retired_" + name for name in RETIRED}
-    retired.update({fn: "removed_" + fn for fn in (*PARSE_RETIRED, *COLLECTION_RETIRED)})
+    retired.update({fn: "removed_" + fn for fn in (*PARSE_RETIRED, *COLLECTION_RETIRED, *OTHER_RETIRED)})
     retired["SQRT"] = "negative_sqrt"
     if probes.keys() - {row["Öğe"] for row in rows}:
         raise ValueError("Unknown R2 item")
