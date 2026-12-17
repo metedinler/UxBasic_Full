@@ -13668,3 +13668,13 @@ Win64 yardımcı işlevi 11/11 sınır denetiminden geçti. Altı motorda
 kılavuzdaki 1/3, negatif payda, sıfır, tek parametre ve işlemli parametre
 örnekleri 12/12 geçti. Bu sonuç tüm aritmetik ara değerlerinin taşmadan
 hesaplandığını veya JS tarafında I64 hassasiyetini doğrulamıyor.
+
+### R2 — 253 satır için altı motorda örnek kanıtı
+
+abd3071b Win64 derlemesi Wine ve Node ile 408 olumlu ve 2256 olumsuz
+kontrolü geçti (2664/2664). DATA ayrıca 54/54 geçti. Kayıt CSV'sinde
+yalnız SQR var. SQRT altı motorda çıkış kodu 1 ile reddedildi.
+Kapsam sınıflandırıcı testinde 490 satırın 239'u SAMPLE_PASS,
+14'ü REMOVED_PASS, 237'si UNMAPPED. Yeni satırlar [, ] ve RATIONAL.
+Sözlük ve küme sabitleri DICT ve SET satırlarına ek kanıt sağlıyor.
+KAPSAM-174 ve Linux bu koşuya dahil edilmedi.
