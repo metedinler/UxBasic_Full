@@ -13904,3 +13904,25 @@ Yeni 20 bellek satırında 36 çalıştırma ve 120 sözdizimi reddi var.
 Her motorda 341 örnek ve kaldırılmış 14 öğenin reddi doğrulandı.
 135 satır eşlenmedi. Hatalı sözdizimi testleri çalışma zamanındaki
 sınır aşımı davranışını doğrulamaz. ELF64 çalıştırılmadı.
+
+### R2 — S-061 ve bellek işlemlerinin sayısal yönlendirmesi
+
+* Eksiz MEMCOPY ve MEMFILL, B biçimleriyle aynı sayısal AST düğümüne
+  indirilir. Eski cep kitabında kaynak önce yazılmış. Güncel kılavuzun
+  14.3 bölümündeki blok işlemleri ve çalışan B ailesiyle tutarlı olması
+  için hedef önce gelir. Aynı isimlerle değişken atamaları korunur.
+* PEEKS tür kaydı STRING oldu. Kaynak değiştiğinde önceki metin korunur.
+  I32 ataması altı motorda aynı tür uyuşmazlığıyla reddedildi.
+* MIR genişliği doğrudan AST kindId ve PEEK işlem kimliğinden hesaplanır.
+  Win64 numeric_ir testi 218 AST ve 762 MIR girdisiyle geçti. Bu sonuç
+  bütün derleyicinin metin karşılaştırmalarından arındığını göstermez.
+* Son derlemede bellek örnekleri 54/54, olumsuz kontroller 138/138.
+  S-061 ayrıca sanal alanda 24/24 ve yerel işaretçiyle 4/4 çıktı verdi.
+  JS ve WASM için NATIVE reddi ve bozuk PEEKQ çağrısı 3/3 geçti.
+  Önceki 7/7 raporunda iki hedef reddi de aynı toplama dahildi.
+
+Sayısal genişlik düzenlemesinden önceki geniş koşu 732 pozitif
+çalıştırma ve 2.766 beklenen ret ile 3.498/3.498 geçti. Düzenlemeden
+sonra yukarıdaki odaklı testler ile S-023 ve SQR tekrar çalıştı.
+R2 matrisinde motor başına 343 örnek ve 14 kaldırılmış öğe
+doğrulandı. 133 satır henüz eşlenmedi. ELF64 ve KAPSAM-174 ertelendi.

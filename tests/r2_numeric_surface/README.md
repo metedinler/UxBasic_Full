@@ -272,3 +272,21 @@ metin, belirteç listesi, AST ve MIR içindeki PRINT girdisiyle eşleşmelidir.
 Hatalı kaynaklar, eksik yanıt dosyası ve üretilen çıktıların doğrudan
 kaynak olarak açılması ayrıca sınanır. Kapsam denetimi exports içindeki
 72 dosyanın özetini doğrular. Bozulma denemeleri geçici kopyalarda yapılır.
+
+## Sanal bellek
+
+`MEMCOPY hedef, kaynak, adet` ve `MEMFILL hedef, değer, adet` bayt sayar.
+B, W, D, Q ekleri sırasıyla 1, 2, 4, 8 baytlık elemanları sayar. Ek
+almayan PEEK ve POKE ise mevcut 4 baytlık davranışlarını korur.
+`virtual_block` komşu baytın korunmasını, `virtual_saved` okunan metnin
+kaynak alan değişince sabit kalmasını ve `virtual_q` 53 bitin üzerindeki
+değerin kayıpsız taşınmasını sınar. Sınır denemeleri sanal alandadır.
+
+```powershell
+python tests/r2_s061/run_tests.py bin/uxb.exe build/r2-s061
+```
+
+Bu komut dört genişliğin en büyük işaretsiz değerlerini altı motorda
+çalıştırır. İşaretçi kullanan örnek için dört yerel motorun çıktısını,
+JS ve WASM derleyicilerinin NATIVE reddini ve eksik argüman tanısını
+ayrı kaydeder.

@@ -349,7 +349,7 @@ for extension, rejected in (
 
 # Last aligned address, multi-element fill/copy, little endian byte and reset.
 for suffix in ("B", "W", "D", "Q", ""):
-    sample = "virtual_" + (suffix.lower() or "byte")
+    sample = "virtual_" + (suffix.lower() or "plain")
     for operation in (("PEEK", "POKE", "MEMFILL", "MEMCOPY") if suffix else ("PEEK", "POKE")):
         name = operation + suffix
         reject = "invalid_" + name
@@ -358,7 +358,14 @@ for suffix in ("B", "W", "D", "Q", ""):
             REJECTIONS[reject] = (f"PRINT {name}(VIRTUAL, )", "expression expected")
         else:
             REJECTIONS[reject] = (f"{name} VIRTUAL, 64", f"{name}: missing comma")
-SYNTAX["PEEKS"] = ("virtual_string", "invalid_PEEKS")
+SYNTAX["PEEKS"] = ("virtual_string", "virtual_saved", "invalid_PEEKS", "reject_peeks_number")
 SYNTAX["POKES"] = ("virtual_string", "invalid_POKES")
 REJECTIONS["invalid_PEEKS"] = ("PRINT PEEKS(VIRTUAL, )", "expression expected")
 REJECTIONS["invalid_POKES"] = ("POKES VIRTUAL, 64", "POKES: expects address,text[,length]")
+
+REJECTIONS["reject_peeks_number"] = ("DIM k AS I32\nk = PEEKS(120, 3)",
+                                     "assignment cannot convert TYPE_STRING to TYPE_I32")
+for operation in ("MEMCOPY", "MEMFILL"):
+    reject = "invalid_" + operation
+    SYNTAX[operation] = ("virtual_block", "block_names", reject)
+    REJECTIONS[reject] = (f"{operation} VIRTUAL, 64", f"{operation}: missing comma")

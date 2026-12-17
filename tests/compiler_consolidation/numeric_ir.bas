@@ -2,6 +2,7 @@
 #include once "src/mir/mir_file_service.bi"
 #include once "src/mir/mir_print_service.bi"
 #include once "src/parser/ast.fbs"
+#include once "src/mir/mir_memory_width.bi"
 #include once "src/parser/ast_node_kind_id.fbs"
 Private Sub CheckKindKeys(ByVal spelling As String)
     Dim node As ASTNode
@@ -228,8 +229,11 @@ If UXBRoundModeId("ROUND_USER") <> UXB_ROUND_UNKNOWN Then End 105
 If UXBRoundModeId("ROUND_EVEN", 1) <> UXB_ROUND_UNKNOWN Then End 106
 If UXBRoundModeId("CEIL") <> UXB_ROUND_UNKNOWN Then End 107
 If UXBLoopHasPreTest(UXB_OPID_DO) OrElse UXBLoopHasPostTest(UXB_OPID_DO) Then End 90
-For modeKey As Integer = UXB_OP_LEGACY_LOOP_UNTIL To UXB_OP_LEGACY_DO_WHILE
-    If UXBLoopHasPreTest(modeKey) = UXBLoopHasPostTest(modeKey) Then End 91
+Dim loopModes(0 To 3) As Integer = {UXB_OP_LEGACY_LOOP_UNTIL, UXB_OP_LEGACY_LOOP_WHILE, UXB_OP_LEGACY_DO_UNTIL, UXB_OP_LEGACY_DO_WHILE}
+For modeIndex As Integer = 0 To UBound(loopModes)
+    Dim modeKey As Integer = loopModes(modeIndex)
+    If UXBLoopHasPreTest(modeKey) <> (modeIndex >= 2) Then End 91
+    If UXBLoopHasPostTest(modeKey) <> (modeIndex < 2) Then End 120
 Next
 If UXBLoopHasPreTest(UXB_OP_LEGACY_WHILE_WEND) = 0 Then End 92
 If UXBShortCircuitId(UXB_OPID_SYMBOL_2626) <> UXB_OPID_ANDALSO Then End 93
@@ -244,5 +248,25 @@ If UXBShortCircuitId(UXB_OP_LEGACY_SYMBOL_7C3E) <> UXB_OPID_INVALID Then End 97
 #undef UXB_KEY
 If UXBExactOpcodeId("SQR$") <> UXB_OPID_INVALID Then End 113
 If UXBExactOpcodeId("LEFT$") = UXBExactOpcodeId("LEFT") Then End 114
+
+If MIRPeekWidth(UXB_OPID_PEEK) <> 4 Then End 115
+If MIRPeekWidth(UXB_OPID_PEEKS) <> 0 Then End 116
+If MIRStmtMemoryWidth(UXB_AST_KIND_VIRTUAL_STMT) <> 0 Then End 117
+If MIRPeekWidth(UXB_OPID_PEEKB) <> 1 Then End 118
+If MIRStmtMemoryWidth(UXB_AST_KIND_POKEB_STMT) <> 1 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMCOPYB_STMT) <> 1 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMFILLB_STMT) <> 1 Then End 119
+If MIRPeekWidth(UXB_OPID_PEEKW) <> 2 Then End 118
+If MIRStmtMemoryWidth(UXB_AST_KIND_POKEW_STMT) <> 2 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMCOPYW_STMT) <> 2 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMFILLW_STMT) <> 2 Then End 119
+If MIRPeekWidth(UXB_OPID_PEEKD) <> 4 Then End 118
+If MIRStmtMemoryWidth(UXB_AST_KIND_POKED_STMT) <> 4 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMCOPYD_STMT) <> 4 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMFILLD_STMT) <> 4 Then End 119
+If MIRPeekWidth(UXB_OPID_PEEKQ) <> 8 Then End 118
+If MIRStmtMemoryWidth(UXB_AST_KIND_POKEQ_STMT) <> 8 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMCOPYQ_STMT) <> 8 Then End 119
+If MIRStmtMemoryWidth(UXB_AST_KIND_MEMFILLQ_STMT) <> 8 Then End 119
 
 Print "PASS numeric IR"
