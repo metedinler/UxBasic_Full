@@ -14022,3 +14022,6 @@ aşamasında doğrulandı. S-061 paketindeki 24 sanal ve dört yerel
 yürütme ile üç beklenen ret de geçti. Yerel rutin değişkenleri, farklı
 genişlikler, birden çok kaynağın birleştiği dallar ve ham işlem belleği
 bu örneklerle doğrulanmadı.
+
+Adres matrisi altı motorda 353 örnek ve 14 kaldırma reddiyle 367 satıra ulaştı.
+894 yürütme ve 2.940 ret denetimi geçti. 123 satır açık.
