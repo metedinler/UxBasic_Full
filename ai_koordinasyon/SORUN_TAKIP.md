@@ -12435,3 +12435,9 @@ ELF64 PRINT artık kayan nokta değerlerini doğrudan yazdırır. Önceden olums
 ### KAPSAM-113 — AST doğrudan CSNG çıktısı (çözüldü)
 
 AST doğrudan CSNG sonucunu yazdırırken tek duyarlığa yuvarlanmış değeri 16 anlamlı basamakla gösteriyordu. Çağrıdaki CSNG işlem kimliği ve kayıtlı F32 türü sayısal olarak denetlenir. tests/elf_numeric/floats.uxb içinde 2.5 / 7.5 işlemi 0.3333333333333333, CSNG ile 0.3333333 verir. Örnek INF, -INF, NAN ve sıfır gösterimini de denetler.
+
+### KAPSAM-114 — System V karma parametreler ve F32 dönüş (çözüldü)
+
+ELF64 üreticisi yalnızca tek F64 parametre kabul ediyordu. Artık çağıran ve çağrılan aynı yerleşim tablosunu kullanır. Tamsayı ve adres grubunda altı, F32/F64 grubunda sekiz yazmaç vardır. Artan parametreler ortak yığın alanına bildirim sırasında yerleştirilir. Dizileri serbest bırakan free çağrısından sonra XMM0 dönüş değeri yeniden yüklenir.
+
+tests/elf_stack/mixed.uxb sekiz tamsayı ve on kayan nokta değeriyle 616.5 üretir. return_single.uxb F32 dönüşünde 3.75 üretir. linux/tests/check_mixed_abi.sh çağrıları GCC ile her iki yönde denetler. Bu destek değer parametreleri içindir. BYREF kayan nokta ve C değişken argümanlı yordamlar kapsama dahil değildir.
