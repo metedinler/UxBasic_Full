@@ -12371,3 +12371,21 @@ Tek F64 parametreli dönüşüm yordamları System V XMM0 üzerinden çağrılı
 10_print_module_call_items çıktısı etiket=42 oldu. tests/elf_numeric/collections.uxb ile libuxcollections.so için tanımlı 28 C imzası çağrıldı. Yanlış sonuç türü bildiren çağrı ELF üretiminden önce reddedildi. Çalıştırılabilirle birlikte lib/libuxcollections.so taşınabiliyor. Diğer kütüphaneler ve genel DLL imzaları henüz kapsam dışında.
 
 KAPSAM-099 kaydında adı geçen üç açık örnek dahil tests/typed_task_routines altındaki 16 olumlu program ELF64, AST ve MIR ile eşleşti. AST ve MIR beş olumsuz örneği de beklenen tanıyla reddetti. linux/test_elf64.sh toplam 76 kontrolü hem çalışma dizininde hem paketten geçirdi.
+
+### KAPSAM-103 — Linux ELF64 ile I32[] aktarımı (sabit sınırlar için çözüldü)
+
+S-068 ve S-097 kapsamındaki tek boyutlu I32 dizilerinde çağıran alt sınırı, uzunluğu ve elemanları saklar. Yordam adres alır. Yerel dizi, aynı adlı genel değişkeni gölgeleyen parametre, iç içe aktarım, negatif alt sınır ve yedinci argüman tests/array_params ile tests/elf_arrays altında sınanır. Beş sınır ihlalinde program 1 ile çıkar ve hatayı stderr akışına yazar. linux/test_elf64.sh gerçek ELF dosyalarını çalıştırır.
+
+### KAPSAM-104 — LEN ve dizi parametresi (WASM ve Windows AST-x64)
+
+WASM, I32[] türündeki parametreyi metin gibi işliyordu. Windows AST-x64 ise metin uzunluğu yordamına dizi adresini gönderiyordu. Wine üzerinde geçersiz bellek erişimi oluştu. WASM artık sayısal dizi türünü denetler. AST-x64 parametrenin sınırlarını çağıranın tanımlayıcısından okur, sabit boyutları MIR ile aynı işlevle hesaplar. tests/r2_len_array/len_string_element.uxb dizinin bir metin elemanında LEN davranışını denetler.
+
+### KAPSAM-105 — REDIM PRESERVE sonrası MIR-x64 uzunluğu
+
+tests/r2_len_array/len_array_redim.uxb içinde ilk uzunluk 2, yeni uzunluk 5. Windows MIR-x64 derleme zamanında kaydedilen 2 değerini kullanıyordu. Artık alt ve üst sınırları çalışma anında aynı tanımlayıcıdan okur.
+
+### KAPSAM-106 — ELF64 dizi kapsamı (açık)
+
+MIR_ARRAY_REDIM henüz üretilmiyor. Linux ELF64 için I32 dışındaki eleman türleri, dinamik boyut ve büyük dizilerin yönetimi açık. Şimdiki sınır dizi başına 65.536 eleman ve dizili yordam başına 1 MiB yığın çerçevesi. Bunlar dil kuralı değildir.
+
+KAPSAM-104 ve KAPSAM-105 için sınanan örnekler düzeltildi. 12 olumlu program AST, MIR, JS, WASM ve Wine altında AST-x64 ile MIR-x64 üzerinde aynı çıktıyı verdi. tests/r2_len_array/cases.json dört LEN dizi örneğiyle birlikte metin elemanı ve geçersiz seçiciyi de sınar. Linux ELF64 testinde doğrudan LEN, düzleştirilmiş iki boyutlu sabit dizi ve dizi parametresi ayrıca doğrulandı.
