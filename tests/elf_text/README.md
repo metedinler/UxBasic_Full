@@ -1,4 +1,4 @@
-# Skaler metin testleri
+# Metin ve STRING dizisi testleri
 
 - `alias_text` iki BYREF ve bir değer parametresine aynı değişkeni verir.
   Değer parametresi A kalır. Ortak değişken A12 olur. Son atama kendisinedir.
@@ -37,3 +37,14 @@ python3 tests/turkce_ad/run_tests.py --uxb linux/run_uxb.sh \
 `byte_transform` iç sıfırı koruyarak ASCII harf dönüşümü, boşluk kırpma,
 SPACE ve STRING işlemlerini sınar. `tests/native_nul` altındaki
 `literal_bytes` ise doğrudan kaynak dosyasına yazılmış sıfır baytı içerir.
+
+## Tek boyutlu STRING dizileri
+
+- `preserve_text` alt sınırı değiştirir, diziyi daraltır ve son olarak
+  PRESERVE olmadan sıfırlar. Gömülü sıfır metni kesmemelidir.
+- `grow_array` BYREF çağrısı sırasında diziyi büyütüp indeks değişkenini
+  değiştirir. Güncelleme ilk seçilen mantıksal hücreye gitmelidir.
+- `forward_text` alt sınırı 3 olan bir diziyi yordam parametresinden
+  değiştirir. Birleştirmede dördüncü indeksin metni kullanılmalıdır.
+- `local_text` yerel dizi yok edildikten sonra işlevin döndürdüğü
+  metnin geçerliliğini ve STR ile negatif sayı ve sıfır dönüşümünü sınar.

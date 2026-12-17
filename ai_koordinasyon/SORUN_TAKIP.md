@@ -12515,3 +12515,40 @@ STRING, SPACE, UCASE, LCASE, LTRIM, RTRIM ve TRIM hizmetleri eklendi. Harf dön�
 byte_transform.uxb ilk koşuda SPACE için UXB_WASM_CALL_TARGET_UNBOUND verdi. WASM üreticisi SPACE sayısal işlem kimliğini mevcut bayt tekrar yordamına 32 koduyla yönlendiriyor. Girdi bir kez değerlendiriliyor.
 
 123–128 doğrulama kapsamı tests/elf_text altında 13 olumlu ve 4 beklenen hata örneğidir. AST, MIR, JS, WASM, Windows AST-x64, Windows MIR-x64 ve Linux ELF64 birlikte 119 sonuç verir. Windows programları güncel DLL ile Wine altında yürütüldü. tests/native_nul altındaki 6 örneğin tamamı ilk altı motorda, 4 örneği ELF64 üzerinde çalışıyor. Eksik ikisi KAPSAM-127 altında belirtilmiştir.
+
+### KAPSAM-129 — Linux ELF64 tek boyutlu STRING dizileri
+
+KAPSAM-127 sonunda açık kalan native_nul/ownership artık çalışıyor.
+Hücreye atama metni kopyalar. REDIM PRESERVE ortak mantıksal indekslerin
+sahipliğini yeni bloğa geçirir, aralık dışında kalan metinleri serbest
+bırakır. Dizi parametresi çağıranın bloğunu serbest bırakmaz. BYREF ile
+boyut değişimi grow_array ve byref_text/binary_text ile sınanır.
+native_nul/fields içindeki CLASS alanları bu değişikliğin kapsamı dışında kalır.
+
+### KAPSAM-130 — ELF64 tamsayı STR dönüşümü
+
+STR sayısal işlem kimliği işaretli tamsayıları ve U64 değerlerini ondalık
+metne dönüştürür. local_text yerel diziden dönüşü, negatif sayıyı ve sıfırı
+sınar. Ek sınamada 18446744073709551615 ve -9223372036854775807 değerleri
+AST, MIR ve ELF64 üzerinde aynı metni verdi. Kesirli STR kapsam dışıdır.
+
+### KAPSAM-131 — Windows AST-x64 dizi parametresiyle metin birleştirme
+
+forward_text ilk denemede abc! yerine sayısal bir adres ve ünlem üretti.
+Dizi parametresinin eleman türü indeksleme sırasında çözülür. Birleştirme
+yolu çağrı biçimindeki indeksler için ortak ifade türü denetimini kullanır.
+
+129–131 doğrulamasında tests/elf_text altındaki 17 olumlu ve 4 olumsuz
+örnek AST, MIR, JS, WASM, Windows AST-x64 ve Windows MIR-x64 üzerinde
+beklenen sonucu verdi. Windows yürütmeleri Wine altında yapıldı. Linux
+ELF64 metin testlerinde AddressSanitizer ve UndefinedBehaviorSanitizer
+kullanıldı. linux/tests/check_u64.py sekiz STR sınamasını da içerir.
+
+### KAPSAM-132 — ELF64 sınıf alanlarında metin sahipliği (açık)
+
+tests/native_nul/fields.uxb diğer altı yolda geçiyor. Linux ELF64 üretimi
+2 numaralı MIR_LOAD_CONST işleminde TEXTCELL türüne sıfır yüklerken
+duruyor. Sonraki adımlarda MIR_OBJECT_NEW, MIR_FIELD_LOAD ve MIR_METHOD_CALL
+var. Nesne alanı değiştirildiğinde ve DELETE sonrasında daha önce alınmış
+metin kopyasının uzunluğu 3 kalmalıdır. Sağlama için tests/native_nul/cases.json
+ve bellek denetimli yürütme kullanılmalı.
