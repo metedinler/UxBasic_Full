@@ -174,3 +174,11 @@ kaynaktan derleyin. Kesirler, iç içe işlemler, kendine atama ve işaret
 değişimi için seçilen sayılar ikilik sistemde tam temsil edilir. Bu
 örnekler F64 ötesinde hassasiyet ölçmez. `contracts` giriş ve çıkış
 koşullarını, OLD ile değişiklik öncesi değeri ve RESULT değerini kullanır.
+
+`brackets` ve `literal_nested` boş, iç içe ve doğrudan çağrıya verilen
+listeleri, `literal_dict` boş ve dolu sözlükleri, `literal_set` yinelenen
+öğeleri kapsar. Eksik ve fazla kapatma ayraçlarını ayrı ayrı reddeder.
+`rational` kılavuzdaki 1/3 örneğini, `rational_sign` negatif payda,
+sıfır, tek parametre ve işlem içeren parametreleri sınar. En küçük I64
+değerinin sadeleştirme sınırları tests/compiler_consolidation/rational_normalize.bas
+içinde çalışma zamanı yardımcı işlevi düzeyinde doğrulanır.

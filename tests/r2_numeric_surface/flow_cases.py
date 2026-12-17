@@ -240,3 +240,13 @@ OTHER_RETIRED = {
 }
 for name, rejection in OTHER_RETIRED.items():
     REJECTIONS["removed_" + name] = rejection
+
+SYNTAX["["] = ("brackets", "literal_nested", "list_unclosed")
+SYNTAX["]"] = ("brackets", "literal_nested", "list_extra_close")
+SYNTAX["DICT"] += ("literal_dict",)
+SYNTAX["SET"] += ("literal_set",)
+SYNTAX["RATIONAL"] = ("rational", "rational_sign", "rational_type", "rational_empty")
+REJECTIONS["list_unclosed"] = ("PRINT [1, 2", "missing ] in LIST literal")
+REJECTIONS["list_extra_close"] = ("PRINT [1, 2]]", "statement parse failed near OP(']')")
+REJECTIONS["rational_type"] = ('DIM r AS RATIONAL = "bad"', "assignment cannot convert TYPE_STRING to RATIONAL")
+REJECTIONS["rational_empty"] = ("PRINT RATIONAL()", "RATIONAL expects one or two numeric arguments")

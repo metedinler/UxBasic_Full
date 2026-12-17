@@ -22,7 +22,8 @@ def main():
                  "typed_list", "typed_set", "typed_dict", "conditional", "steps", "labels", "inline",
                  "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested",
                  "layout", "records", "rotations", "assertions", "optional", "bigi", "bigi_ops", "bigi_boundary", "bigi_initializer", "bigi_zero",
-                 "contracts", "f80", "f128", *OPERATORS]
+                 "contracts", "f80", "f128", "brackets", "literal_nested", "literal_dict", "literal_set",
+                 "rational", "rational_sign", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

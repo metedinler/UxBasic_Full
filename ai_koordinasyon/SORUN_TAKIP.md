@@ -13655,3 +13655,16 @@ LISTADD, DICTSET ve SETADD yazma yordamlarına bağladık. İç içe
 çağrılarda koleksiyon tanıtıcısı saklanıyor. Altı motorda boş ve
 iç içe listeler, sözlük, yinelenen küme öğesi, tür belirtilmiş ve
 belirtilmemiş koleksiyon programlarıyla 60/60 yürütme geçti.
+
+### S-538-L ve F-017 — RATIONAL kurucusu ve sadeleştirme
+
+AST-x64 bir ve iki argümanlı kurucuyu MIR-x64 ile aynı sağlayıcıya
+gönderiyor. PRINT kesir değerini __uxb_rt_print_rational ile yazıyor.
+AST, 6/-9 sadeleştirmesinde işaretsiz bölme nedeniyle 6148914691236517203/3
+veriyordu. AST ve MIR artık mutlak değerleri sadeleştirip işareti sonra
+uyguluyor. Pozitif payda veya pay I64'e sığmazsa hata dönüyor.
+
+Win64 yardımcı işlevi 11/11 sınır denetiminden geçti. Altı motorda
+kılavuzdaki 1/3, negatif payda, sıfır, tek parametre ve işlemli parametre
+örnekleri 12/12 geçti. Bu sonuç tüm aritmetik ara değerlerinin taşmadan
+hesaplandığını veya JS tarafında I64 hassasiyetini doğrulamıyor.
