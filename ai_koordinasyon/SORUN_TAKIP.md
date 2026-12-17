@@ -12389,3 +12389,11 @@ tests/r2_len_array/len_array_redim.uxb içinde ilk uzunluk 2, yeni uzunluk 5. Wi
 MIR_ARRAY_REDIM henüz üretilmiyor. Linux ELF64 için I32 dışındaki eleman türleri, dinamik boyut ve büyük dizilerin yönetimi açık. Şimdiki sınır dizi başına 65.536 eleman ve dizili yordam başına 1 MiB yığın çerçevesi. Bunlar dil kuralı değildir.
 
 KAPSAM-104 ve KAPSAM-105 için sınanan örnekler düzeltildi. 12 olumlu program AST, MIR, JS, WASM ve Wine altında AST-x64 ile MIR-x64 üzerinde aynı çıktıyı verdi. tests/r2_len_array/cases.json dört LEN dizi örneğiyle birlikte metin elemanı ve geçersiz seçiciyi de sınar. Linux ELF64 testinde doğrudan LEN, düzleştirilmiş iki boyutlu sabit dizi ve dizi parametresi ayrıca doğrulandı.
+
+### KAPSAM-106 — Linux ELF64 dinamik I32 dizileri (kısmen çözüldü)
+
+Tek boyutlu I32 için DIM a(), değişken sınırlar, REDIM, REDIM PRESERVE, LEN, LBOUND ve UBOUND uygulandı. S-035 gereği PRESERVE eski ve yeni indis aralıklarının kesişimini kopyalar. İlk indis kaydığında fiziksel konumu değişen ortak elemanlar korunur. Geçersiz sınırda çıkış kodu 1 olur. İndis sınırları işaretli 32 bit, dizi verisi dinamik bellektedir. Önceki 65.536 eleman ve dizili çerçeve için 1 MiB kısıtları kaldırıldı.
+
+tests/elf_arrays içindeki dynamic, local_resize ve shift programları AST, MIR, JS, WASM, Windows AST-x64 ve MIR-x64 (Wine) ve Linux ELF64 üzerinde doğrulandı. linux/tests/check_array_stress.sh 512 KiB yığınla 100 kez 70.001 eleman ayırıp büyüten programın 4200 ürettiğini denetler. C yardımcısı AddressSanitizer ve UndefinedBehaviorSanitizer ile sınandı. Bu araçlar doğrudan üretilen assembly içindeki tüm erişimleri denetlemez.
+
+Açık kapsam I32 dışındaki eleman türleri ve çok boyutlu dinamik yeniden boyutlandırmadır.
