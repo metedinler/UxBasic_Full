@@ -23,12 +23,18 @@ def main():
                  "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested",
                  "layout", "records", "rotations", "assertions", "optional", "bigi", "bigi_ops", "bigi_boundary", "bigi_initializer", "bigi_zero",
                  "contracts", "f80", "f128", "brackets", "literal_nested", "literal_dict", "literal_set",
-                 "rational", "rational_sign", *OPERATORS]
+                 "rational", "rational_sign", "timer", "randomize", "rng_sequence", "rng_reseed", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
     for expected in (fixture_root / "expected").glob("*.txt"):
         (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
+    ref_root = fixture_root.parent / "r2_ref_views"
+    for case in ("refs", "local", "narrow", "copy"):
+        stem = "ref_" + case
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes((ref_root / (case + ".uxb")).read_bytes())
+        (positive / "expected" / (stem + ".txt")).write_bytes((ref_root / "expected" / (case + ".txt")).read_bytes())
     engines = six.ENGINES + (("ELF64",) if len(sys.argv) == 4 else ())
     parity = out / "six_engines"
 

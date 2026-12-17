@@ -206,7 +206,7 @@ function uxbGraphemeCount(value) {
     channel: "screen",
     cursor: { row: 1, col: 1 },
     colorState: [],
-    seed: 1,
+    seed: 0x5eed0000c0ffee01n,
     canvas: null,
     ctx: null,
     sink: null,
@@ -513,17 +513,44 @@ function uxbGraphemeCount(value) {
     timer: () => { const d = new Date(); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000; },
   };
 
+  // S-163: SplitMix64 initialization and xoshiro256** from src/common/uxb_rng.fbs.
+  function uxbCreateRng() {
+    const u64 = n => BigInt.asUintN(64, n);
+    const rot = (n, k) => u64((n << k) | (n >> (64n - k)));
+    let a, b, c, d, last;
+    function seed(value = Date.now()) {
+      let x = u64(typeof value === "bigint" ? value : BigInt(Math.trunc(Number(value))));
+      function splitMix() {
+        x = u64(x + 0x9e3779b97f4a7c15n);
+        let z = u64((x ^ (x >> 30n)) * 0xbf58476d1ce4e5b9n);
+        z = u64((z ^ (z >> 27n)) * 0x94d049bb133111ebn);
+        return z ^ (z >> 31n);
+      }
+      a = splitMix(); b = splitMix(); c = splitMix(); d = splitMix();
+      last = 0;
+      return value;
+    }
+    function word() {
+      const result = u64(rot(u64(b * 5n), 7n) * 9n);
+      const t = u64(b << 17n);
+      c ^= a; d ^= b; b ^= c; a ^= d; c ^= t; d = rot(d, 45n);
+      return result;
+    }
+    function next(arg) {
+      if (arg === 0 || arg === 0n) return last;
+      if (arg < 0) seed(arg);
+      last = Number(word() >> 11n) / 9007199254740992;
+      return last;
+    }
+    seed(0x5eed0000c0ffee01n);
+    return { seed, next, u32: () => Number(word() >> 32n) };
+  }
+  const rng = uxbCreateRng();
   uxb.random = {
+    ...rng,
     seed(value = Date.now()) {
-      state.seed = (Number(value) || 1) >>> 0;
+      state.seed = rng.seed(value);
       return state.seed;
-    },
-    u32() {
-      state.seed = (Math.imul(1664525, state.seed) + 1013904223) >>> 0;
-      return state.seed;
-    },
-    next() {
-      return uxb.random.u32() / 4294967296;
     },
   };
 
@@ -617,7 +644,7 @@ function uxbGraphemeCount(value) {
         case "ISNAN": return typeof a[0] === "number" && Number.isNaN(a[0]) ? -1 : 0;
         case "ISINF": return a[0] === Infinity || a[0] === -Infinity ? -1 : 0;
         case "ISFINITE": return typeof a[0] === "bigint" || Number.isFinite(Number(a[0])) ? -1 : 0;
-        case "RND": return uxb.random.next();
+        case "RND": return uxb.random.next(a[0]);
         case "TIMER": return uxb.time.timer();
         case "CSRLIN": return state.cursor.row;
         case "POS": return state.cursor.col;
@@ -1495,7 +1522,7 @@ function uxbGraphemeCount(value) {
       return 0;
     },
     randomize: value => uxb.random.seed(value),
-    rnd: () => uxb.random.next(),
+    rnd: value => uxb.random.next(value),
     typeOf: value => uxb.lang.typeOf(value),
     sizeOf: name => uxb.lang.sizeOf(name),
     offsetOf: (...args) => uxb.lang.offsetOf(...args),

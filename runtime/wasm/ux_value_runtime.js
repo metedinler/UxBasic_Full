@@ -598,11 +598,45 @@ const uxbParseNum = (() => {
   return parse;
 })();
 
+// S-163: SplitMix64 initialization and xoshiro256** from src/common/uxb_rng.fbs.
+function uxbCreateRng() {
+  const u64 = n => BigInt.asUintN(64, n);
+  const rot = (n, k) => u64((n << k) | (n >> (64n - k)));
+  let a, b, c, d, last;
+  function seed(value = Date.now()) {
+    let x = u64(typeof value === "bigint" ? value : BigInt(Math.trunc(Number(value))));
+    function splitMix() {
+      x = u64(x + 0x9e3779b97f4a7c15n);
+      let z = u64((x ^ (x >> 30n)) * 0xbf58476d1ce4e5b9n);
+      z = u64((z ^ (z >> 27n)) * 0x94d049bb133111ebn);
+      return z ^ (z >> 31n);
+    }
+    a = splitMix(); b = splitMix(); c = splitMix(); d = splitMix();
+    last = 0;
+    return value;
+  }
+  function word() {
+    const result = u64(rot(u64(b * 5n), 7n) * 9n);
+    const t = u64(b << 17n);
+    c ^= a; d ^= b; b ^= c; a ^= d; c ^= t; d = rot(d, 45n);
+    return result;
+  }
+  function next(arg) {
+    if (arg === 0 || arg === 0n) return last;
+    if (arg < 0) seed(arg);
+    last = Number(word() >> 11n) / 9007199254740992;
+    return last;
+  }
+  seed(0x5eed0000c0ffee01n);
+  return { seed, next, u32: () => Number(word() >> 32n) };
+}
+const uxbRng = uxbCreateRng();
 const hostNumber4 = (id, a, b, c, d) => {
   switch (id | 0) {
     case 1: write(a); return a;
     case 3: { const d = new Date(); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000; } // S-624: TIMER = yerel gece yarisindan beri kesirli saniye
-    case 4: return Math.random();
+    case 4: return uxbRng.next(b ? a : undefined);
+    case 5: uxbRng.seed(b ? a : undefined); return 0;
     case 10: return Math.abs(a);
     case 11: return Math.sqrt(a);
     case 12: return Math.sin(a);

@@ -13696,3 +13696,19 @@ yordam içi okuma/yazma denendi. Sınır aşımında ortak hata metni
 Bu ayrı koşu R2 ana tablosuna eklenmedi. Dinamik REDIM, yordam dışına
 taşan referanslar, nesil ve yaşam süresi denetimleri, diğer öğe türleri
 ve tüm profil eşitliği açık. Temsil yalnız bu AST-x64 yoluna aittir.
+
+### S-163 / S-783 — RANDOMIZE, RND ve TIMER
+
+Aynı tohum iki kez verildiğinde JS RANDOMIZE için eksik sağlayıcı
+hatası veriyor, WASM farklı dizi üretiyordu. JS ve WASM artık ana akışta
+SplitMix64 ile başlatılan xoshiro256** kullanıyor. WASM, parametre
+verilmemesini sıfır verilmesinden ayrı taşıyor. QuickJS bağlayıcısının
+ortak üreteci geçersiz kılan atamaları kaldırıldı. Ayrı QuickJS çalıştırması
+yapılmadı. Görev bazında durum ve 53 bit ötesi tohumlar açık.
+
+Windows x64 Wine ve Node ile beş program 30/30 geçti. Varsayılan,
+123, 0 ve -7 tohumlarının her biri için üç ardışık değerin milyonda
+bir basamakları bağımsız tam sayı hesabıyla karşılaştırıldı. RND(0),
+RND(-7), RND(1) ve yeniden tohumlama ayrıca sınandı. Kılavuz S-783
+uyarınca parantezsiz RND ve TIMER kullanımları reddediliyor. RND metin
+argümanını artık tür denetiminde reddediyor.
