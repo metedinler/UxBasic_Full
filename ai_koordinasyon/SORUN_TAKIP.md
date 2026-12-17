@@ -12357,3 +12357,17 @@ tests/elf_tasks içindeki shared ve replace, 0 ile 255 sınırlarını ve aynı 
 Değer parametreleri ve MIR_CAST için I8/U8, I16/U16 ve I32/U32 genişletme uygulandı. tests/elf_tasks/widths.uxb yazmaç ve yığın üzerinden taşınan değerleri, işaretli daraltmayı ve sekizinci parametre olarak salt okunur metni doğrular. PRINT değer, satır, boşluk ve noktalı virgül ayrımı ortak sayısal hizmet kimliğini kullanır.
 
 tests/typed_task_routines içindeki 16 olumlu örnekten 13'ü ELF64 olarak derlendi ve çalıştı. 09_array_param_header dizi imzası, 09d_numeric_conversion_parity ondalık dönüşüm ve 10_print_module_call_items dış kütüphane çağrısı nedeniyle açık. Bu üç test yorumlayıcılar üzerinde ayrıca denetlenir.
+
+### KAPSAM-100 — ELF64 yordam erişimi (çözüldü)
+
+ELF64 üreticisi ana program ve EVENT girişlerinden erişilen doğrudan çağrıları izliyor. Erişilmeyen yordamların gövdeleri ve hedefe özgü imza denetimleri atlanıyor. 09_array_param_header çalıştığında beklenen boş çıktı alındı. Bu örnekte dizi alan yordam çağrılmıyor. Gerçek dizi aktarımı hâlâ açık.
+
+### KAPSAM-101 — ELF64 CLNG ve FIX (sınanan F64 dönüşümleri çözüldü)
+
+Tek F64 parametreli dönüşüm yordamları System V XMM0 üzerinden çağrılıyor. 09d_numeric_conversion_parity çıktısı 3, 5, -3, -5 oldu. tests/elf_numeric/ties.uxb pozitif ve negatif yarım değerler ile I32 sınırlarını doğruluyor. CLNG(2147483647.5) için yakalanmayan 6106 kodu stderr üzerinden bildiriliyor, çıkış kodu 1. Genel F64 aritmetiği, doğrudan F64 yazdırma ve karışık SSE/tamsayı çağrıları kapsam dışında.
+
+### KAPSAM-102 — ELF64 uxcollections bağlantısı (kısmi destek)
+
+10_print_module_call_items çıktısı etiket=42 oldu. tests/elf_numeric/collections.uxb ile libuxcollections.so için tanımlı 28 C imzası çağrıldı. Yanlış sonuç türü bildiren çağrı ELF üretiminden önce reddedildi. Çalıştırılabilirle birlikte lib/libuxcollections.so taşınabiliyor. Diğer kütüphaneler ve genel DLL imzaları henüz kapsam dışında.
+
+KAPSAM-099 kaydında adı geçen üç açık örnek dahil tests/typed_task_routines altındaki 16 olumlu program ELF64, AST ve MIR ile eşleşti. AST ve MIR beş olumsuz örneği de beklenen tanıyla reddetti. linux/test_elf64.sh toplam 76 kontrolü hem çalışma dizininde hem paketten geçirdi.
