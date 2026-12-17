@@ -12461,3 +12461,15 @@ Linux üreticisi MIR_ARRAY_LOAD sonucunu BYREF çağrısına veremiyordu. Artık
 linux/test_elf64.sh altı örneği beklenen çıktıyla karşılaştırır. stale_index örneği yordamın diziyi küçültmesiyle 2 numaralı indisi geçersiz kılar. Test sınır hatası, çıkış kodu 1 ve boş standart çıktı bekler. Bu kapsam tek boyutlu sayısal dizilerle sınırlıdır.
 
 116 ve 117 doğrulaması için byref_elements, byref_record, byref_resize, byref_text ve byref_visibility gruplarındaki 23 program AST, MIR, JS, WASM ve Wine altında AST-x64 ile MIR-x64 üzerinde beklenen çıktıyı verdi. Toplam 138 karşılaştırma geçti. ELF64 kapsamı yukarıdaki altı olumlu örnek ve bir sınır hatası örneğidir.
+
+### KAPSAM-118 — Çok boyutlu sayısal dizide komşu satıra taşma (çözüldü)
+
+DIM a(1 TO 2, 3 TO 5) AS I32 için a(1,6) ile a(2,3) aynı hücreye, a(2,2) ile a(1,5) de aynı hücreye erişiyordu. Düz adresi denetlemek bu hatayı yakalamıyordu. AST artık her indisi kendi alt ve üst sınırlarıyla karşılaştırıyor. MIR aynı indis değerinden işaretli karşılaştırmalarla 0 veya 1 üretiyor. Herhangi bir boyut geçersizse sıfır tabanlı depoya -1 gönderiliyor ve mevcut sınır hatası yolu çalışıyor. AST-x64 her eksenin alt sınırı çıkarıldıktan sonra geçerli eleman sayısını denetliyor.
+
+tests/elf_arrays/negative altında axis_read, axis_write ve axis_cancel hata bekler. Sonuncusunda iki hatalı koordinat sıfır uzaklık üretir. axes ve cube ise geçerli örneklerdir. cube yan etkili indisin bir kez değerlendirildiğini de denetler. Bu çalışma sabit sınırlı sayısal diziler içindir. Dinamik çok boyutlu REDIM, KAPSAM-106 altında açık kalır.
+
+### KAPSAM-119 — Windows AST-x64 son eleman yazımında komşu değişken (çözüldü)
+
+tests/elf_arrays/edge_guard.uxb içinde alt sınırı 1 olan iki boyutlu dizinin son elemanına 98 yazmak hemen sonraki guard değişkenini 73'ten 98'e çeviriyordu. Önceki Windows çıktısı AST-x64 için 98 ve 98, MIR-x64 için 73 ve 98 idi. Sabit çok boyutlu dizi sıfır tabanlı düz depoda tutulduğu için normalleştirilmiş indise ilk boyutun alt sınırını yeniden ekleyen adım kaldırıldı.
+
+118 ve 119 doğrulamasında axes, cube ve edge_guard beklenen değerleri verdi. Üç sınır ihlali örneği de hata verdi. AST, MIR, JS, WASM, Wine üzerinde AST-x64 ve MIR-x64 ile Linux ELF64 için toplam 42 kontrol uygulandı. edge_guard çıktısı artık tümünde 73 ve 98.
