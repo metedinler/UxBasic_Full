@@ -12415,3 +12415,13 @@ I8, U8, I16, U16, I32, U32 ve I64 eleman kimlikleri saklanır. Bildirimdeki geni
 tests/elf_arrays/unsigned64.uxb içinde AST ve MIR yorumlayıcıları beklenen çıktıyı verdiği halde 2^63 ve 2^64−1 sabitleri kanonik MIR içinde TYPE_I64 görünüyordu. Anlamsal aralık denetimi, MIR sabit türü seçimi ve ELF64 sabit üretimi artık src/common/integer_magnitude.bi içindeki taşma denetimini paylaşır. ELF64 sayıyı onaltılık bit deseni olarak üretir ve U64 değerlerini işaretsiz biçimde yazdırır.
 
 tests/elf_arrays/check_mir.py iki sabitin TYPE_U64 olduğunu ve 2^64 değerinin U64 bildiriminde reddedildiğini doğrular. Diziye yazma, yordam parametresi, REDIM PRESERVE ve yazdırma AST, MIR, JS, WASM, iki Windows x64 yolu (Wine) ve Linux ELF64 üzerinde sınandı. KAPSAM-106 için U64 dizi desteği eklendi. ELF64 üzerinde U64 ikili aritmetiğinin tamamı ve tamsayı dışı diziler açık.
+
+### KAPSAM-110 — ELF64 U64 ikili işlemleri (sınanan kapsam çözüldü)
+
+ELF64 üreticisi U64 içeren ikili işlemleri reddediyordu. MIR_UIDIV ve MIR_UMOD artık işaretsiz bölme kullanıyor. MIR_USHR sıfır dolduruyor. MIR_ULT, MIR_ULE, MIR_UGT ve MIR_UGE işlem kodları işaretsiz karşılaştırmaya dönüşüyor. Sıfır bölen için bölüm ve kalan ayrı hata metinleriyle 1 döndürüyor.
+
+Linux deposundaki python3 linux/tests/check_u64.py sekiz sınır değeriyle 688 ELF64 sonucunu Python tamsayı aritmetiğiyle doğrular. Toplama, çıkarma ve çarpmada düşük 64 bit alınır. Test sıfır bölenleri atlar. Bu iki hata linux/test_elf64.sh içinde ayrıca denetlenir.
+
+### KAPSAM-111 — MIR bit işlemlerinde işaretsiz sonuç (çözüldü)
+
+Kanonik sonuç U64 iken OR, XOR ve NOT işlemlerinin yüksek biti açık sonuçları MIR yorumlayıcısında negatif görünüyordu. Örneğin U64 türünde 1 değerinin NOT sonucu 18446744073709551614 yerine -2 idi. AND, OR, XOR, NOT ile karşılık gelen B önekli işlemler ortak sonuç üreticisini kullanıyor. U64 kararı sayısal resultTypeId ile verilir. Mantıksal NOT için BOOL davranışı korunur. tests/elf_numeric/unsigned_ops.uxb işaretsiz bölüm, kalan, kaydırma, karşılaştırma, taşma ve bit işlemlerini sınar.
