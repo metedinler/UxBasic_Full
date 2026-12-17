@@ -13762,3 +13762,13 @@ altı motorda çalıştırıldı. JS ve WASM beklenen baytları yazdı. AST ikil
 dosyayı 7 yerine 32 bayt yazdı. MIR ikili dosya hizmetini bağlayamadı ve
 RANDOM dosyasını açamadı. AST-x64 iki örnekte PROGRAM ifadesini reddetti.
 MIR-x64 sırasıyla 7 ve 6 yerine 8 ve 4 bayt yazdı. Metin kanalı 6/6 geçti.
+
+### R2 — 806bcbcb konsol doğrulaması
+
+Windows x64 derlemesi, Wine ve Node. Ana denetim 2886/2886 (498
+yürütme, 2388 hata denetimi), dahili VAL 66/66 geçti. Konsolun beş
+satırıyla birlikte her motorda 268 örnek ve kaldırılmış 14 öğe
+doğrulandı. 208 satır henüz eşlenmedi. REF ve DATA ayrı ayrı 54/54,
+SQR 6/6, TIMER 48/48 ve büyük tohumlar 24/24 geçti.
+Kayıt denetimi artık dahili VAL yardımcılarının STRING,I32 ve
+STRING,I32,I32 imzalarını kendi kurallarına göre denetliyor.
