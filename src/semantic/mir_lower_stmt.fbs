@@ -45,28 +45,32 @@ End Function
 ' lexical region. A TRY nested inside the loop owns the throw, so its snapshot
 ' remains live for subsequent iterations. The provider clear operation is
 ' carried by the loop context; never assume every handle is a LIST.
+Private Sub MIRCloseLoopOwner(ByVal depth As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer)
+    Dim owner As String = gMirLowerLoopCleanup(depth)
+    If owner = "" Then Exit Sub
+    Dim resultName As String = MIRNextTemp(tempSeed)
+    ' Only legacy collection copies need a provider-specific clear function.
+    If gMirLowerLoopCleanupOp(depth) = "" Then
+        MIRAppendInstruction module, fnIdx, blkIdx, "MIR_ITER_CLOSE", resultName, 1, owner
+    Else
+        MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, resultName, 2, gMirLowerLoopCleanupOp(depth), owner
+    End If
+End Sub
+
 Private Sub MIRLowerIteratorUnwindForThrow(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer)
     Dim ancestor As Integer = ps.ast.nodes(stmtIdx).parent
-    Dim crossedLoop As Integer = 0
-    Do While ancestor >= 0 And ancestor < ps.ast.count
-        Dim kindText As String = UCase(ps.ast.nodes(ancestor).kind)
-        Dim kindTextDecisionId As Integer = ps.ast.nodes(ancestor).kindUpperId
-        If MIRIsRoutineBoundaryKind(kindText) <> 0 Then Exit Do
-        Dim kindKey1 As Integer = kindTextDecisionId
-        If kindKey1 = UXB_AST_KIND_FOR_EACH_STMT Or kindKey1 = UXB_AST_KIND_DO_EACH_STMT Or kindKey1 = UXB_AST_KIND_FOR_STMT Or kindKey1 = UXB_AST_KIND_DO_STMT Then crossedLoop = 1
-        If kindTextDecisionId = UXB_AST_KIND_TRY_STMT And crossedLoop = 0 Then Exit Sub
-        If kindTextDecisionId = UXB_AST_KIND_TRY_STMT And crossedLoop <> 0 Then Exit Do
+    Dim depth As Integer = gMirLowerLoopDepth
+    Do While ancestor >= 0 AndAlso ancestor < ps.ast.count AndAlso depth > 0
+        If MIRIsRoutineBoundaryKind(ps.ast.nodes(ancestor).kind) <> 0 Then Exit Do
+        Select Case ps.ast.nodes(ancestor).kindUpperId
+        Case UXB_AST_KIND_TRY_STMT
+            Exit Do
+        Case UXB_AST_KIND_FOR_EACH_STMT, UXB_AST_KIND_DO_EACH_STMT, UXB_AST_KIND_FOR_STMT, UXB_AST_KIND_DO_STMT
+            depth -= 1
+            MIRCloseLoopOwner depth, module, fnIdx, blkIdx, tempSeed
+        End Select
         ancestor = ps.ast.nodes(ancestor).parent
     Loop
-    For cleanupIndex As Integer = gMirLowerLoopDepth - 1 To 0 Step -1
-        Dim cleanupHandle As String = gMirLowerLoopCleanup(cleanupIndex)
-        If cleanupHandle <> "" Then
-            Dim cleanupResult As String = MIRNextTemp(tempSeed)
-            Dim cleanupOp As String = gMirLowerLoopCleanupOp(cleanupIndex)
-            If cleanupOp = "" Then cleanupOp = "LISTCLEAR"
-            MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, cleanupResult, 2, cleanupOp, cleanupHandle
-        End If
-    Next cleanupIndex
 End Sub
 
 Private Function MIRIsRoutineBoundaryKind(ByRef kindText As String) As Integer
@@ -230,13 +234,7 @@ Private Function MIRLowerContinueUnwind(ByRef ps As ParseState, ByVal stmtIdx As
         End If
         If returnMode = 0 And loopKind <> "" And (wanted = "" Or wanted = loopKind) Then Exit Do
         If loopKind <> "" And gMirLowerLoopDepth > 0 Then
-            If returnMode <> 0 Then
-                Dim loopCleanupHandle As String = gMirLowerLoopCleanup(gMirLowerLoopDepth - 1)
-                If loopCleanupHandle <> "" Then
-                    Dim loopCleanupResult As String = MIRNextTemp(tempSeed)
-                    MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_CALL, loopCleanupResult, 2, gMirLowerLoopCleanupOp(gMirLowerLoopDepth - 1), loopCleanupHandle
-                End If
-            End If
+            MIRCloseLoopOwner gMirLowerLoopDepth - 1, module, fnIdx, blkIdx, tempSeed
             gMirLowerLoopDepth -= 1
         End If
         If kindTextDecisionId = UXB_AST_KIND_IF_STMT And gMirLowerIfDepth > 0 Then gMirLowerIfDepth -= 1
@@ -909,7 +907,11 @@ Private Function MIRLowerTopLevelStmtFlowCore(ByRef ps As ParseState, ByVal stmt
         ' a plain variable operand (IDENT lowers to the variable's own name) would otherwise be read again at RET, after the FINALLY
         ' bodies ran (`RETURN g` with `g = 99` in the FINALLY returned 99; AST returns the value `g` had at RETURN).
         Dim retLockDepthSaved As Integer = gMirLockDepth
-        If MIRReturnCrossesFinally(ps, stmtIdx) <> 0 Then
+        Dim hasLoopOwner As Integer = 0
+        For depth As Integer = 0 To gMirLowerLoopDepth - 1
+            If gMirLowerLoopCleanup(depth) <> "" Then hasLoopOwner = 1: Exit For
+        Next
+        If hasLoopOwner OrElse MIRReturnCrossesFinally(ps, stmtIdx) <> 0 Then
             If retExprNode <> -1 And Left(retValueName, 3) <> "__t" Then
                 Dim retSnapName As String = MIRNextTemp(tempSeed)
                 MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, retSnapName, 1, retValueName

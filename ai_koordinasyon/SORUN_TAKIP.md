@@ -12850,3 +12850,27 @@ dynamic_each_wide 24 baytlık kaydın başını ve sonunu denetliyor.
 19 programın AST/MIR/JS/WASM sonuçları 76/76, Windows AST-x64 ve
 MIR-x64 sonuçları Wine altında 38/38 geçti. runtime_values.cpp ayrıca
 16. bayt konumundaki 8 baytlık alanı ve sınırı aşan okumayı denetliyor.
+
+### KAPSAM-158 — EACH erken çıkışlarında kaynak ömrü (örnekler doğrulandı)
+
+Önceki AST-x64 dynamic_each_return programında 41 yazdırdı ama açtığı
+yineleyiciyi kapatmadı. MIR kurallı yineleyicileri döngü bağlamına
+kaydediyor. RETURN sırasında FINALLY olmasa da kapatma üretiliyor.
+THROW en yakın TRY sınırına dek geçtiği döngüleri kapatıyor. Windows
+AST-x64 yolunda da dış döngü içteki CATCH sonrasında çalışıyor.
+Native runtime kapalı tanıtıcılar için boş tablo satırları biriktirmiyor.
+Tanıtıcılar tekrar kullanılmıyor.
+
+İzlemeli DLL ve linux/test_event_win64.sh --iterator-lifetime ile Wine
+altında iki yolun dört örneğinde toplam 16 açılış, 16 kapanış ve
+son durumda sıfır etkin tanıtıcı görüldü. ELF64 üzerinde aynı örnekler
+ASan ve UBSan ile geçti. Görev iptali, yordamlar arası hata aktarımı
+ve FINALLY içinden yeniden çıkış için bu test yeterli değildir.
+
+### KAPSAM-159 — REDIM dizisinin EACH indisi (örnekler doğrulandı)
+
+Alt sınır 3 olduğunda MIR, 3 ve 4 yerine 0 ve 1 üretiyordu. İndis
+bağlanmışsa başlangıç değerini dinamik dizinin LBOUND komutundan
+alıyor. dynamic_each_nested ve dynamic_each_exit sırasıyla 3 ve 5
+alt sınırlarını kullanıyor. 22 programda dört motor 88/88 ve Windows
+AST-x64 ile MIR-x64 Wine altında 44/44 geçti.

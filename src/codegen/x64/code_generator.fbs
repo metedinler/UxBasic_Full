@@ -84,6 +84,7 @@ Declare Sub X64CollectionMutationResult(ByRef cg As X64CodegenContext, ByVal ser
 Declare Function X64CollectionEmitValue(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef handled As Integer, ByRef errText As String) As Integer
 Declare Function X64EmitLockStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
 Declare Sub X64LockLeave(ByRef cg As X64CodegenContext, ByVal nodeIdx As Integer)
+Declare Sub X64CloseArrayIterator(ByRef cg As X64CodegenContext, ByVal slot As Integer)
 Declare Sub X64LockUnwindTransfer(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByVal destinationKind As String, ByVal labelName As String = "")
 Declare Function X64AtomicEmitValue(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByVal requestedFloat As Integer, ByRef handled As Integer, ByRef errText As String) As Integer
 Declare Function X64SyncCachedValue(ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByVal floatKind As Integer) As Integer
@@ -7147,6 +7148,15 @@ Private Sub X64EmitEachHostCall(ByRef cg As X64CodegenContext, ByVal operation A
     X64EmitText cg, "    add rsp, 32"
 End Sub
 
+Private Sub X64CloseArrayIterator(ByRef cg As X64CodegenContext, ByVal slot As Integer)
+    If slot < 0 OrElse gX64EachHandle(slot) = "" Then Exit Sub
+    X64EmitLoadVar cg, gX64EachHandle(slot)
+    X64EmitText cg, "    mov rdx, rax"
+    X64EmitEachHostCall cg, "ITER_CLOSE"
+    X64EmitText cg, "    xor eax, eax"
+    X64EmitStoreVar cg, gX64EachHandle(slot)
+End Sub
+
 Private Function X64BindEachRecord(ByRef cg As X64CodegenContext, ByRef target As String, ByVal recordBytes As Integer, ByRef errText As String) As Integer
     ' Keep the destination and cursor outside Win64 shadow space. No record-sized
     ' stack allocation and no unrolled code proportional to the number of fields.
@@ -7241,6 +7251,9 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
             End Select
             iteratorName = X64NextLabel(cg, "array_iterator")
             X64RegisterVarType cg, iteratorName, "I64"
+            gX64EachHandle(cg.loopDepth-1) = iteratorName
+            gX64EachOwner(cg.loopDepth-1) = ps.ast.nodes(bodyNode).parent
+            gX64EachTryDepth(cg.loopDepth-1) = gX64TryDepth
             Dim kindLabel As String = X64CreateCStringConstant(cg, "ARRAY:" & elemType & ":" & X64ToStr(strideBytes), "each_kind")
             Dim policyLabel As String = X64CreateCStringConstant(cg, "SNAPSHOT", "each_policy")
             X64EmitText cg, "extern __uxb_rt_host_call4"
@@ -7590,9 +7603,8 @@ Private Function X64EmitForEachStmt(ByRef ps As ParseState, ByVal nodeIdx As Int
         arrResult = X64EmitArrayEachRuntimeLoop(ps, arrInfo, ps.ast.nodes(nodeIdx).value, ps.ast.nodes(nodeIdx).op, bodyNode, IIf((ps.ast.nodes(nodeIdx).flags And AST_FLAG_EACH_STATIC) = 0, 1, 0), cg, endLabel, errText, eachHandle)
         X64EmitLabel cg, endLabel
         If eachHandle <> "" Then
-            X64EmitLoadVar cg, eachHandle
-            X64EmitText cg, "    mov rdx, rax"
-            X64EmitEachHostCall cg, "ITER_CLOSE"
+            X64CloseArrayIterator cg, cg.loopDepth-1
+            gX64EachHandle(cg.loopDepth-1) = ""
         End If
         gX64LoopEndLabels(cg.loopDepth - 1) = ""
         cg.loopDepth -= 1
@@ -7912,7 +7924,10 @@ Private Function X64EmitExitStmt(ByRef ps As ParseState, ByVal nodeIdx As Intege
                         If kindTextId = UXB_AST_KIND_DO_EACH_STMT Then kindLoop = "DO"
                         If kindTextId = UXB_AST_KIND_DO_STMT Then kindLoop = IIf(ps.ast.nodes(ancestor).opUpperId = UXB_OP_LEGACY_WHILE_WEND, "WHILE", "DO")
                         If kindLoop <> "" And (exitMode = "ANY" Or exitMode = kindLoop) Then Exit Do
-                        If kindLoop <> "" And cg.loopDepth > 0 Then cg.loopDepth -= 1
+                        If kindLoop <> "" And cg.loopDepth > 0 Then
+                            cg.loopDepth -= 1
+                            X64CloseArrayIterator cg, cg.loopDepth
+                        End If
                         If kindTextId = UXB_AST_KIND_IF_STMT And gX64IfDepth > 0 Then gX64IfDepth -= 1
                         If kindTextId = UXB_AST_KIND_LOCK_STMT Then X64LockLeave cg, ancestor
                         If kindTextId = UXB_AST_KIND_TRY_STMT And ps.ast.nodes(child).kindId <> UXB_AST_KIND_FINALLY_PART Then
@@ -10398,6 +10413,11 @@ Private Function X64EmitReturnFinallyUnwind(ByRef ps As ParseState, ByVal nodeId
     Do While ancestor >= 0 And ok <> 0
         Dim kindTextDecisionId As Integer = ps.ast.nodes(ancestor).kindUpperId
         If X64RoutineBoundaryKind(kindTextDecisionId) <> 0 Then Exit Do
+        If kindTextDecisionId = UXB_AST_KIND_FOR_EACH_STMT Then
+            For slot As Integer = cg.loopDepth-1 To 0 Step -1
+                If gX64EachOwner(slot) = ancestor Then X64CloseArrayIterator cg, slot
+            Next
+        End If
         If kindTextDecisionId = UXB_AST_KIND_LOCK_STMT Then X64LockLeave cg, ancestor
         If kindTextDecisionId = UXB_AST_KIND_TRY_STMT Then
             Dim branchKindId As Integer = ps.ast.nodes(child).kindUpperId
@@ -10473,7 +10493,11 @@ Private Function X64EmitReturnStmt(ByRef ps As ParseState, ByVal nodeIdx As Inte
     End If
 
     ' S-300: the result is computed; run the FINALLY of every TRY this RETURN leaves before the jump to the epilogue.
-    If X64ReturnCrossesFinally(ps, nodeIdx) <> 0 Then
+    Dim iteratorActive As Integer = 0
+    For slot As Integer = 0 To cg.loopDepth-1
+        If gX64EachHandle(slot) <> "" Then iteratorActive = 1: Exit For
+    Next
+    If iteratorActive OrElse X64ReturnCrossesFinally(ps, nodeIdx) <> 0 Then
         If X64EmitReturnFinallyUnwind(ps, nodeIdx, cg, IIf(retExpr <> -1, 1, 0), retIsFloat, errText) = 0 Then Return 0
     End If
 
@@ -11368,6 +11392,7 @@ Private Function GenerateX64Code(ByRef ps As ParseState, ByRef outputText As Str
         gX64LoopVars(i) = ""
         gX64LoopStartLabels(i) = ""
         gX64LoopEndLabels(i) = ""
+        gX64EachHandle(i) = ""
         gX64LoopStepLabels(i) = ""
         gX64LoopLimitLabels(i) = ""
         gX64IfEndLabels(i) = ""

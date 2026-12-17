@@ -199,7 +199,9 @@ struct UxbIterator {
     UxbCollValue last_aux;
 };
 std::mutex iterators_mutex;
-std::vector<std::unique_ptr<UxbIterator>> iterators;
+// Keep only active iterators. Never recycle a handle still held by generated code.
+std::unordered_map<int64_t, std::unique_ptr<UxbIterator>> iterators;
+int64_t last_iterator_id = 0;
 // ITER_FIELD reads the element selected by the last NEXT, never borrowed storage.
 thread_local std::vector<char> iterator_last_aggregate_cell;
 thread_local int64_t iterator_last_handle = 0;
@@ -209,9 +211,8 @@ UxbCollection* collection_at(int64_t handle, const char* expectedKind);
 
 UxbIterator* iterator_at(int64_t handle) {
     if (handle <= 0) return nullptr;
-    const std::size_t idx = static_cast<std::size_t>(handle - 1);
-    if (idx >= iterators.size()) return nullptr;
-    return iterators[idx].get();
+    const auto entry = iterators.find(handle);
+    return entry == iterators.end() ? nullptr : entry->second.get();
 }
 
 int64_t iterator_create_native(int64_t source, const char* kindText, const char* policyText) {
@@ -291,8 +292,13 @@ int64_t iterator_create_native(int64_t source, const char* kindText, const char*
         return 0;
     }
     std::lock_guard<std::mutex> lock(iterators_mutex);
-    iterators.push_back(std::move(it));
-    return static_cast<int64_t>(iterators.size());
+    if (last_iterator_id == (std::numeric_limits<int64_t>::max)()) return 0;
+    const auto handle = ++last_iterator_id;
+    iterators.emplace(handle, std::move(it));
+#ifdef UXB_TRACE_ITERATOR_LIFETIME
+    std::fprintf(stderr, "ITER_OPEN %lld %zu\n", (long long)handle, iterators.size());
+#endif
+    return handle;
 }
 
 int64_t iterator_next_native(int64_t handle) {
@@ -387,8 +393,10 @@ int64_t iterator_close_native(int64_t handle) {
     UxbIterator* it = iterator_at(handle);
     if (!it) return 0;
     if (iterator_last_handle == handle) iterator_last_aggregate_bytes = 0;
-    // Do not retain large buffers in tombstones. Handles remain monotonic.
-    iterators[static_cast<std::size_t>(handle - 1)].reset();
+    iterators.erase(handle);
+#ifdef UXB_TRACE_ITERATOR_LIFETIME
+    std::fprintf(stderr, "ITER_CLOSE %lld %zu\n", (long long)handle, iterators.size());
+#endif
     return 0;
 }
 
