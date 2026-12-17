@@ -12972,3 +12972,31 @@ a(0).vals(1) = 17 yazıldığında AST ve MIR atama hedefini reddediyor.
 Tek kayıt üzerindeki b.vals(i) erişiminden ayrı sınanmalıdır. ELF64
 için yordamlar arasında kayıt taşıma ve kayıt türünde dizi elemanları
 da bu düzeltmenin dışında kalıyor.
+
+### KAPSAM-166 güncellemesi — kayıt dizisinde sabit indisli sayısal alan
+
+Bağlayıcı, yerleşim tablosunda tek boyutlu dizi olarak tanımlanmış
+alanların tek, kanonik ondalık sayı sabitiyle erişimini FIELD_EXPR
+olarak işaretler. Dış dizi indisi ifade olarak kalır. Hedefler, alt
+sınırı ve eleman adımını aynı alan yerleşiminden alır. Sayısal alan
+listesi her iç dizi için en çok 256 hücreyi açar.
+
+- record_array_cell iki ayrı kayda 17 ve 19 yazar ve geri okur.
+- record_array_stride değişken dış indis, sıfırdan farklı iki alt sınır,
+  başta etiket alanı ve yazılmamış hücreyi sınar. Beklenen 31, 49, 0.
+- 1 TO 2 alanında 3 indisi AST, MIR ve ELF64 üretiminde reddedildi.
+- Değişken iç indis, negatif sabit, çok boyutlu alanlar ve kayıt
+  elemanlı iç diziler için bu dönüşüm yeterli değildir. Konu açık.
+
+### KAPSAM-167 — FOR EACH ile alınan kayıt içindeki dizi
+
+tests/iterators/record_array_each.uxb için beklenen sıra 17, 0, 0, 19.
+AST, MIR yorumlayıcısı ve Wine üzerindeki Win64 AST yolu geçti. MIR
+yorumlayıcısı artık nesne olarak taşınan kaydın hücrelerini kopyanın
+alan tablosunda arıyor. Ayrı saklanan yerel dizilerde alan yuvası
+tükendiğinde geçersiz indise erişmek yerine hata bildiriyor.
+
+Win64 MIR dört sıfır döndürdü. ELF64 MIR_STORE_LOCAL aktarımını
+reddetti. JS beklenen çıktıyı üretmedi. WASM INLINE_FIELD_MISSING
+bildirdi. Bu örnek ortak başarı listesine alınmadı. Hedeflerde döngü
+değişkenine kayıt aktarılırken iç dizi hücreleri de taşınmalı.
