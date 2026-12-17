@@ -12441,3 +12441,9 @@ AST doğrudan CSNG sonucunu yazdırırken tek duyarlığa yuvarlanmış değeri 
 ELF64 üreticisi yalnızca tek F64 parametre kabul ediyordu. Artık çağıran ve çağrılan aynı yerleşim tablosunu kullanır. Tamsayı ve adres grubunda altı, F32/F64 grubunda sekiz yazmaç vardır. Artan parametreler ortak yığın alanına bildirim sırasında yerleştirilir. Dizileri serbest bırakan free çağrısından sonra XMM0 dönüş değeri yeniden yüklenir.
 
 tests/elf_stack/mixed.uxb sekiz tamsayı ve on kayan nokta değeriyle 616.5 üretir. return_single.uxb F32 dönüşünde 3.75 üretir. linux/tests/check_mixed_abi.sh çağrıları GCC ile her iki yönde denetler. Bu destek değer parametreleri içindir. BYREF kayan nokta ve C değişken argümanlı yordamlar kapsama dahil değildir.
+
+### KAPSAM-115 — Linux ELF64 skaler BYREF F32 ve F64 (çözüldü)
+
+KAPSAM-114 sonrasında değer parametreleri çalışırken kayan nokta adresleri reddediliyordu. BYREF için System V tamsayı ve adres grubu kullanılıyor. Skaler F32 adresinden dört bayt okunuyor ve aynı genişlikte yazılıyor. Hesaplama sırasında değer genişletiliyor. F64 bellekte sekiz bayt kalıyor. Dizi hücrelerinin iç düzeni değişmedi.
+
+tests/elf_stack/float_ref.uxb bir değişkeni iki parametreye ve bir ara yordamdan geçirir. Sonuç 3.5 ve 14 olur. float_ref_stack.uxb altı tamsayıdan sonra iki adresi yığına, değer parametresini XMM0'a yerleştirir ve 34 üretir. linux/tests/check_mixed_abi.sh GCC ile iki yönde çağrı yapar. C tarafından verilen float alanının hemen arkasındaki 32 bit kontrol değeri yazma sonrası değişmemelidir. Dizi elemanları ile kayıt alanlarının BYREF davranışı bu kapsamda doğrulanmadı.
