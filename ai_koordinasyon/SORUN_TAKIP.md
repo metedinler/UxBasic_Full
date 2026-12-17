@@ -12409,3 +12409,9 @@ tests/elf_arrays/scope.uxb içinde Fill yordamının buf parametresi, ana progra
 ### KAPSAM-106 — ELF64 tamsayı dizileri (kısmi ilerleme)
 
 I8, U8, I16, U16, I32, U32 ve I64 eleman kimlikleri saklanır. Bildirimdeki genişlik, çağrıda parametre türü ve erişimde MIR sonuç türü kontrol edilir. Dar türlere yazma işleminde işaret veya sıfır genişletmesi kullanılır. Elemanlar içeride sekiz baytlık hücrelerdir. Bu düzen doğrudan C dizisi ABI uyumluluğu sağlamaz. U64, kayan nokta, metin ve kayıt dizileri ile dinamik çok boyutlu diziler bu çalışmanın dışında kaldı.
+
+### KAPSAM-109 — U64 sabitlerinin MIR türü ve ELF64 yazdırma (sınanan kapsam çözüldü)
+
+tests/elf_arrays/unsigned64.uxb içinde AST ve MIR yorumlayıcıları beklenen çıktıyı verdiği halde 2^63 ve 2^64−1 sabitleri kanonik MIR içinde TYPE_I64 görünüyordu. Anlamsal aralık denetimi, MIR sabit türü seçimi ve ELF64 sabit üretimi artık src/common/integer_magnitude.bi içindeki taşma denetimini paylaşır. ELF64 sayıyı onaltılık bit deseni olarak üretir ve U64 değerlerini işaretsiz biçimde yazdırır.
+
+tests/elf_arrays/check_mir.py iki sabitin TYPE_U64 olduğunu ve 2^64 değerinin U64 bildiriminde reddedildiğini doğrular. Diziye yazma, yordam parametresi, REDIM PRESERVE ve yazdırma AST, MIR, JS, WASM, iki Windows x64 yolu (Wine) ve Linux ELF64 üzerinde sınandı. KAPSAM-106 için U64 dizi desteği eklendi. ELF64 üzerinde U64 ikili aritmetiğinin tamamı ve tamsayı dışı diziler açık.

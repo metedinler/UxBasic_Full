@@ -24,7 +24,19 @@ def main(compiler):
              and i["operands"][0].upper() == "BUF"]
     if calls != ["MIR_CALL"]:
         raise SystemExit(f"Expected one call to BUF outside Fill: {calls}")
-    print("PASS MIR array scope and element types")
+    wide = [i["type"] for i in instructions(compiler, "unsigned64")
+            if i["opcode"] == "MIR_LOAD_CONST"
+            and i["operands"][0] in ("9223372036854775808", "18446744073709551615")]
+    if wide != ["TYPE_U64", "TYPE_U64"]:
+        raise SystemExit(f"Wrong unsigned constant types: {wide}")
+    with tempfile.TemporaryDirectory() as output:
+        source = Path(output) / "overflow.uxb"
+        source.write_text("DIM wide AS U64 = 18446744073709551616\n", encoding="ascii")
+        run = subprocess.run([compiler, "mir", source, "--out-root", output],
+                             capture_output=True, text=True)
+        if not run.returncode or "integer literal out of range for TYPE_U64" not in run.stdout + run.stderr:
+            raise SystemExit("Expected U64 overflow rejection")
+    print("PASS MIR array scope, element types and unsigned constants")
 
 
 if __name__ == "__main__":
