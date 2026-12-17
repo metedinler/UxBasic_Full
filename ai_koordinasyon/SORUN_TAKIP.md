@@ -13061,3 +13061,14 @@ alanlar bu kapsamın dışında.
 65.536 hücreli kayıt testinde AST, sayılara ek olarak üç kez 4.000
 NUL baytı üretti. DIM ve FOR EACH hedefinin RAM adres aralığı sanal
 metin ekranı ile kesişiyor. Diğer altı yol beklenen çıktıyı verdi.
+
+### KAPSAM-168 çözümü — iç bellek yazımları
+
+Kayıt, sınıf ve dizi belleğinin hazırlanması, alan yazımı ve döngü
+kopyaları ekran yenilemesi istemiyor. Açık POKE ve bellek komutları
+önceki varsayılanı kullanıyor. record_array_screen.uxb 65.536 hücreli
+iki kaydı ve döngü kopyasını sınar. AST çıktısı bilgi satırlarıyla
+birlikte 12.087 bayttan 87 bayta indi. 12.000 NUL dışında fark yok.
+screen_explicit.uxb AST ile 753664 adresine açıkça yazılan A harfini
+ve aynı adresten okunan 65 değerini doğrular. Adres alanı ortaktır.
+Bu değişiklik sanal ekran belleğini kayıt belleğinden yalıtmaz.
