@@ -12912,3 +12912,25 @@ tests/iterators/dynamic_each_wstring.uxb Türkçe karakterleri, FOR EACH
 başlangıç kopyasını, döngü sonrasında son değeri ve DO EACH sırasında
 değişen elemanı sınar. Bu örnek yabancı API'lerin UTF-16 tamponlarını
 ve yönetilen TYPE alanlarını kapsamaz.
+
+### KAPSAM-163 — İç içe sayısal TYPE dizilerinde EACH
+
+İkinci kaydın atanmamış alanları MIR ve JS üzerinde ilk kayıttan
+kalabiliyordu. MIR artık başarılı NEXT sonrasında bağlanacak kaydın
+alanlarını ilk değerlerine döndürüyor. WASM, Win64 ve ELF64 sayısal
+alanların tam yolunu ve kayıt başlangıcına göre konumunu aynı düzen
+tablosundan alıyor. ELF64 ayrıca erişimdeki boyut ve konumu doğruluyor.
+
+nested_record_each ve dynamic_nested_record_each sabit ve REDIM
+dizilerinde başlangıç kopyasını, canlı değişikliği ve boş alanları
+sınar. deep_record_each aynı alt türü iki farklı konumda kullanır.
+Yönetilen alanlar ve kayıt içindeki diziler bu değişikliğe dahil değil.
+
+### KAPSAM-164 — Yönetilen metin içeren kayıt dizisi (açık)
+
+nested_record_each.uxb dosyasında tag alanını STRING yapıp ilk
+atamayı a(1).tag = "hello" olarak değiştirin. İlk kayıtta hello,
+ikincide boş metin beklenir. AST ve MIR bu çıktıyı verdi. ELF64
+üreticisi kayıt düzenini reddetti. Sayısal kaydın bayt kopyası bu
+örneğe uygulanamaz. Metnin FOR EACH başlangıç kopyası ile DO EACH
+canlı okuması ve erken çıkışlarda belleğin bırakılması sınanmalı.
