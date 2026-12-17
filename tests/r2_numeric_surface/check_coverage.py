@@ -21,6 +21,9 @@ def check(run):
     wstring = run / "wstring/results.json"
     if wstring.exists():
         positives.extend(json.loads(wstring.read_text(encoding="utf-8"))["positive"]["cases"])
+    headers = run / "filetypes/six_engines/results.json"
+    if headers.exists():
+        positives.extend(json.loads(headers.read_text(encoding="utf-8"))["cases"])
     programs = {Path(c["source"]).stem for c in positives}
     engines = {c["engine"] for c in positives}
     if not programs or not set(ENGINES[:6]) <= engines:

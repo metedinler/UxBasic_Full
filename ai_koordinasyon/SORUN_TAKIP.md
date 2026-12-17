@@ -13850,3 +13850,21 @@ Hedefli denemede geçerli üç düz takma ad biçimi, modül değişkenleri ve
 statik yöntemler altı motorda 24/24 geçti. Yeni 24 olumsuz örnek AST
 yolunda beklenen tanıyı verdi. Sınıf ve ad çözümleme örnekleri için
 R2 koşucusu eski paketlerdeki motor listelerini uygulamıyor.
+
+### R2 — 3cb2211f, sınıf ve başlık dosyası doğrulaması
+
+Windows x64 derlemesiyle Wine ve Node üzerinde AST, MIR, AST-x64,
+MIR-x64, JS ve WASM ana paketi 3306/3306 geçti. 678 program yürütmesi
+ve 2628 olumsuz denetim var. Bunların içinde sınıf ve ad çözümleme
+için 19 program ve 24 olumsuz örneğin altı motorlu sonuçları yer alıyor.
+
+Dosya türü paketi 212/212 geçti. Bunun 72'si altı motorlu program
+yürütmesidir. Başlık kanıtları düz INCLUDE ve %%INCLUDE ile okunan
+sabitin sonucunu ve aynı uzantının doğrudan girişte reddini kapsıyor.
+Dosya türü paketindeki diğer araç denetimleri tek başına altı motorlu
+satır olarak sayılmadı. Derleyici ve çalışma zamanı raporları eşleşti.
+
+Ek sonuçlar WSTRING 25/25, DATA 54/54, dahili VAL 66/66, SQR sözcük
+ve çağrı 24/24, SQR yürütme 6/6. Her motorda 314 satır örnekle,
+kaldırılan 14 satır beklenen retle doğrulandı. 162 satır açık.
+ELF64 ve doğrudan Windows oturumu bu koşuya dahil değil.

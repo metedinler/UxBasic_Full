@@ -48,6 +48,24 @@ def read_checks(directory):
         for item in report["diagnostics"]:
             if item["engine"] in ENGINES:
                 data["checks"].append({"name": "invalid_wstring/" + item["engine"], "passed": item["passed"]})
+    filetypes = directory / "filetypes/results.json"
+    if filetypes.exists():
+        report = json.loads(filetypes.read_text(encoding="utf-8"))
+        parity = json.loads((filetypes.parent / "six_engines/results.json").read_text(encoding="utf-8"))
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        for key in ("compiler", "compilerSha256", "nativeRuntime"):
+            if parity[key] != main[key]:
+                raise ValueError(f"Header suite {key} mismatch")
+        if not report["compilerUnchanged"] or report["compilerSha256"] != main["compilerSha256"]:
+            raise ValueError("File role compiler mismatch")
+        for case in parity["cases"]:
+            stem = Path(case["source"]).stem
+            if stem.startswith(("plain_", "raw_")):
+                data["checks"].append({"name": stem + "/" + case["engine"], "passed": case["passed"]})
+        for item in report["checks"]:
+            stem, _, engine = item["name"].rpartition("_")
+            if engine in ENGINES and stem.startswith(("reject_entry_", "reject_include_")):
+                data["checks"].append({"name": stem + "/" + engine, "passed": item["passed"]})
     return data["checks"]
 
 

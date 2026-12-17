@@ -7,6 +7,7 @@ aynı örneklere ELF64 ekler. Her çalıştırmaya yeni bir çıktı dizini veri
 python tests/r2_numeric_surface/run_tests.py bin/uxb.exe build/r2-run
 python tests/r2_numeric_surface/check_internal_val.py bin/uxb.exe build/r2-run
 python tests/r2_wstring_each/run_tests.py bin/uxb.exe build/r2-run/wstring
+python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin --out build/r2-run/filetypes
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
@@ -256,3 +257,10 @@ Bu paketlerde motor kısıtı olsa bile R2 koşusu her örneği altı motorda
 sınanır. Sınıf değiştiricisi ile birleşik sınıf bildirimi aynı kanıtı
 paylaşır. ALIAS denetimi düz ALIAS ifadesi içindir. Makro biçimi olan
 %%ALIAS ayrı bir ön işlemci özelliğidir.
+
+Dosya türü paketi kendi girdilerini çıktı dizininde üretir. INCLUDE
+satırında altı farklı uzantıdan ve büyük harfli UXBH dosyasından sabit
+okunur. Ayrıca desteklenmeyen TXT dosyası reddedilmelidir. Başlık
+satırları için hem INCLUDE hem %%INCLUDE programları 42 yazmalı ve
+başlık doğrudan program olarak çalıştırıldığında beklenen hata alınmalıdır.
+Rapor, doğrudan başlatmayı ve dosya eklemeyi farklı işlemler olarak sınar.

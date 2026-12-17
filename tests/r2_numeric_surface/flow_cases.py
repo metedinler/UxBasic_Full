@@ -331,3 +331,9 @@ SYNTAX["WSTRING"] = ("wstring_each", "wstring_assign", "wstring_astral", "invali
 
 SYNTAX.update(oop_cases.CASES)
 REJECTIONS.update(oop_cases.ERRORS)
+
+HEADER_SUFFIXES = ("uxbh", "uxh", "bi", "inc")
+for suffix in HEADER_SUFFIXES:
+    SYNTAX["." + suffix.upper()] = ("plain_" + suffix, "raw_" + suffix, "reject_entry_" + suffix)
+SYNTAX["INCLUDE"] = ("plain_uxb", "plain_bas", "plain_uxbh", "plain_upper_uxbh",
+                     "plain_uxh", "plain_bi", "plain_inc", "reject_include_plain_txt")

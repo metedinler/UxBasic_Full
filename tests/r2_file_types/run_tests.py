@@ -1,6 +1,6 @@
 """R2 file roles: actual six-engine execution, negative admission and output writers.
 
-Fixtures stay under tests; each invocation uses a fresh build directory. JSON
+Fixtures stay under the isolated output directory; each invocation uses a fresh build directory. JSON
 contains raw commands, exits, output, hashes and exact oracles. Header body
 policy/source-kind/migration are separate gates, not inferred from this suite.
 """
@@ -31,7 +31,7 @@ def main():
             ap.error(f'native runtime dependency missing: {runtime / name}')
     os.environ['UXB_NATIVE_RUNTIME_DIR'] = str(runtime)
     out.mkdir(parents=True, exist_ok=False)
-    fixtures = Path(__file__).parent / 'generated' / out.name
+    fixtures = out / 'fixtures'
     fixtures.mkdir(parents=True, exist_ok=False)
     positive = fixtures / 'positive'
     positive.mkdir()
@@ -57,7 +57,7 @@ def main():
     def check(name, argv, *, output=None, error=None, artifact=None, content=None):
         folder = out / name
         folder.mkdir()
-        result = support.run([compiler, *argv, '--out-root', folder], ROOT, args.timeout)
+        result = support.run([compiler, *argv, '--out-root', folder], fixtures, args.timeout)
         actual = support.normalized(result['stdout'] + '\n' + result['stderr'])
         passed = not result['timedOut']
         if error is not None:
@@ -144,8 +144,8 @@ def main():
             check(f'{option[2:]}_{tag(ext)}', ['x64', source, option, artifact], artifact=artifact,
                   content='section .text', error='CLI_OUTPUT_CONTRACT' if ext == 'txt' else None)
     for prefix, name in [('', 'bare'), ('@', 'at')]:
-        response = write(fixtures, f'{name}.uxcli', f'run "{source}"\n')
-        check('response_' + name, [prefix + str(response)], output='42')
+        response = write(fixtures, f'{name}.uxcli', 'run "positive/plain.uxb"\n')
+        check('response_' + name, [prefix + response.name], output='42')
     report['fixtureHashes'] = {str(p.relative_to(fixtures)): support.digest(p)
                                for p in fixtures.rglob('*') if p.is_file()}
     report['compilerUnchanged'] = report['compilerSha256'] == support.digest(compiler)
