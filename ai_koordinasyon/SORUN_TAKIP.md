@@ -12345,3 +12345,15 @@ R2 geçişine göre 10_print_module_call_items.uxb artık uxcollections.uxbh kul
 GLib 2 tabanlı libuxcollections.so, uxffi POSIX eşlemesi, C başlığı ve iş parçacığına özel metin tamponları güncellendi. Grafik ve veri çerçevesi sorguları ilgili .so dosyasını yüklemeyi deniyor. ListExtend kaynağın başlangıç uzunluğunu kullanıyor. NodeFree alt ağacın metin ve tutamaçlarını da serbest bırakıyor. Silinen alt ağacın tutamaçları tekrar kullanılmamalı.
 
 linux/check_uxcollections.py başlıktaki 211 işlevi çağırdı. C sınaması adres, sızıntı ve tanımsız davranış denetimlerinde geçti. Bu sayı uXBasic sarmalayıcılarının tüm kullanım biçimlerini kapsamıyor.
+
+### KAPSAM-098 — ELF64 üzerinde TRIGGER ve SLOT (kısmi destek)
+
+Linux üreticisi SLOT_DEF, SLOT_BIND ve EVENT için ON/OFF hizmetlerini ortak MIR kimlikleriyle ayırıyor. Çözümlenmiş TRIGGER yordamları aynı yürütme akışında çağrılıyor. Her EVENT yordamının etkinliği bağımsız bir baytta saklanıyor. Parametresiz EVENT, örtük dönüş, TASKIN, TASKOUT ve PIPE dönüşleri sınandı. Bu kapsam gerçek iş parçacığı, SPAWN veya TASKGROUP zamanlamasını içermiyor.
+
+tests/elf_tasks içindeki shared ve replace, 0 ile 255 sınırlarını ve aynı numaraya yeni EVENT atanmasını sınar. linux/test_slot_ids.py 256 farklı EVENT ve aynı EVENT'e bağlı 256 kayıt için AST, MIR ve ELF64 üzerinde geçti. tests/long_triggers altındaki dört uzun çağrının ELF64 sonuçları da aynı.
+
+### KAPSAM-099 — ELF64 dar tamsayı ve metin argümanları (kısmi destek)
+
+Değer parametreleri ve MIR_CAST için I8/U8, I16/U16 ve I32/U32 genişletme uygulandı. tests/elf_tasks/widths.uxb yazmaç ve yığın üzerinden taşınan değerleri, işaretli daraltmayı ve sekizinci parametre olarak salt okunur metni doğrular. PRINT değer, satır, boşluk ve noktalı virgül ayrımı ortak sayısal hizmet kimliğini kullanır.
+
+tests/typed_task_routines içindeki 16 olumlu örnekten 13'ü ELF64 olarak derlendi ve çalıştı. 09_array_param_header dizi imzası, 09d_numeric_conversion_parity ondalık dönüşüm ve 10_print_module_call_items dış kütüphane çağrısı nedeniyle açık. Bu üç test yorumlayıcılar üzerinde ayrıca denetlenir.
