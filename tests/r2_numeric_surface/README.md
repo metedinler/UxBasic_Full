@@ -326,3 +326,12 @@ Node için çalıştığı sistemin satır sonu beklenir.
 
 Dokuz aritmetik örneği `UXB_FILE_HANDLE_ARITHMETIC` tanısını, dizi elemanını
 `OPEN` hedefi yapan örnek ise `UXB_FILE_HANDLE_TARGET` tanısını gerektirir.
+
+### VOID ve değer döndürmeyen çağrılar
+
+B-018 örneği `SUB` bildirimini hem `CALL` ile hem de bağımsız bir çağrı
+olarak yürütür. Bir `FUNCTION` sonucunun aritmetikte kullanılabildiğini
+de doğrular. Aynı `SUB` çağrısının sayı, koşul, çıktı, argüman ve atama
+değeri olarak kullanımı `UXB_VOID_VALUE` vermelidir. `DIM n AS VOID`
+için ayrıca bilinmeyen tür tanısı aranır. Bu satır içsel değer yokluğunu
+test eder. `VOID` bir değişken türü olarak açılmadı.

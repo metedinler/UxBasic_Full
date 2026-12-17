@@ -415,3 +415,17 @@ REJECTIONS["handle_index"] = ('DIM h(3) AS FILE_HANDLE\nOPEN "bad.txt" FOR OUTPU
 SYNTAX["FILE_HANDLE"] = ("fh_okuma_geri", "fh_tasarim_ornegi", "fh_tip_adi_her_motor",
                          "fh_freefile_siralama", "handle_index",
                          *("handle_" + key for key in HANDLE_NEGATIVES))
+
+# B-018. A SUB is callable as a statement but cannot supply a value.
+for key, statement in {
+    "numeric": "PRINT Notify() + 1",
+    "condition": "IF Notify() THEN PRINT 1",
+    "output": "PRINT Notify()",
+    "argument": "PRINT ABS(Notify())",
+    "assignment": "DIM n AS I32\nn = Notify()",
+}.items():
+    REJECTIONS["void_" + key] = ("SUB Notify()\nPRINT 7\nEND SUB\n" + statement,
+                                  "UXB_VOID_VALUE")
+REJECTIONS["void_type"] = ("DIM n AS VOID", "unknown type: VOID")
+SYNTAX["VOID"] = ("void_call", "routines", "void_numeric", "void_condition",
+                  "void_output", "void_argument", "void_assignment", "void_type")

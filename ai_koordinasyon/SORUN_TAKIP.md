@@ -13974,3 +13974,18 @@ engellendiğini göstermiyor. İki madde de açık.
 
 R2 matrisinde motor başına 350 örnek ve 14 kaldırma reddi doğrulandı.
 126 satır açık. Linux ELF64 ve KAPSAM-174 beklemede.
+
+### R2 — B-018, içsel VOID
+
+`SUB` çağrısını bir değer olarak kullanmak bazı yollarda çalışma anına
+kalıyordu. İlk düzeltmede altı motorun tamamında doğrudan atama hâlâ
+OBJECT dönüşüm hatası veriyordu. Bildirim bağlandıktan sonra görünür
+sembolü denetlemek bu altı yanlış tanıyı giderdi. Sayı, koşul, çıktı,
+argüman, atama, değişken türü, ileri bildirim ve ilk değer örneklerinin
+48 ret denetimi geçti. Bağımsız çağrı, CALL ve değer döndüren FUNCTION
+ayrı yürütme örnekleriyle sınanıyor. Bu çalışma SUB ve DECLARE SUB
+bildirimlerini kapsıyor.
+
+Ana pakette 858 yürütme ve 2.916 ret denetimi geçti. Kanıt sınıflandırma
+testi altı motorda 365 satırı doğruladı. Bunların 351'i örnek çalıştırma,
+14'ü kaldırılan öğelere ait ret testleri. 125 satır açık.
