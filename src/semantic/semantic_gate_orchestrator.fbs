@@ -47,6 +47,116 @@ Private Sub UXBSemanticGatePlanAdd(ByRef plan As UXBActiveBindPlan, ByRef gateTe
     UXBActiveBindPlanAdd plan, "SEMANTIC", gateText, fnText, st, noteText
 End Sub
 
+
+
+' The layout gate can run before the backend symbol snapshot exists.
+' Prefer a routine declaration or parameter over a same-named global.
+Private Function UXBRefScopeDecl(ByRef ps As ParseState, ByVal useNode As Integer) As Integer
+    Dim wanted As String = UCase(ps.ast.nodes(useNode).value)
+    Dim localScope As Integer = Step3EachScopeForNode(ps, useNode), outerDecl As Integer = -1
+    For i As Integer = 0 To ps.ast.count-1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_DIM_DECL AndAlso ps.ast.nodes(i).kindId <> UXB_AST_KIND_PARAM_DECL Then Continue For
+        If UCase(ps.ast.nodes(i).value) <> wanted Then Continue For
+        Dim scopeId As Integer = Step3EachScopeForNode(ps, i)
+        If scopeId = localScope Then Return i
+        If scopeId = 0 Then outerDecl = i
+    Next
+    Return outerDecl
+End Function
+
+Private Function UXBRefUnder(ByRef ps As ParseState, ByVal node As Integer, ByVal ancestor As Integer) As Integer
+    Do While node >= 0
+        If node = ancestor Then Return 1
+        node = ps.ast.nodes(node).parent
+    Loop
+    Return 0
+End Function
+
+' Walk backwards from each use, including the source at the instant of
+' a copy. A conditional write does not supersede every earlier binding.
+Private Function UXBLocalRefOwner(ByRef ps As ParseState, ByVal rhs As Integer, ByVal scopeId As Integer, ByRef ownerName As String, seen() As Integer) As Integer
+    If rhs < 0 OrElse seen(rhs) Then Return 0
+    seen(rhs) = 1
+    If ps.ast.nodes(rhs).kindId = UXB_AST_KIND_IDENTIFIER Then
+        Dim decl As Integer = UXBRefScopeDecl(ps, rhs)
+        If decl < 0 OrElse Step3EachScopeForNode(ps, decl) <> scopeId Then Return 0
+        Dim key As String = UCase(ps.ast.nodes(rhs).value)
+        Dim outerLoop As Integer = -1, ancestor As Integer = ps.ast.nodes(rhs).parent
+        Do While ancestor >= 0
+            Select Case ps.ast.nodes(ancestor).kindId
+            Case UXB_AST_KIND_FOR_STMT, UXB_AST_KIND_FOR_EACH_STMT, UXB_AST_KIND_DO_STMT
+                outerLoop = ancestor
+            End Select
+            ancestor = ps.ast.nodes(ancestor).parent
+        Loop
+        For stmt As Integer = ps.ast.count-1 To decl+1 Step -1
+            If ps.ast.nodes(stmt).kindId <> UXB_AST_KIND_ASSIGN_STMT Then Continue For
+            Dim lhs As Integer = ps.ast.nodes(stmt).left
+            If lhs < 0 OrElse ps.ast.nodes(lhs).kindId <> UXB_AST_KIND_IDENTIFIER Then Continue For
+            If UCase(ps.ast.nodes(lhs).value) <> key OrElse UXBRefScopeDecl(ps, lhs) <> decl Then Continue For
+            If stmt >= rhs AndAlso (outerLoop < 0 OrElse UXBRefUnder(ps, stmt, outerLoop) = 0) Then Continue For
+            If UXBLocalRefOwner(ps, ps.ast.nodes(stmt).right, scopeId, ownerName, seen()) Then Return 1
+            If stmt < rhs AndAlso UXBRefUnder(ps, rhs, ps.ast.nodes(stmt).parent) Then Return 0
+        Next
+        Dim init As Integer = UXBAstFirstChildById(ps.ast, decl, UXB_AST_KIND_INIT_EXPR)
+        If init < 0 Then Return 0
+        Return UXBLocalRefOwner(ps, ps.ast.nodes(init).left, scopeId, ownerName, seen())
+    End If
+    If ps.ast.nodes(rhs).kindId <> UXB_AST_KIND_CALL_EXPR OrElse UCase(ps.ast.nodes(rhs).value) <> "REF" Then Return 0
+    Dim arg As Integer = ps.ast.nodes(rhs).firstChild
+    If arg < 0 OrElse ps.ast.nodes(arg).kindId <> UXB_AST_KIND_FIELD_EXPR Then Return 0
+    Dim rootNode As Integer = ps.ast.nodes(arg).left
+    Do While rootNode >= 0 AndAlso ps.ast.nodes(rootNode).kindId = UXB_AST_KIND_FIELD_EXPR
+        rootNode = ps.ast.nodes(rootNode).left
+    Loop
+    If rootNode < 0 OrElse ps.ast.nodes(rootNode).kindId <> UXB_AST_KIND_IDENTIFIER Then Return 0
+    Dim ownerDecl As Integer = UXBRefScopeDecl(ps, rootNode)
+    If ownerDecl < 0 OrElse ps.ast.nodes(ownerDecl).kindId <> UXB_AST_KIND_DIM_DECL Then Return 0
+    If Step3EachScopeForNode(ps, ownerDecl) <> scopeId Then Return 0
+    Dim ownerStmt As Integer = ps.ast.nodes(ownerDecl).parent
+    If ownerStmt < 0 OrElse ps.ast.nodes(ownerStmt).opUpperId = UXB_OPID_STATIC Then Return 0
+    ownerName = ps.ast.nodes(rootNode).value & "." & ps.ast.nodes(arg).value
+    Return 1
+End Function
+
+' E-012/E-018: a local inline array has no lease beyond its routine.
+Private Function UXBCheckInlineRefEscape(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim hasFieldRef As Integer = 0
+    For i As Integer = 0 To ps.ast.count-1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR OrElse UCase(ps.ast.nodes(i).value) <> "REF" Then Continue For
+        Dim arg As Integer = ps.ast.nodes(i).firstChild
+        If arg >= 0 AndAlso ps.ast.nodes(arg).kindId = UXB_AST_KIND_FIELD_EXPR Then hasFieldRef = 1: Exit For
+    Next
+    If hasFieldRef = 0 Then Return 1
+    For node As Integer = 0 To ps.ast.count-1
+        Dim rhs As Integer = -1, lhs As Integer = -1
+        Select Case ps.ast.nodes(node).kindId
+        Case UXB_AST_KIND_ASSIGN_STMT
+            lhs = ps.ast.nodes(node).left
+            If lhs < 0 OrElse ps.ast.nodes(lhs).kindId <> UXB_AST_KIND_IDENTIFIER Then Continue For
+            rhs = ps.ast.nodes(node).right
+        Case UXB_AST_KIND_RETURN_STMT
+            rhs = ps.ast.nodes(node).firstChild
+        Case Else
+            Continue For
+        End Select
+        Dim scopeId As Integer = Step3EachScopeForNode(ps, node)
+        If rhs < 0 OrElse scopeId = 0 Then Continue For
+        If lhs >= 0 Then
+            Dim target As Integer = UXBRefScopeDecl(ps, lhs)
+            If target < 0 OrElse ps.ast.nodes(target).kindId <> UXB_AST_KIND_DIM_DECL Then Continue For
+            If Step3EachScopeForNode(ps, target) = scopeId Then Continue For
+        End If
+        ReDim seen(0 To ps.ast.count-1) As Integer
+        Dim ownerName As String
+        If UXBLocalRefOwner(ps, rhs, scopeId, ownerName, seen()) Then
+            errText = "semantic: REF escapes local owner " & ownerName & " at line " & LTrim(Str(ps.ast.nodes(node).lineNo))
+            Return 0
+        End If
+    Next
+    Return 1
+End Function
+
 ' Resolve a(i).field(k) only for a declared inline array.
 ' Keep the outer expression intact, including side effects in its subscript.
 Private Sub UXBBindIndexedRecordFields(ByRef ps As ParseState)
@@ -191,6 +301,11 @@ Function UXBSemanticRunAllGates(ByRef ps As ParseState, ByRef r As UXBSemanticGa
     End If
     TypeBindingRefreshUserLayouts
     UXBBindIndexedRecordFields ps
+    If UXBCheckInlineRefEscape(ps, errText) = 0 Then
+        r.errorText = errText
+        UXBSemanticGatePlanAdd plan, "ref_lifetime", "UXBCheckInlineRefEscape", 0, errText
+        Return 0
+    End If
     r.layoutTableOk = 1
     UXB_SEM_MARK(".yerlesim")
     UXBSemanticGatePlanAdd plan, "layout_table", "BuildTypeLayoutTable", 1, "TYPE/STRUCT/UNION/CLASS layout table was built and type bindings were refreshed."

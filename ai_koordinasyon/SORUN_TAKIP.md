@@ -13176,3 +13176,40 @@ Bu testlerin kapsamı aynı sayıda eksene sahip yerel alan dizileridir.
 Sahibin kapsam dışına çıkması, zincirleme kopyalar, kopyaya daha sonra
 başka bir REF atanması ve geçersiz kuşakların tüm hedeflerde denetimi
 açık kalıyor.
+
+#### KAPSAM-171 zincirleme bağlar ve kapsam denetimi
+
+inline_ref_chain ve inline_ref_deepchain bağı iki ve dört adımda
+kopyalar. İlk ve ara başvurular farklı kayıtları seçtikten sonra son
+kopya ilk kayıt üzerindeki 31 değerini 96 yapmalıdır. İkinci ve üçüncü
+kayıtlarda 77 ve 58 kalır. Windows x64 kod üreticileri olası alanları
+zincir boyunca bulur ve erişimde etkin adresi kullanır. Linux ELF64
+her kopyaya o andaki dizi tanımlayıcısını verir.
+
+#### KAPSAM-172 — Yerel kayıt alanının global REF üzerinden kaçması
+
+SUB içindeki yerel kaydın alanı global REF değişkenine atandığında
+yordam döndükten sonra AST 44 ve MIR 0 okuyordu. R2 E-012 ve E-018
+gereğince sahibi artık yaşamayan alana erişim geçerli sayılamaz.
+
+Ortak semantik kapı, yordamın otomatik ömürlü alan dizisini global
+DIM değişkenine doğrudan veya kopya üzerinden aktaran örnekleri
+reddeder. Kopya alınırken erişilebilir atamalar izlenir. Koşulsuz bir
+yeniden bağlama önceki sahibi değiştirebilir. Koşullu atama tek başına
+eski bağın ortadan kalktığını kanıtlamaz. STATIC depolama ayrıdır.
+
+linux/test_ref_lifetime.sh dört ret örneğini yedi hedefte çalıştırır.
+linux/run_tests.sh aynı retleri ve ref_local_access ile ref_safe_rebind
+olumlu örneklerini yorumlayıcılarda sınar. Bu denetim yöntemler arası
+tüm veri akışını kanıtlamaz. BYREF parametreleri, alan üzerinden kaçış,
+GOTO ile denetim akışı ve çalışma anında kuşak yenileme E-018 kapsamında
+ayrıca incelenmelidir.
+
+#### KAPSAM-173 — REDIM sonrasında adlandırılmış dizinin eski REF bağı (AÇIK)
+
+tests/r2_ptr_ref/ref_redim_bad.uxb AST'de geçersiz kuşak hatası
+verirken MIR'de 0 yazdırıyor. MIR dökümünde LOAD_VAR ile alınan r
+başvurusu yerine LOAD_INDEXED doğrudan a dizisini kullanıyor.
+ref_erase_bad.uxb örneğinde de MIR geçersiz kuşak yerine dizi sınırı
+hatası bildiriyor. Okuma ve yazma işlemleri saklanan bağın geçerliliğini
+denetlemeli. REDIM PRESERVE ve kopyalanan başvurular da sınanmalı.
