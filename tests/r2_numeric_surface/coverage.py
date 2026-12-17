@@ -27,6 +27,27 @@ def read_checks(directory):
         if extra["compiler"] != data["compiler"] or extra["val_sha256"] != digest:
             raise ValueError("Compiler or VAL fixture mismatch")
         data["checks"].extend(extra["checks"])
+    wstring = directory / "wstring/results.json"
+    if wstring.exists():
+        report = json.loads(wstring.read_text(encoding="utf-8"))
+        positive = report["positive"]
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        for key in ("compiler", "compilerSha256", "nativeRuntime"):
+            if positive.get(key) != main.get(key):
+                raise ValueError(f"WSTRING {key} mismatch")
+        fixtures = ROOT / "tests/r2_wstring_each"
+        def verify_source(filename, digest):
+            if hashlib.sha256((fixtures / filename).read_bytes()).hexdigest() != digest:
+                raise ValueError(f"WSTRING source mismatch for {filename}")
+
+        verify_source("negative_invalid.uxb", report["negativeSha256"])
+        for case in positive["cases"]:
+            path = Path(case["source"])
+            verify_source(path.name, case["sourceSha256"])
+            data["checks"].append({"name": path.stem + "/" + case["engine"], "passed": case["passed"]})
+        for item in report["diagnostics"]:
+            if item["engine"] in ENGINES:
+                data["checks"].append({"name": "invalid_wstring/" + item["engine"], "passed": item["passed"]})
     return data["checks"]
 
 

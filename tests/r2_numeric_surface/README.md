@@ -6,6 +6,7 @@ aynı örneklere ELF64 ekler. Her çalıştırmaya yeni bir çıktı dizini veri
 ```powershell
 python tests/r2_numeric_surface/run_tests.py bin/uxb.exe build/r2-run
 python tests/r2_numeric_surface/check_internal_val.py bin/uxb.exe build/r2-run
+python tests/r2_wstring_each/run_tests.py bin/uxb.exe build/r2-run/wstring
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```

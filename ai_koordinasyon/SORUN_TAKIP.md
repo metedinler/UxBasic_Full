@@ -13822,3 +13822,19 @@ Difference çağrısına aktarılıyor.
 Açık belge çelişkisi. 17 Aralık kılavuzunda ONE hem sayısal 1 hem
 TRUE eş adı olarak yazılmış. Depodaki operators_codex2/aliases.expected.txt
 ve altı motor CINT(ONE) için -1 veriyor. TRUE eş adı korundu.
+
+### R2 — a6d8e675, altı motorlu Windows x64 doğrulaması
+
+Wine ve Node üzerinde ana paket 3048/3048 geçti. 564 program yürütmesi
+ve 2484 olumsuz denetim var. Dahili VAL 66/66, DATA 54/54, SQR çalışma
+zamanı 6/6 ve SQR sözcük denetimi 24/24 geçti.
+
+Yeni örnekler ONE, ZERO, ?:, |>, CHECK, END CHECK ve WSTRING satırlarını
+kapsıyor. CHECK için dar ve geniş tamsayı taşmaları, bölme ve eksik blok
+sonu sınandı. WSTRING için altı motor a🙂漢 metnini 0, 1, 2 indislerinde
+dolaştı. Atama ve dolaşım 18/18, geçersiz tamsayı girdisi için altı motor
+ve semantik denetim 7/7 geçti. Kapsam raporu WSTRING sonuçlarını aynı
+derleyici, çalışma zamanı ve kaynak dosyalarıyla ilişkilendirir.
+
+Her motorda 283 satır örnekle, kaldırılmış 14 satır ret sonucuyla
+doğrulandı. Kalan 193 satır henüz eşlenmedi. ELF64 bu koşuya dahil değil.

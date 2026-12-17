@@ -18,6 +18,9 @@ def classify(directory, checks):
 def check(run):
     checks = read_checks(run)
     positives = json.loads((run / "six_engines/results.json").read_text(encoding="utf-8"))["cases"]
+    wstring = run / "wstring/results.json"
+    if wstring.exists():
+        positives.extend(json.loads(wstring.read_text(encoding="utf-8"))["positive"]["cases"])
     programs = {Path(c["source"]).stem for c in positives}
     engines = {c["engine"] for c in positives}
     if not programs or not set(ENGINES[:6]) <= engines:
