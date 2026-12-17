@@ -295,3 +295,17 @@ for command, code, error in (
     SYNTAX[command] = ("cursor", key)
     if command != "COLOR":
         SYNTAX[command] += ("unicode_cursor",)
+
+for command, code, error, examples in (
+    ("OPEN", 'OPEN "x" FOR OUTPUT AS', "OPEN: file handle expected", ("channel", "binary_seek", "random_records")),
+    ("CLOSE", "CLOSE #", "CLOSE: file handle expected", ("channel", "binary_seek", "random_records")),
+    ("INPUT", "INPUT #1,", "INPUT#: target expression expected", ("channel",)),
+    ("PUT", "PUT #1,", "PUT: expression expected after comma", ("binary_seek", "random_records")),
+    ("GET", "GET #1,", "GET: expression expected after comma", ("binary_seek", "random_records")),
+    ("SEEK", "SEEK #1,", "SEEK: position expression expected", ("binary_seek",)),
+    ("EOF", "PRINT EOF()", "EOF expects exactly 1 argument", ("binary_seek",)),
+    ("LOF", "PRINT LOF()", "LOF expects exactly 1 argument", ("binary_seek", "random_records")),
+):
+    key = "bad_file_" + command
+    REJECTIONS[key] = (code, error)
+    SYNTAX[command] = (*examples, key)

@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -55,6 +56,23 @@ thread_local std::array<std::string, 32> text_ring;
 thread_local std::size_t text_ring_index = 0;
 std::mutex file_mutex;
 std::unordered_map<int64_t, std::FILE*> files;
+// One-based byte positions for BINARY, one-based record numbers for RANDOM.
+// Accessed under file_mutex. A zero stride denotes a byte-addressed channel.
+int64_t record_width[256] = {};
+
+bool seek_record(std::FILE* file, int64_t channel, int64_t position) {
+    if (position == -1) return true;
+    const auto stride = std::max<int64_t>(1, record_width[channel]);
+    if (position < 1 || position - 1 > LONG_MAX / stride) return false;
+    return std::fseek(file, static_cast<long>((position - 1) * stride), SEEK_SET) == 0;
+}
+
+int64_t transfer_width(int64_t channel, int64_t bytes) {
+    const auto width = record_width[channel];
+    if (bytes == 0) bytes = width ? width : 4;
+    if (width && (bytes != width || bytes == 3)) return 0;
+    return bytes > 0 && bytes <= 4 ? bytes : 0;
+}
 std::mutex random_mutex;
 std::mt19937_64 random_engine{0x55584241534943ULL};
 
@@ -1552,7 +1570,7 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_mem_write_sequence(void* address, const
     return length;
 }
 
-UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_open(const char* path, const char* mode, int64_t channel, int64_t) {
+UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_open(const char* path, const char* mode, int64_t channel, int64_t recordLength) {
     // BASIC file channels are a closed public range: 1..255.  Accepting 0 or
     // an arbitrary positive key here made native x64 silently succeed where
     // AST/MIR correctly report UXB_FILE_ERR_BAD_CHANNEL (S-625).
@@ -1575,6 +1593,7 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_open(const char* path, const char*
         file = std::fopen(path, mode);
     }
     if (!file) { files.erase(channel); return 0; }
+    record_width[channel] = (mu == "RANDOM" || mu == "R") ? (recordLength > 0 ? recordLength : 4) : 0;
     files[channel] = file;
     return 1;
 }
@@ -1590,7 +1609,7 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_seek(int64_t channel, int64_t posi
     std::lock_guard<std::mutex> lock(file_mutex);
     std::FILE* file = channel_file(channel);
     if (!file) return -1;
-    if (position >= 0 && std::fseek(file, static_cast<long>(position), SEEK_SET) != 0) return -1;
+    if (!seek_record(file, channel, position)) return -1;
     return static_cast<int64_t>(std::ftell(file));
 }
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_eof(int64_t channel) {
@@ -1616,18 +1635,18 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_get(int64_t channel, int64_t posit
     std::lock_guard<std::mutex> lock(file_mutex);
     std::FILE* file = channel_file(channel);
     if (!file) return -1;
-    if (position >= 0 && std::fseek(file, static_cast<long>(position), SEEK_SET) != 0) return -1;
-    if (bytes <= 1) return std::fgetc(file);
-    int64_t value = 0;
-    const std::size_t count = static_cast<std::size_t>(std::min<int64_t>(bytes, sizeof(value)));
-    return std::fread(&value, 1, count, file) == count ? value : -1;
+    if (!seek_record(file, channel, position)) return -1;
+    const auto count = static_cast<std::size_t>(transfer_width(channel, bytes));
+    int32_t value = 0;
+    if (!count || std::fread(&value, 1, count, file) != count) return -1;
+    return value;
 }
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_put(int64_t channel, int64_t position, int64_t bytes, int64_t value) {
     std::lock_guard<std::mutex> lock(file_mutex);
     std::FILE* file = channel_file(channel);
     if (!file) return 0;
-    if (position >= 0 && std::fseek(file, static_cast<long>(position), SEEK_SET) != 0) return 0;
-    const std::size_t count = static_cast<std::size_t>(std::max<int64_t>(1, std::min<int64_t>(bytes, sizeof(value))));
+    if (!seek_record(file, channel, position)) return 0;
+    const auto count = static_cast<std::size_t>(transfer_width(channel, bytes));
     return std::fwrite(&value, 1, count, file) == count ? static_cast<int64_t>(count) : 0;
 }
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_file_delete(const char* path) { return path && std::remove(path) == 0 ? 1 : 0; }

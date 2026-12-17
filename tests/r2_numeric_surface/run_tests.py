@@ -16,6 +16,16 @@ COMMANDS = {
     "JS": ["js"], "WASM": ["wat"],
 }
 
+def file_oracle(stem, engine):
+    if stem == "binary_seek":
+        return "bytes.bin", bytes.fromhex("ff3412c01dfeff")
+    if stem == "random_records":
+        return "records.bin", bytes.fromhex("e8030000d007")
+    # Cross-compiled PE programs run under Wine. Node uses its host newline.
+    newline = os.linesep if engine in ("JS", "WASM", "ELF64") else "\r\n"
+    return "uxb_roundtrip.txt", f"39{newline}FILE{newline}".encode("ascii")
+
+
 def main():
     if len(sys.argv) != 3 and not (len(sys.argv) == 4 and sys.argv[3] == '--elf64'):
         print("usage: run_tests.py COMPILER OUT [--elf64]", file=sys.stderr); return 2
@@ -36,6 +46,13 @@ def main():
         (positive / src.name).write_bytes(src.read_bytes())
     for expected in (fixture_root / "expected").glob("*.txt"):
         (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
+    for stem in ("channel", "binary_seek", "random_records"):
+        family = "file_services" if stem == "channel" else "wasm_file_provider"
+        folder = fixture_root.parent / family
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes((folder / (stem + ".uxb")).read_bytes())
+        if stem == "channel":
+            (positive / "expected/channel.txt").write_bytes((folder / "expected/channel.txt").read_bytes())
     ref_root = fixture_root.parent / "r2_ref_views"
     for case in ("refs", "local", "narrow", "copy"):
         stem = "ref_" + case
@@ -56,7 +73,23 @@ def main():
             print(run["stdout"], run["stderr"], file=sys.stderr)
             print("Positive parity run failed or incomplete", file=sys.stderr)
             return None
-        return [(Path(c["source"]).stem + "/" + c["engine"], c["passed"]) for c in cases]
+        checks = []
+        evidence = []
+        for case in cases:
+            stem = Path(case["source"]).stem
+            engine = case["engine"]
+            ok = case["passed"]
+            if stem in ("channel", "binary_seek", "random_records"):
+                name, expected = file_oracle(stem, engine)
+                target = parity / stem / engine / name
+                actual = target.read_bytes() if target.is_file() else None
+                ok = ok and actual == expected
+                evidence.append({"case": stem, "engine": engine, "file": name,
+                                 "expected": expected.hex(), "actual": actual.hex() if actual is not None else None,
+                                 "passed": ok})
+            checks.append((stem + "/" + engine, ok))
+        (out / "file_bytes.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+        return checks
 
     commands = dict(COMMANDS)
     if "ELF64" in engines:

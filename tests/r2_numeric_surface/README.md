@@ -223,3 +223,11 @@ node tests/r2_numeric_surface/check_console.cjs build/r2-run
 
 UXB_PARITY_JOBS ortam değişkeni eşzamanlı çalıştırılan program sayısını
 belirler. Varsayılan 1'dir. Her programın motorları sırayla çalışır.
+
+Dosya örnekleri tests/file_services/channel.uxb ve tests/wasm_file_provider
+altındaki binary_seek ile random_records programlarıdır. Her motorun
+oluşturduğu dosya file_bytes.json içinde beklenen ve gözlenen baytlarla
+kaydedilir. İkili örneklerde iki konumun arasındaki boş kayıt da dahil
+tüm baytlar aynı olmalıdır. Metin kanalında Windows programları CRLF,
+Node kendi platformunun satır sonunu kullanır. Girdi denetimi bu pakette
+INPUT # ile sınırlıdır. Bir dosya eksik veya farklıysa örnek başarısızdır.

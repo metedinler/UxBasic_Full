@@ -13772,3 +13772,23 @@ doğrulandı. 208 satır henüz eşlenmedi. REF ve DATA ayrı ayrı 54/54,
 SQR 6/6, TIMER 48/48 ve büyük tohumlar 24/24 geçti.
 Kayıt denetimi artık dahili VAL yardımcılarının STRING,I32 ve
 STRING,I32,I32 imzalarını kendi kurallarına göre denetliyor.
+
+### R2 — dosya erişimi düzeltmeleri
+
+Önceki yedi hata aynı üç programla tekrar sınandı. Windows x64 derlemesi
+Wine altında, JS ve WASM Node altında 18/18 geçti. Oluşan bytes.bin
+her motorda ff3412c01dfeff, records.bin e8030000d007. Metin dosyasında
+iki satırın içeriği aynı. Windows CRLF, Linux üzerinde Node LF yazdığı
+için metin örneğinde dosyalar bayt düzeyinde farklı.
+
+* AST, GET ve PUT uzunluklarını sekiz baytlık öğe yerine bayt cinsinden
+  uygular. Dört baytlık işaretli aktarımlarda Long kullanır.
+* MIR, RANDOM ve BINARY dosyalarını AST ile aynı dosya hizmetiyle işler.
+  GET, PUT ve SEEK sayısal hizmet kimlikleriyle yönlendirilir.
+* AST-x64 eksik konum ve genişlikleri -1 ile işaretler. RANDOM kayıt
+  konumunu kayıt uzunluğu ile çarpar.
+* MIR-x64 eksik genişlikte kaynak yazmacını korur. Yeni çalışma zamanı
+  birden başlayan konumları, kayıt uzunluğunu ve işaretli I32 okumayı
+  uygular. Derleyiciyle birlikte uxb_runtime.dll de yeniden derlenmelidir.
+
+Bu örnekler dosya sonunu aşma ve hatalı kip davranışını doğrulamaz.
