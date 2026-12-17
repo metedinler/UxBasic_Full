@@ -12487,3 +12487,31 @@ alias_text.uxb içinde Change(x, x, x) çağrısında ilk iki argüman aynı met
 ### KAPSAM-122 — Web hedeflerinde yanlış yerel hizmet tanısı (çözüldü)
 
 suffix içindeki FFI ve Capital içindeki API harfleri JS ve WASM üretimini engelliyordu. MIR denetimi ortak sayısal işlem kimliğine göre çalışıyor. Çağrı hedefi ile bellek erişim modu yalnız ilgili komutun kendi alanından okunuyor. Metin sabitleri ve diğer argümanlar taranmıyor. Gerçek DLL, API ve NATIVE bellek kullanımı için JS ve WAT üretimi beklenen tanıyla reddediliyor. grow_text ve service_names olumlu örneklerdir.
+
+### KAPSAM-123 — Linux ELF64 sıfır baytlı skaler metin ve dilimler (çözüldü)
+
+Eski sıfır sonlandırmalı saklama ilk CHR(0) sonrasını temsil edemiyordu. Sabit ve sahipli metinler artık bayt sayısını ilk sekiz baytta tutuyor. Atama, BYREF, dönüş, birleştirme, karşılaştırma ve PRINT bu uzunluğu koruyor. CHR, ASC, LEFT, RIGHT ve MID için sayısal MIR çağrı kimlikleri kullanılıyor. Değişken uzunluk denetimlerinin ürettiği metinsel THROW değeri, sayısal istisna değerinden ayrı saklanıyor. Eski assembly çıktısı yeniden üretilmelidir. STRING dizileri kapsam dışındadır.
+
+linux/tests/check_text.sh A, sıfır, B ve satır sonunu 41 00 42 0a olarak doğrular. text_stress.uxb aynı değişkene 2048 sıfır ekler, her adımda ayrı bir metin döndürür.
+
+### KAPSAM-124 — ASC boş metin ayrımı ve CHR aralığı (çözüldü)
+
+Windows MIR-x64 ASC, ilk baytı sıfır olan metni boş sayıyordu. AST-x64 ise boş metinde 0 döndürüyordu. İki yol da artık yeni uxb_runtime.dll içindeki uzunluk bilgisine başvuruyor. Geçersiz CHR girdileri eski MIR yorumlayıcısında ve WASM'da sekiz bite daraltılıyordu. 0 ve 255 geçerli sınırlar, -1 ve 256 hatadır. tests/elf_text/negative altında ayrıca boş ASC ve negatif MID uzunluğu sınanır.
+
+### KAPSAM-125 — src parametresi ve test kaynağı algılama (çözüldü)
+
+Bir yordamın src değişkenine atama yapması bütün dosyanın test sürücüsü sayılmasına neden oluyordu. Tek başına atama işareti bu karardan çıkarıldı. RTParseProgram ve RTExecProgram kontrolleri ile açık --extract-src seçeneği korundu. binary_copy.uxb normal kaynak, run_class_inheritance_virtual_exec_ast__dup1.bas sürücü örneğidir.
+
+### KAPSAM-126 — AST iç içe metin işlevlerinde yanlış sayısal sonuç (çözüldü)
+
+n = 10 için LEN(LEFT("ABC", n)) bazen 3 yerine 10 üretiyordu. İçteki uzunluk denetimi son yordamın dönüş alanında 10 değerini bırakıyordu. ASC ve LEN artık kendilerine verilen metin hesaplandığında bu ara sonucu temizliyor. ASC için iki ayrı MID özel yolu kaldırıldı. clip_slice ve dynamic_slice hem değişken uzunluk hem sıfır baytlarını sınar.
+
+### KAPSAM-127 — ELF64 sabit metin, tekrar, harf dönüşümü ve boşluk kırpma (çözüldü)
+
+STRING, SPACE, UCASE, LCASE, LTRIM, RTRIM ve TRIM hizmetleri eklendi. Harf dönüşümü ASCII kapsamındadır. STRING metin argümanının ilk baytını veya 0–255 aralığındaki kodu tekrarlar. Doğrudan kaynakta yazılmış sıfır baytı da sabit metne dahil edilir. native_nul/fields ile native_nul/ownership için gerekli alan ve STRING dizisi desteği açık kalır.
+
+### KAPSAM-128 — WASM SPACE çağrı hedefi (çözüldü)
+
+byte_transform.uxb ilk koşuda SPACE için UXB_WASM_CALL_TARGET_UNBOUND verdi. WASM üreticisi SPACE sayısal işlem kimliğini mevcut bayt tekrar yordamına 32 koduyla yönlendiriyor. Girdi bir kez değerlendiriliyor.
+
+123–128 doğrulama kapsamı tests/elf_text altında 13 olumlu ve 4 beklenen hata örneğidir. AST, MIR, JS, WASM, Windows AST-x64, Windows MIR-x64 ve Linux ELF64 birlikte 119 sonuç verir. Windows programları güncel DLL ile Wine altında yürütüldü. tests/native_nul altındaki 6 örneğin tamamı ilk altı motorda, 4 örneği ELF64 üzerinde çalışıyor. Eksik ikisi KAPSAM-127 altında belirtilmiştir.

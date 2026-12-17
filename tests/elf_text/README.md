@@ -18,3 +18,22 @@ python3 tests/turkce_ad/run_tests.py --uxb linux/run_uxb.sh \
   --test-root tests/elf_text --output "$(mktemp -d)/results" --engines AST MIR JS WASM
 linux/tests/check_text.sh
 ```
+
+## Sıfır baytları ve sınırlar
+
+- `binary_scalar` ve `binary_copy` gömülü sıfırı, sonrasındaki baytları,
+  kopyalama ve karşılaştırmayı denetler. `src` normal bir parametredir.
+- `dynamic_slice` metnin içindeki sıfırı değişken uzunluklu RIGHT ve MID
+  ile okur. `clip_slice` on bayt istendiğinde üç baytlık kaynağın dışına
+  çıkılmadığını sınar. LEN gerçek uzunluğu vermelidir.
+- `negative` geçersiz CHR değerleri, boş ASC girdisi ve negatif MID
+  uzunluğu için hata bekler.
+
+```sh
+python3 tests/turkce_ad/run_tests.py --uxb linux/run_uxb.sh \
+  --test-root tests/elf_text/negative --output "$(mktemp -d)/results" --engines AST MIR JS WASM
+```
+
+`byte_transform` iç sıfırı koruyarak ASCII harf dönüşümü, boşluk kırpma,
+SPACE ve STRING işlemlerini sınar. `tests/native_nul` altındaki
+`literal_bytes` ise doğrudan kaynak dosyasına yazılmış sıfır baytı içerir.

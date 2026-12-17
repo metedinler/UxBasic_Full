@@ -438,8 +438,16 @@
         case "TIMER": return uxb.time.timer();
         case "CSRLIN": return state.cursor.row;
         case "POS": return state.cursor.col;
-        case "ASC": return String(a[0] || "").charCodeAt(0) || 0;
-        case "CHR": return String.fromCharCode(Number(a[0] || 0));
+        case "ASC": {
+          const value = String(a[0] ?? "");
+          if (!value.length) throw new Error("ASC empty string");
+          return value.charCodeAt(0);
+        }
+        case "CHR": {
+          const code = Number(a[0]);
+          if (code < 0 || code > 255) throw new Error("CHR range error");
+          return String.fromCharCode(code);
+        }
         case "STR": return formatNumber(a[0]);
         case "LEN": {
           if (a.length === 1 && Array.isArray(a[0])) return a[0].length;

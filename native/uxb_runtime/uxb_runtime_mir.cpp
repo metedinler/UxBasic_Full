@@ -1239,10 +1239,17 @@ UXB_RT_API double UXB_RT_CDECL __uxb_rt_val_f64(const char* value) {
 UXB_RT_API const char* UXB_RT_CDECL __uxb_rt_str_i64(int64_t value) { return hold_text(std::to_string(value)); }
 UXB_RT_API const char* UXB_RT_CDECL __uxb_rt_str_u64(int64_t value) { return hold_text(std::to_string(static_cast<uint64_t>(value))); }
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_asc(const char* value) {
-    if (!value || !*value) return __uxb_rt_runtime_error_exit("ASC empty string");
-    return static_cast<unsigned char>(*value);
+    const std::string bytes = text_or_empty(value);
+    if (bytes.empty()) return __uxb_rt_runtime_error_exit("ASC empty string");
+    return static_cast<unsigned char>(bytes.front());
 }
-UXB_RT_API const char* UXB_RT_CDECL __uxb_rt_chr(int64_t value) { return hold_text(std::string(1, static_cast<char>(value & 255))); }
+UXB_RT_API const char* UXB_RT_CDECL __uxb_rt_chr(int64_t value) {
+    if (value < 0 || value > 255) {
+        __uxb_rt_runtime_error_exit("CHR range error");
+        return nullptr;
+    }
+    return hold_text(std::string(1, static_cast<char>(value)));
+}
 UXB_RT_API const char* UXB_RT_CDECL __uxb_rt_left(const char* value, int64_t count) {
     const std::string text = text_or_empty(value);
     return hold_text(text.substr(0, static_cast<std::size_t>(std::min<int64_t>(checked_count(count), text.size()))));

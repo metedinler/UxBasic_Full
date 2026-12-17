@@ -105,9 +105,12 @@
     (if (i32.eq (local.get $id) (i32.const 2)) (then (return (call $__uxb_str_compare (local.get $a) (local.get $b)))))
     (if (i32.eq (local.get $id) (i32.const 3)) (then (return (call $__uxb_str_len (local.get $a)))))
     (if (i32.eq (local.get $id) (i32.const 4)) (then
-      (if (i32.eqz (call $__uxb_str_len (local.get $a))) (then (return (i32.const 0))))
+      (if (i32.eqz (call $__uxb_str_len (local.get $a)))
+        (then (return (call $uxb_string_op (local.get $id) (i32.const 0) (i32.const 0)))))
       (return (i32.load8_u (call $__uxb_str_ptr (local.get $a))))))
     (if (i32.eq (local.get $id) (i32.const 5)) (then
+      (if (i32.gt_u (local.get $a) (i32.const 255))
+        (then (return (call $uxb_string_op (local.get $id) (local.get $a) (i32.const 0)))))
       (local.set $r (call $__uxb_str_alloc (i32.const 1)))
       (i32.store8 (call $__uxb_str_ptr (local.get $r)) (local.get $a))
       (return (local.get $r))))

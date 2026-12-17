@@ -267,8 +267,12 @@ const stringOp = (id, a, b) => {
     case 1: return internText(text(a) + text(b));
     case 2: return text(a) === text(b) ? 0 : text(a) < text(b) ? -1 : 1;
     case 3: { const r = (typeof arrays !== 'undefined' && arrays.get) ? arrays.get(a|0) : null; return r ? r.data.length : text(a).length; }
-    case 4: return text(a).length ? text(a).charCodeAt(0) : 0;
-    case 5: return internText(String.fromCharCode(a & 255));
+    case 4:
+      if (!text(a).length) throw new Error("ASC empty string");
+      return text(a).charCodeAt(0);
+    case 5:
+      if (a < 0 || a > 255) throw new Error("CHR range error");
+      return internText(String.fromCharCode(Number(a)));
     case 6: return internText(text(a).slice(0, Math.max(0, b | 0)));
     case 7: return internText(b > 0 ? text(a).slice(-b) : '');
     case 8: return internText(text(a).toUpperCase());
