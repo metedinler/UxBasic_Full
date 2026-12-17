@@ -13045,3 +13045,19 @@ konum ilk hücreye aittir. Çalışma anında sınır kontrolünden sonra
 Kalan kapsam çok boyutlu iç alanlar, 256 hücre üzerindeki diziler ve
 kayıt elemanlı iç dizilerdir. Bu sonuçlar tüm sayısal taşıyıcıların
 her platformda doğrulandığı anlamına gelmez.
+
+### KAPSAM-166 güncellemesi — 256 hücre sınırı
+
+1.024 hücreli I32 alanlar inline_large ve record_array_large ile
+yedi yürütme yolunda doğrulandı. Dizi başına tek yerleşim kaydı,
+hedeflerde döngüyle kopyalama ve MIR yorumlayıcısında yazıldıkça
+büyüyen depolama kullanılıyor. JS sayısal alanlarda yazılmamış
+hücreleri sıfırla başlatıyor. Eski MIR sürümlerinde eleman sayısı
+belirtilmemişse 256 varsayımı korunur. Çok boyutlu ve kayıt elemanlı
+alanlar bu kapsamın dışında.
+
+### KAPSAM-168 — AST sanal ekranına istenmeyen yazma
+
+65.536 hücreli kayıt testinde AST, sayılara ek olarak üç kez 4.000
+NUL baytı üretti. DIM ve FOR EACH hedefinin RAM adres aralığı sanal
+metin ekranı ile kesişiyor. Diğer altı yol beklenen çıktıyı verdi.

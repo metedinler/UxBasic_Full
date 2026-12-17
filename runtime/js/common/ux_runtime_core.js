@@ -633,7 +633,7 @@
       if (i < 0 || i >= Number(count)) return fail("UXB_REF_BOUNDS", "REF index out of bounds: " + field);
       const key = String(root).toUpperCase() + "." + String(field).toUpperCase();
       if (!this._inlineFields) this._inlineFields = Object.create(null);
-      if (!this._inlineFields[key]) this._inlineFields[key] = Array(Number(count)).fill("");
+      if (!this._inlineFields[key]) this._inlineFields[key] = Array(Number(count)).fill(String(type).toUpperCase().includes("STRING") ? "" : 0);
       this._inlineFields[key][i] = String(type).toUpperCase().indexOf("STRING") >= 0 ? String(value) : value;
       return value;
     },
@@ -642,7 +642,7 @@
       if (i < 0 || i >= Number(count)) return fail("UXB_REF_BOUNDS", "REF index out of bounds: " + field);
       const key = String(root).toUpperCase() + "." + String(field).toUpperCase();
       if (!this._inlineFields) this._inlineFields = Object.create(null);
-      if (!this._inlineFields[key]) this._inlineFields[key] = Array(Number(count)).fill("");
+      if (!this._inlineFields[key]) this._inlineFields[key] = Array(Number(count)).fill(String(type).toUpperCase().includes("STRING") ? "" : 0);
       return this._inlineFields[key][i] === undefined ? 0 : this._inlineFields[key][i];
     },
     inlineFieldRef(root, field, lower, count) {
