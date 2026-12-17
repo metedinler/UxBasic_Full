@@ -186,3 +186,14 @@ for word in ("EXIT", "CONTINUE"):
     key = "mismatched_" + word
     SYNTAX[word] += (key,)
     REJECTIONS[key] = (f"DO\n{word} WHILE\nLOOP UNTIL 1", f"{word} used outside matching loop")
+
+# S-805. Both CATCH spellings must expose the error fields.
+SYNTAX["TRY"] = ("catch_full", "try_no_handler")
+SYNTAX["CATCH"] = ("catch_full", "catch_short", "catch_fields", "catch_filters", "catch_nested", "catch_scalar", "catch_invalid", "catch_write")
+SYNTAX["FINALLY"] = ("catch_range", "finally_incomplete")
+SYNTAX["THROW"] = ("catch_short", "throw_empty")
+REJECTIONS["try_no_handler"] = ("TRY\nPRINT 1\nEND TRY", "TRY: CATCH or FINALLY is required")
+REJECTIONS["catch_invalid"] = ("TRY\nTHROW 1\nCATCH e AS I32\nPRINT 1\nEND TRY", "CATCH AS: only ERROR is supported")
+REJECTIONS["catch_write"] = ("TRY\nTHROW 1\nCATCH e\ne.Code = 2\nEND TRY", "ERROR alanlari salt okunurdur")
+REJECTIONS["finally_incomplete"] = ("TRY\nPRINT 1\nFINALLY\nPRINT 2", "missing END TRY")
+REJECTIONS["throw_empty"] = ("THROW", "THROW: expression expected")

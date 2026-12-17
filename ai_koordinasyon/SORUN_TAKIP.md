@@ -13535,3 +13535,26 @@ Ek denemede kısa CATCH e biçiminin alanları altı yolda ayrıştı
 (S-805). Kod aralığı ile FINALLY birleşiminde WASM istisna değerini
 i32 tutarken yedek değişkeni i64 bildiriyor. Bu iki durum yukarıdaki
 başarılı koşulara dahil değil.
+
+## S-805 — Kısa CATCH ve WASM istisna yedeği
+
+Kılavuzun 2.6 bölümündeki kısa CATCH e yazımı e.Code ve e.Message
+okurken motorlara göre boş değer, sıfır veya üretim hatası veriyordu.
+İki yazımın alanları artık aynı anlamsal geçişte çözümleniyor.
+S-732 ve tests/catch_ozel_degisken/cases.json ile uyum için tek,
+filtresiz kısa CATCH içinde çıplak değişken yakalama bayrağı olmaya
+devam ediyor. THROW 404 sonrasında bayrak 1 ve e.Code 404.
+Bu uyumluluk davranışı açık AS ERROR nesnesinin tek başına
+yazdırılmasından farklıdır.
+
+Kod aralıklı CATCH ve FINALLY birlikte kullanıldığında WASM metin
+tanıtıcısı i32 iken yedek geçici i64 bildiriliyordu. Yedek değişken
+artık gerçek taşıyıcıyla aynı türde. Sınamalar kısa ve uzun yazımı,
+iç içe hata yakalamayı, kod aralığını, son filtresiz yakalayıcıyı,
+salt okunur alanı ve FINALLY çalışmasını kapsıyor.
+
+Win64 PE, Wine ve Node ile altı motorda 294 olumlu ve 2052 olumsuz
+denetim geçti (2346/2346). DATA 54/54, Unicode 78/78, dinamik ASCII
+6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36 geçti. R2 matrisinde 213
+örnekli ve 10 kaldırma tanılı satır var. 267 satır hâlâ eşlenmedi.
+Linux ve KAPSAM-174 beklemede. S-438 açık.

@@ -130,3 +130,8 @@ kullanın. İkinci komut deneme raporlarını geçici dizinde oluşturur.
 python3 tests/r2_numeric_surface/coverage.py build/r2-run
 python3 tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
+
+`catch_*` programları iki CATCH yazımını, iç içe yakalamayı, kod aralığını
+ve FINALLY yürütmesini sınar. S-732 uyumluluğunda tek kısa yakalayıcıda
+`PRINT problem` bayrağı, `PRINT problem.Code` hata kodunu verir.
+S-805 alanları aynı anlamsal geçişte çözümlenir.
