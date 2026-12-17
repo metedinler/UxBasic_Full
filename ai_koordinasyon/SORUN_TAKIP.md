@@ -12397,3 +12397,15 @@ Tek boyutlu I32 için DIM a(), değişken sınırlar, REDIM, REDIM PRESERVE, LEN
 tests/elf_arrays içindeki dynamic, local_resize ve shift programları AST, MIR, JS, WASM, Windows AST-x64 ve MIR-x64 (Wine) ve Linux ELF64 üzerinde doğrulandı. linux/tests/check_array_stress.sh 512 KiB yığınla 100 kez 70.001 eleman ayırıp büyüten programın 4200 ürettiğini denetler. C yardımcısı AddressSanitizer ve UndefinedBehaviorSanitizer ile sınandı. Bu araçlar doğrudan üretilen assembly içindeki tüm erişimleri denetlemez.
 
 Açık kapsam I32 dışındaki eleman türleri ve çok boyutlu dinamik yeniden boyutlandırmadır.
+
+### KAPSAM-107 — Yordamların aynı adlı dizi parametreleri (çözüldü)
+
+tests/elf_arrays/integers.uxb içinde ChangeSmall ve ChangeWide aynı v adını kullanıyor. MIR ikinci yazmada da I8 üretiyordu. MIRArrayElementTypeOf artık yalnızca ilgili yordamın parametre ve yerel değişkenlerine, ardından DIM kayıtlarına bakıyor. Beklenen iki yazma türü sırasıyla I8 ve I64. Bu değişiklik DIM kayıtlarının tümünü yordam bazında ayırmıyor.
+
+### KAPSAM-108 — Başka yordamın parametresinin işlev çağrısını gölgelemesi (çözüldü)
+
+tests/elf_arrays/scope.uxb içinde Fill yordamının buf parametresi, ana programdaki Buf(7) çağrısını MIR_ARRAY_LOAD işlemine dönüştürüyordu. MIR yorumlayıcısı ve JS hata veriyor, WAT ise tanımsız yerel değişken kullanıyordu. MIRIsKnownArray artık tür aramasıyla aynı yordam kapsamını kullanır. Linux deposunda python3 tests/elf_arrays/check_mir.py linux/run_uxb.sh komutu iki örneğin kanonik MIR kayıtlarını doğrudan denetler.
+
+### KAPSAM-106 — ELF64 tamsayı dizileri (kısmi ilerleme)
+
+I8, U8, I16, U16, I32, U32 ve I64 eleman kimlikleri saklanır. Bildirimdeki genişlik, çağrıda parametre türü ve erişimde MIR sonuç türü kontrol edilir. Dar türlere yazma işleminde işaret veya sıfır genişletmesi kullanılır. Elemanlar içeride sekiz baytlık hücrelerdir. Bu düzen doğrudan C dizisi ABI uyumluluğu sağlamaz. U64, kayan nokta, metin ve kayıt dizileri ile dinamik çok boyutlu diziler bu çalışmanın dışında kaldı.
