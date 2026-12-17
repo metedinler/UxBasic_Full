@@ -283,6 +283,7 @@ const stringOp = (id, a, b) => {
     case 13: return internText(radixText(a, 16));
     case 14: return internText(radixText(a, 8));
     case 15: return internText(radixText(a, 2));
+    case 17: return Array.from(text(a)).length;
     case 16: { const raw = new TextEncoder().encode(text(a)); const p = b|0; if (p < 0 || p >= raw.length) return 1; const c = raw[p]; return c < 192 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4; }
     case 99: throw new Error(text(a));
     default: throw new Error('UXB_WASM_STRING_OPERATION_UNBOUND:' + id);

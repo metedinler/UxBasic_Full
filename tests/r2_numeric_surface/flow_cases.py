@@ -22,3 +22,37 @@ for name in "I8 I16 I64 U8 U16 U32 U64 F32 F64 BOOLEAN BYTE".split():
 TYPES["STRING"] = ("DIM x AS STRING = 1", "assignment cannot convert TYPE_I32 to TYPE_STRING")
 for name in ("TRUE", "FALSE", "NAN", "INF"):
     TYPES[name] = (f"DIM {name} AS I32", f"DIM: '{name.lower()}' is a reserved uXBasic keyword")
+
+# Each mapped item requires its own positive program and all named rejection cases.
+SYNTAX = {
+    "DO EACH": ("each", "doeach_loop"),
+    "FOR EACH STATIC": ("static_each", "static_modify"),
+    "ARRAY": ("static_each", "array_bounds"),
+    "(": ("round", "open_group"),
+    ")": ("round", "extra_close"),
+    ",": ("round", "comma"),
+    "ROUND": ("round", "round_empty", "round_extra", "round_mode", "round_text"),
+    "FOR EACH": ("each", "each_next"),
+    "EACH": ("each", "each_name"),
+    "IN": ("each", "each_in"),
+}
+REJECTIONS = {
+    "doeach_loop": ('DO EACH c IN "abc"', "missing LOOP in DO EACH"),
+    "static_modify": ("DIM a(2) AS I32\nDIM v AS I32\nFOR EACH STATIC v IN a\n    a(0) = 9\nNEXT", "FOR EACH STATIC source is modified directly"),
+    "array_bounds": ("DIM a(1 TO ) AS I32", "upper bound expected after TO"),
+    "open_group": ("PRINT (3 + 4", "missing ) near EOL"),
+    "extra_close": ("PRINT 3 + 4)", "statement parse failed near OP(')')"),
+    "comma": ("PRINT ROUND(,1)", "expression expected near OP(',')"),
+    "round_empty": ("PRINT ROUND()", "ROUND: expected (number"),
+    "round_extra": ("PRINT ROUND(1,2,3)", "ROUND: expected (number"),
+    "round_mode": ("PRINT ROUND(2, WRONG)", "ROUND: unknown mode WRONG"),
+    "round_text": ('PRINT ROUND("5")', "ROUND takes a number, not text"),
+    "each_next": ('FOR EACH c IN "abc"', "missing NEXT in FOR EACH"),
+    "each_name": ('FOR EACH IN "abc"', "FOR EACH: 'in' is a reserved"),
+    "each_in": ('FOR EACH c "abc"', "missing IN in FOR EACH"),
+    "cp_empty": ("PRINT CPLEN()", "CPLEN expects 1 to 2 argument(s)"),
+    "cp_extra": ('PRINT CPLEN("abc", 1, 2)', "CPLEN expects 1 to 2 argument(s)"),
+    "cp_type": ("PRINT CPLEN(42)", "CPLEN expects text"),
+    "cp_offset": ('PRINT CPLEN("abc", "1")', "CPLEN expects an integer byte offset"),
+    "suffix": ('PRINT LEFT$("abc", 2)', "LEX_UNKNOWN_CHAR"),
+}

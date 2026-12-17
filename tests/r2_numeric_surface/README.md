@@ -71,3 +71,14 @@ python3 tests/support/run_six_engine_parity.py --compiler linux/run_uxb.sh \
 `types.uxb` bildirim ve çıktı örneklerini içerir. `flow_cases.py` içindeki
 TYPES, her tür için geçersiz atamayı ve dört sabitin değişken adı olarak
 reddini denetler. LOG için alan sınırları da edges programında sınanır.
+
+`cplen.uxb` S-807 ve D-057 için iki ayrı sonucu sınar. `CPLEN(s)` Unicode
+kod noktalarını sayar. `CPLEN(s, i)` sıfır tabanlı UTF-8 bayt konumundaki
+kod noktasının bayt genişliğini verir. Devam baytları ve aralık dışı
+konumlar için mevcut MIR sözleşmesindeki 1 değeri beklenir. R2 tablosunda
+ayrı bir CPLEN satırı olmadığından bu test toplam satır sayısını artırmaz.
+
+`each.uxb` metin sabitini, metin değişkenini ve virgülle ayrılan iki değeri
+ayrı ayrı sınar. `static_each.uxb` sabit sınırlı diziye, `round.uxb`
+yuvarlama kiplerine ve ifade sözdizimine ayrıldı. SYNTAX sözlüğünde her
+madde için gerekli olumlu ve olumsuz örneklerin adları bulunur.

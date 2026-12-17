@@ -13387,3 +13387,25 @@ Altı motorda Wine, Node ve Win64 araçlarıyla 1086/1086 denetim geçti
 (102 olumlu ve 984 olumsuz). DATA 54/54 geçti. 117 satırda örnekler,
 5 satırda kaldırma tanısı doğrulandı. 368 satır eşlenmedi.
 S-807 açık. CPLEN(s) ile iç döngünün CPLEN(s, ofset) sözleşmesi farklı.
+
+#### Full — S-807, D-057 ve metin döngüleri
+
+CPLEN(s) Unicode kod noktalarını sayar. D-057 uyarınca CPLEN(s, i) sıfır
+tabanlı UTF-8 bayt konumundaki genişliği verir. Örneğin "aç界😀" dört kod
+noktasıdır. 0, 1, 3 ve 6 konumlarında genişlikler sırasıyla 1, 2, 3 ve
+4'tür. Tek argümanlı çağrı ile iki argümanlı çağrının çıktıları, yanlış
+türler ve argüman sayıları altı motorda sınandı. Yerleşik işlev sayısı
+CPLEN ile 120 oldu. Karekök için tek kayıt SQR.
+
+FOR EACH doğrudan yazılmış bir metni önceden AST-x64 dışında tek öğe
+olarak görüyordu. Metin sabiti ve değişkeni kod noktalarıyla dolaşılıyor.
+Virgülle ayrılmış değer listesi ise öğe başına bir tur çalışıyor.
+`tests/r2_each_static` içindeki üç olumlu örnek, RETURN ve THROW ile
+döngüden çıkış dahil 18/18 geçti.
+
+D-056 ayrı bir açık konudur. LEN(CODEPOINT, s) için AST-x64 ve MIR-x64
+sıfır verdi, WASM derlemesi başarısız oldu. KAPSAM-174 ertelendi.
+
+Full son koşusu 1218/1218 geçti (126 olumlu, 1092 olumsuz). DATA ayrıca
+54/54 geçti. 127 R2 satırında seçili örnekler ve 5 kaldırma tanısı
+doğrulandı. 358 satır eşlenmedi.

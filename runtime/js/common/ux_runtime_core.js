@@ -458,19 +458,15 @@
           if (lenSelector === "UTF8" || lenSelector === "BYTES") return new TextEncoder().encode(lenText).length;
           return fail("UXB_LEN_SELECTOR", `unknown LEN selector: ${lenSelector}`);
         }
-        // S-107: FOR EACH over a STRING walks Unicode CODE POINTS. JS strings are UTF-16, so a code
-        // point outside the BMP is a surrogate PAIR (2 code units); CPLEN(s, pos) is the width (in
-        // code units, matching LEN/MID's own unit) of the code point starting at 0-based unit pos.
+        // D-057 uses zero-based UTF-8 byte offsets, including for non-BMP text.
         case "CPLEN": {
           const cpSource = String(a[0] ?? "");
-          const cpPos = Number(a[1] || 0);
-          if (cpPos < 0 || cpPos >= cpSource.length) return 1;
-          const lead = cpSource.charCodeAt(cpPos);
-          if (lead >= 0xd800 && lead <= 0xdbff && cpPos + 1 < cpSource.length) {
-            const trail = cpSource.charCodeAt(cpPos + 1);
-            if (trail >= 0xdc00 && trail <= 0xdfff) return 2;
-          }
-          return 1;
+          if (a.length === 1) return Array.from(cpSource).length;
+          const bytes = new TextEncoder().encode(cpSource);
+          const cpPos = Number(a[1]);
+          if (cpPos < 0 || cpPos >= bytes.length) return 1;
+          const lead = bytes[cpPos];
+          return lead < 192 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
         }
         // S-290: konum/uzunluk gecerliligi derleyicide (semantic_text_args.fbs) denetlenir; burada 0 gecerli bir
         // degerdir ve `|| varsayilan` ile yutulmaz (MID(s, i, 0) = "").

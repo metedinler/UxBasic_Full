@@ -3,7 +3,7 @@ import csv
 import json
 from pathlib import Path
 import sys
-from flow_cases import FLOW, RETIRED, TYPES
+from flow_cases import FLOW, RETIRED, TYPES, SYNTAX
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +32,7 @@ def write_coverage(directory):
     flow = {name: "flow_" + case for case, (_, _, names) in FLOW.items() for name in names.split()}
     probes.update(dict.fromkeys(flow, "flow"))
     probes.update(dict.fromkeys(TYPES, "types"))
+    probes.update({name: keys[0] for name, keys in SYNTAX.items()})
     retired = {name: "retired_" + name for name in RETIRED}
     retired["SQRT"] = "negative_sqrt"
     if probes.keys() - {row["Öğe"] for row in rows}:
@@ -51,6 +52,8 @@ def write_coverage(directory):
                 elif stem:
                     keys = [stem, operator_id(name)] if name in operators else [
                         stem, "missing_" + name, "extra_" + name]
+                    if name in SYNTAX:
+                        keys = SYNTAX[name]
                     if name in TYPES:
                         keys = [stem, "invalid_" + name]
                     if name == "LOG":
