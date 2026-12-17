@@ -479,3 +479,13 @@ REJECTIONS.update({
 })
 SYNTAX["STRPTR"] = ("strptr", "strptr_nontext", "strptr_numeric", "strptr_temp",
                     "strptr_empty", "strptr_extra", "strptr_implicit")
+
+REJECTIONS.update({
+    "castptr_number": ("PRINT CASTPTR(1, 0)", "CASTPTR requires a type name as its first argument"),
+    "castptr_unknown": ("PRINT CASTPTR(Ghost, 0)", "unknown symbol: ghost"),
+    "castptr_missing": ("PRINT CASTPTR(I32)", "CASTPTR expects exactly 2 argument(s)"),
+    "castptr_extra": ("PRINT CASTPTR(I32, 0, 1)", "CASTPTR expects exactly 2 argument(s)"),
+    "castptr_float": ("PRINT CASTPTR(I32, 1.5)", "CASTPTR requires a pointer or integer address"),
+    "castptr_text": ('PRINT CASTPTR(I32, "x")', "CASTPTR requires a pointer or integer address"),
+    "castptr_variable": ("DIM n AS I32\nPRINT CASTPTR(n, 0)", "CASTPTR requires a concrete type"),
+})

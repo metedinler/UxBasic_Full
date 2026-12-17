@@ -14085,3 +14085,16 @@ Wine ve Node altında üç program 18/18 geçti. Metin dışı değer, geçici
 ifade, argüman sayısı ve örtük dönüşüm için altı ayrı örnek 36/36
 beklenen tanıyı verdi. Adres paketi 114/114 ve web sınırları 54/54.
 WSTRPTR ayrı bir madde olarak açık. Genel matris yeniden çalıştırılıyor.
+
+### R2 — Full Windows x64 74 ve CASTPTR 75
+
+Derleme 74 ana paketi 170 program × 6 motor ve 2.988 beklenen ret ile
+4.008/4.008 geçti. Sayısal IR kataloğu 218 AST ve 762 MIR kimliğinde
+geçti. SQR 6/6 ve sözcük/çağrı denetimi 24/24 geçti. SQRT kaldırılmış
+durumda. Bu sayılar 490 maddenin tamamının doğrulandığı anlamına gelmez.
+
+Derleme 74 üzerinde üç geçerli CASTPTR örneği 0/18 sonuç verdi.
+Derleme 75 tür adının yerleşimini denetleyip adresi genel PTR dönüşümüne
+indiriyor. Altı motorda dört örnek 24/24, yedi hatalı kullanım 42/42,
+r2_address 114/114 geçti. Wine ve Node kullanıldı. Ana paketin sonuçları
+ve matris güncellemesi ayrıca izleniyor.

@@ -364,3 +364,12 @@ gerekir. Tür denetiminden sonra SADD ile aynı metin adresi kullanılır.
 `strptr.uxb` değişkenin adresini, UTF-8 baytlarını, sonlandırıcıyı ve
 sabit metni altı motorda sınar. Sayı, sayısal değişken, geçici ifade,
 eksik ve fazla argüman ile örtük PTR ataması ayrı ayrı reddedilir.
+
+### CASTPTR
+
+`CASTPTR(I32, VARPTR(x))` ilk argümanın bellek yerleşimini doğrular
+ve ikinci argümanı genel PTR değerine dönüştürür. Kılavuzun TYPE_PTR
+sonucu gereği bu işlem işaretçi aritmetiğinin adımını değiştirmez.
+`castptr.uxb` adres kimliğini, çift yönlü erişimi, yeniden dönüşümü ve
+sıfır adresini sınar. Tür yerine sayı, değişken veya tanımsız ad, eksik
+ve fazla argüman, kayan noktalı ve metin adresleri reddedilir.
