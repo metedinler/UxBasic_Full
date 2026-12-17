@@ -47,7 +47,7 @@ def main():
                  "choice_expr", "pipe_expr", "pipe_order", *OPERATORS]
     positives.extend(POINTER_PROGRAMS)
     positives.extend(("case_is", "rawdist", "object", "virtual_b", "virtual_w", "virtual_d", "virtual_q", "virtual_plain",
-                      "virtual_string", "virtual_saved", "virtual_block", "block_names"))
+                      "virtual_string", "virtual_saved", "virtual_block", "block_names", "strptr"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -85,7 +85,9 @@ def main():
         (positive / "expected" / (stem + ".txt")).write_bytes(
             (sadd / "expected" / (stem + ".txt")).read_bytes())
     address = fixture_root.parent / "r2_address"
-    for name in ("identity", "scalar", "element", "direct", "rebind", "unsigned"):
+    for name in ("identity", "scalar", "element", "direct", "rebind", "unsigned",
+                 "lane_i8", "lane_u8", "lane_i16", "lane_u16", "lane_i32", "lane_u32",
+                 "lane_i64", "lane_u64", "lane_f32", "lane_f64", "copy_u8", "copy_i16", "copy_i32"):
         stem = "address_" + name
         positives.append(stem)
         (positive / (stem + ".uxb")).write_bytes((address / (name + ".uxb")).read_bytes())

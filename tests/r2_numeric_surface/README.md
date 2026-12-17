@@ -355,3 +355,12 @@ gerçek çıktı ve her negatif komutun tanısı ayrı doğrulanır. İlgili
 Ana paket yedi metin adresi programını ve iki tür reddini çalıştırır.
 Web sınır ve yazma denetimleri için `tests/r2_address/README.md` içindeki
 ayrı komutu da çalıştırın.
+
+### STRPTR
+
+`STRPTR(s)` bir STRING değişkeni veya metin sabiti kabul eder. Sonuç
+TYPE_STRPTR türündedir. Genel işaretçiye atama için `PTR(STRPTR(s))`
+gerekir. Tür denetiminden sonra SADD ile aynı metin adresi kullanılır.
+`strptr.uxb` değişkenin adresini, UTF-8 baytlarını, sonlandırıcıyı ve
+sabit metni altı motorda sınar. Sayı, sayısal değişken, geçici ifade,
+eksik ve fazla argüman ile örtük PTR ataması ayrı ayrı reddedilir.

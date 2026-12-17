@@ -14074,3 +14074,14 @@ ile 3 beklenen ret geçti. Bu 6 adres testi PEEKQ tekrarını içerir.
 check_address 4 IR ve 24 ret, check_web_bounds 54/54 geçti.
 Web desteği MAIN içinde kaynağı izlenebilen modül değişkenleri ve sabit
 tek boyutlu dizilerle sınırlı. Ham adres ve farklı genişlik reddi korunuyor.
+
+### R2-391 — STRPTR, Full Windows x64 derleme 74
+
+Önceki derlemede adres eşitliği ve açık dönüşüm örnekleri altı motorun
+tamamında başarısızdı. Parser sabit veya değişken denetimi yapıyor.
+TYPE_STRPTR dönüşüm kuralları uygulandıktan sonra adres SADD üzerinden
+üretiliyor. JS ve WASM, PTR dönüşümünde kaynak takibini sürdürüyor.
+Wine ve Node altında üç program 18/18 geçti. Metin dışı değer, geçici
+ifade, argüman sayısı ve örtük dönüşüm için altı ayrı örnek 36/36
+beklenen tanıyı verdi. Adres paketi 114/114 ve web sınırları 54/54.
+WSTRPTR ayrı bir madde olarak açık. Genel matris yeniden çalıştırılıyor.

@@ -458,3 +458,24 @@ SYNTAX["ON"] = ("slot_toggle", "slot_toggle_alias", "slot_toggle_rebind", "slot_
                 "missing_on", "neg_wrong_on")
 SYNTAX["OFF"] = ("event_off", "slot_disabled", "slot_toggle", "slot_toggle_alias", "slot_radix_toggle",
                  "range_off", "neg_wrong_off", "ambiguous_event_control")
+
+# Include the module-storage cases alongside virtual memory for each width.
+for suffix, lanes in (("B", ("i8", "u8")), ("W", ("i16", "u16")),
+                      ("D", ("i32", "u32", "f32")), ("Q", ("i64", "u64", "f64"))):
+    for operation in ("PEEK", "POKE"):
+        SYNTAX[operation + suffix] += tuple("address_lane_" + lane for lane in lanes)
+for suffix, lane in (("B", "u8"), ("W", "i16"), ("D", "i32")):
+    for operation in ("MEMCOPY", "MEMFILL"):
+        SYNTAX[operation + suffix] += ("address_copy_" + lane,)
+
+REJECTIONS.update({
+    "strptr_nontext": ("DIM n AS I32\nPRINT STRPTR(n)", "STRPTR requires a STRING argument"),
+    "strptr_numeric": ("PRINT STRPTR(42)", "STRPTR expects a string literal or identifier argument"),
+    "strptr_temp": ('PRINT STRPTR("a" + "b")', "STRPTR expects a string literal or identifier argument"),
+    "strptr_empty": ("PRINT STRPTR()", "STRPTR expects exactly 1 argument"),
+    "strptr_extra": ('PRINT STRPTR("a", "b")', "STRPTR expects exactly 1 argument"),
+    "strptr_implicit": ('DIM p AS PTR\np = STRPTR("x")',
+                        "assignment requires explicit cast TYPE_STRPTR to TYPE_PTR"),
+})
+SYNTAX["STRPTR"] = ("strptr", "strptr_nontext", "strptr_numeric", "strptr_temp",
+                    "strptr_empty", "strptr_extra", "strptr_implicit")
