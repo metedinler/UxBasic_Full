@@ -12773,10 +12773,45 @@ Tekrar denetim için Linux deposunda linux/test_iterator_web.sh çalıştırıl�
 Dokuz örneğin AST, MIR, JS ve WASM sonuçları 36/36 eşleşti. İki alanlı
 TYPE örneği Windows MIR-x64 ve AST-x64 yollarında Wine ile de geçti.
 
-### KAPSAM-154 — ELF64 TYPE dizisinde EACH (açık)
+### KAPSAM-154 — ELF64 TYPE dizisinde EACH (bildirilen örnek düzeltildi)
 
 linux/run_uxb.sh elf64 tests/iterators/type_array_snapshot.uxb -o /tmp/pair
 MIR doğrulamasından sonra imza veya MIR hatasıyla duruyor. ELF64
 yolunda kayıt dizileri, alan erişimi ve yineleyici komutlarının birlikte
 desteklenmesi ve bu örneğin dokuz satırlık beklenen çıktısıyla doğrulanması
 gerekiyor.
+
+Düzeltme sonrası ELF64 sayısal alanların yerleşimini doğruluyor ve her
+EACH döngüsüne ayrı bir konum ayırıyor. FOR EACH kayıt ve metin içeriğini
+kopyalıyor. DO EACH dizi tanımlayıcısını her adımda yeniden okuyor.
+linux/test_elf64.sh içindeki 12 olumlu dizi örneği AST ve MIR ile
+karşılaştırıldı. Sınır dışı alan yazımı hata kodu 1 verdi. Yönetilen
+alanlar ve iç içe TYPE tanımları bu değişikliğin kapsamı dışındadır.
+
+### KAPSAM-155 — İç içe EACH döngülerinin kayıt alanları (örnek doğrulandı)
+
+type_array_nested.uxb iki döngüde farklı kayıtları seçiyor. Beklenen
+sıra 4, 15, 11, 21, 32, 22. WASM iç döngünün kaydını dış değişken için
+de okuyordu. Artık alan anahtarıyla birlikte ilgili yineleyici de host
+çağrısına aktarılıyor.
+
+Windows AST-x64 yolu 12 baytlık kaydın ilk 8 baytını saklıyordu.
+Kopya alanı ve aktarım uzunluğu artık TYPE boyutundan alınıyor.
+MIR-x64 düzleştirilmiş global alanları bağlama sırasında kaydediyor.
+Böylece iç döngünün ITER_NEXT çağrısı dış döngünün alanlarını
+değiştirmiyor. type_array_nested ve type_array_mixed örnekleri Wine
+altında her iki yolda da doğrulandı.
+
+### KAPSAM-156 — AST-x64 dinamik dizi kopyası (tamsayı örnekleri doğrulandı)
+
+array_snapshot_live_mutation ve dynamic_array_each, MIR-x64 altında
+geçerken AST-x64 altında REDIM dizilerinin FOR EACH döngüsünde
+derlenemiyordu. Aynı tamsayı türüyle bağlanan diziler için runtime
+ITER_CREATE, ITER_NEXT ve ITER_CLOSE kullanılıyor. Dinamik kayıtlarda,
+metin ve kayan noktalı dizilerde AST-x64 kapsamı ayrıca sınanmalıdır.
+
+Doğrulama — linux/test_iterator_web.sh ile 12 program dört motorda
+48/48 geçti. Aynı programlar Windows AST-x64 ve MIR-x64 üzerinden
+NASM ve MinGW ile üretildi. Wine çıktıları 24/24 eşleşti. Bu karşılaştırma
+yerel Windows sınamasını, erken RETURN/istisna ile çıkışlarda kaynak
+ömrü denetimini veya bütün TYPE türlerini kapsamıyor.

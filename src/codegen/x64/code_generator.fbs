@@ -7119,7 +7119,35 @@ Private Function X64EmitArrayEachSnapshotBinding(ByRef ps As ParseState, ByRef i
     Return 1
 End Function
 
-Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info As UXBArrayMemoryInfo, ByRef itemVarName As String, ByRef indexVarName As String, ByVal bodyNode As Integer, ByVal snapshotValues As Integer, ByRef cg As X64CodegenContext, ByRef endLabel As String, ByRef errText As String) As Integer
+Private Function X64CopyEachRecord(ByRef cg As X64CodegenContext, ByRef target As String, ByVal recordBytes As Integer, ByRef errText As String) As Integer
+    ' RCX points at a complete inline element. Preserve nonvolatile registers.
+    If cg.currentRoutineLabel <> "" Then
+        X64EnsureLocalSlot cg, target, 1, recordBytes
+    Else
+        X64EnsureGlobalSymbol cg, target, 1, recordBytes
+    End If
+    X64EmitText cg, "    mov r10, rcx"
+    If X64EmitAddrOfVar(cg, target, errText) = 0 Then Return 0
+    X64EmitText cg, "    push rsi"
+    X64EmitText cg, "    push rdi"
+    X64EmitText cg, "    mov rdi, rax"
+    X64EmitText cg, "    mov rsi, r10"
+    X64EmitText cg, "    mov rcx, " & X64ToStr(recordBytes)
+    X64EmitText cg, "    rep movsb"
+    X64EmitText cg, "    pop rdi"
+    X64EmitText cg, "    pop rsi"
+    Return 1
+End Function
+
+Private Sub X64EmitEachHostCall(ByRef cg As X64CodegenContext, ByVal operation As String)
+    Dim opLabel As String = X64CreateCStringConstant(cg, operation, "each_operation")
+    X64EmitText cg, "    lea rcx, [rel " & opLabel & "]"
+    X64EmitText cg, "    sub rsp, 32"
+    X64EmitText cg, "    call __uxb_rt_host_call4"
+    X64EmitText cg, "    add rsp, 32"
+End Sub
+
+Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info As UXBArrayMemoryInfo, ByRef itemVarName As String, ByRef indexVarName As String, ByVal bodyNode As Integer, ByVal snapshotValues As Integer, ByRef cg As X64CodegenContext, ByRef endLabel As String, ByRef errText As String, ByRef iteratorName As String) As Integer
     Dim baseOffset As Integer
     Dim globalLabel As String
     Dim slotCount As Integer
@@ -7130,16 +7158,38 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
     If strideBytes <= 0 Then strideBytes = 8
 
     ' Dynamic/REDIM arrays use a three-qword descriptor (data, lower, upper).
-    ' Legacy AST-x64 can safely provide DO EACH/live iteration from that
-    ' descriptor; FOR EACH snapshot remains fail-closed until a managed
-    ' runtime snapshot buffer is available.
+    ' FOR captures the descriptor through the runtime. DO reloads its data.
     Dim dynamicBounds As Integer = IIf(info.dynamicBounds <> 0, 1, 0)
     Dim dynamicLowerName As String = ""
     Dim dynamicUpperName As String = ""
     If dynamicBounds <> 0 Then
         If snapshotValues <> 0 Then
-            errText = "x64-codegen: FOR EACH dynamic array snapshot requires the managed iterator ABI; use canonical MIR-x64"
-            Return 0
+            Dim elemType As String = UCase(Trim(info.elementType))
+            Dim bindingType As String
+            If X64TryGetVarType(cg, itemVarName, bindingType) = 0 Then X64FindDeclaredTypeName ps, itemVarName, bindingType
+            Select Case UXBMIRTypeId(elemType)
+            Case UXB_TID_I8, UXB_TID_I16, UXB_TID_I32, UXB_TID_I64, UXB_TID_U8, UXB_TID_U16, UXB_TID_U32, UXB_TID_U64
+                If UXBMIRTypeId(bindingType) <> UXBMIRTypeId(elemType) Then
+                    errText = "x64-codegen: dynamic snapshot requires matching integer binding"
+                    Return 0
+                End If
+            Case Else
+                errText = "x64-codegen: dynamic FOR EACH snapshot requires an integer array or MIR-x64"
+                Return 0
+            End Select
+            iteratorName = X64NextLabel(cg, "array_iterator")
+            X64RegisterVarType cg, iteratorName, "I64"
+            Dim kindLabel As String = X64CreateCStringConstant(cg, "ARRAY:" & elemType & ":" & X64ToStr(strideBytes), "each_kind")
+            Dim policyLabel As String = X64CreateCStringConstant(cg, "SNAPSHOT", "each_policy")
+            X64EmitText cg, "extern __uxb_rt_host_call4"
+            If X64SdaDescriptorToReg(cg, info.nameText, "rdx") = 0 Then Return 0
+            X64EmitText cg, "    lea r8, [rel " & kindLabel & "]"
+            X64EmitText cg, "    lea r9, [rel " & policyLabel & "]"
+            X64EmitEachHostCall cg, "ITER_CREATE"
+            X64EmitStoreVar cg, iteratorName
+            X64EmitLoadVar cg, iteratorName
+            X64EmitText cg, "    test rax, rax"
+            X64EmitText cg, "    jz " & endLabel
         End If
         dynamicLowerName = X64NextLabel(cg, "dynamic_each_lower")
         dynamicUpperName = X64NextLabel(cg, "dynamic_each_upper")
@@ -7174,9 +7224,15 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
     If dynamicBounds <> 0 Then strideBytes = info.elementBytes
     If strideBytes <= 0 Then strideBytes = 8
 
+    Dim recordLayout As Integer = FindTypeLayoutIndex(info.elementType)
+    If X64FindClassDeclNode(ps, info.elementType) >= 0 Then recordLayout = -1
+    If recordLayout >= 0 Then
+        strideBytes = gTypeLayouts(recordLayout).sizeBytes
+        info.elementBytes = strideBytes
+    End If
     Dim snapshotNames(Any) As String
     Dim snapshotCount As Integer = 0
-    If snapshotValues <> 0 Then
+    If snapshotValues <> 0 AndAlso dynamicBounds = 0 Then
         snapshotCount = info.upperBound - info.lowerBound + 1
         If snapshotCount < 0 Then snapshotCount = 0
         If snapshotCount > 0 Then ReDim snapshotNames(snapshotCount - 1)
@@ -7194,7 +7250,9 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
             End If
             X64EmitText cg, "    add rcx, rbx"
             Dim snapFloat As Integer = X64TypeToFloatKind(info.elementType)
-            If snapFloat = UXF_F80 Then
+            If recordLayout >= 0 Then
+                If X64CopyEachRecord(cg, snapName, strideBytes, errText) = 0 Then Return 0
+            ElseIf snapFloat = UXF_F80 Then
                 errText = "x64-codegen: FOR EACH F80 array element requires the x87 conversion path"
                 Return 0
             ElseIf snapFloat = UXF_F32 Then
@@ -7249,7 +7307,13 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
     End If
     X64EmitText cg, "    jg " & endLabel
 
-    If snapshotValues <> 0 Then
+    If iteratorName <> "" Then
+        X64EmitLoadVar cg, iteratorName
+        X64EmitText cg, "    mov rdx, rax"
+        X64EmitEachHostCall cg, "ITER_NEXT"
+        X64TryEmitNarrowRegToType cg, "rax", info.elementType
+        X64EmitStoreVar cg, itemVarName
+    ElseIf snapshotValues <> 0 Then
         Dim snapshotReady As String = X64NextLabel(cg, "foreach_snapshot_ready")
         Dim snapshotSelect As Integer
         For snapshotSelect = 0 To snapshotCount - 1
@@ -7288,7 +7352,9 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
         If X64TryGetVarType(cg, itemVarName, itemTargetType) = 0 Then X64FindDeclaredTypeName ps, itemVarName, itemTargetType
         Dim itemSourceFloat As Integer = X64TypeToFloatKind(info.elementType)
         Dim itemTargetFloat As Integer = X64TypeToFloatKind(itemTargetType)
-        If itemSourceFloat = UXF_F80 Then
+        If recordLayout >= 0 Then
+            If X64CopyEachRecord(cg, itemVarName, strideBytes, errText) = 0 Then Return 0
+        ElseIf itemSourceFloat = UXF_F80 Then
             errText = "x64-codegen: FOR EACH F80 array element requires the x87 conversion path"
             Return 0
         ElseIf itemSourceFloat = UXF_F32 Or itemSourceFloat = UXF_F64 Then
@@ -7448,15 +7514,21 @@ Private Function X64EmitForEachStmt(ByRef ps As ParseState, ByVal nodeIdx As Int
 
     Dim arrInfo As UXBArrayMemoryInfo
     Dim arrDetect As Integer
-    arrDetect = X64TryDetectArrayEachInfo(ps, itemsNode, 0, arrInfo, errText)
+    arrDetect = X64TryDetectArrayEachInfo(ps, itemsNode, 1, arrInfo, errText)
     If arrDetect < 0 Then
         cg.loopDepth -= 1
         Return 0
     End If
     If arrDetect = 1 Then
         Dim arrResult As Integer
-        arrResult = X64EmitArrayEachRuntimeLoop(ps, arrInfo, ps.ast.nodes(nodeIdx).value, ps.ast.nodes(nodeIdx).op, bodyNode, IIf((ps.ast.nodes(nodeIdx).flags And AST_FLAG_EACH_STATIC) = 0, 1, 0), cg, endLabel, errText)
+        Dim eachHandle As String
+        arrResult = X64EmitArrayEachRuntimeLoop(ps, arrInfo, ps.ast.nodes(nodeIdx).value, ps.ast.nodes(nodeIdx).op, bodyNode, IIf((ps.ast.nodes(nodeIdx).flags And AST_FLAG_EACH_STATIC) = 0, 1, 0), cg, endLabel, errText, eachHandle)
         X64EmitLabel cg, endLabel
+        If eachHandle <> "" Then
+            X64EmitLoadVar cg, eachHandle
+            X64EmitText cg, "    mov rdx, rax"
+            X64EmitEachHostCall cg, "ITER_CLOSE"
+        End If
         gX64LoopEndLabels(cg.loopDepth - 1) = ""
         cg.loopDepth -= 1
         Return arrResult
@@ -7604,7 +7676,8 @@ Private Function X64EmitDoEachStmt(ByRef ps As ParseState, ByVal nodeIdx As Inte
     End If
     If arrDetectDo = 1 Then
         Dim arrResultDo As Integer
-        arrResultDo = X64EmitArrayEachRuntimeLoop(ps, arrInfoDo, ps.ast.nodes(nodeIdx).value, ps.ast.nodes(nodeIdx).op, bodyNode, 0, cg, endLabel, errText)
+        Dim eachHandle As String
+        arrResultDo = X64EmitArrayEachRuntimeLoop(ps, arrInfoDo, ps.ast.nodes(nodeIdx).value, ps.ast.nodes(nodeIdx).op, bodyNode, 0, cg, endLabel, errText, eachHandle)
         X64EmitLabel cg, endLabel
         gX64LoopEndLabels(cg.loopDepth - 1) = ""
         cg.loopDepth -= 1
