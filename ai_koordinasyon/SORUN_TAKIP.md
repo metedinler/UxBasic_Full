@@ -12473,3 +12473,17 @@ tests/elf_arrays/negative altında axis_read, axis_write ve axis_cancel hata bek
 tests/elf_arrays/edge_guard.uxb içinde alt sınırı 1 olan iki boyutlu dizinin son elemanına 98 yazmak hemen sonraki guard değişkenini 73'ten 98'e çeviriyordu. Önceki Windows çıktısı AST-x64 için 98 ve 98, MIR-x64 için 73 ve 98 idi. Sabit çok boyutlu dizi sıfır tabanlı düz depoda tutulduğu için normalleştirilmiş indise ilk boyutun alt sınırını yeniden ekleyen adım kaldırıldı.
 
 118 ve 119 doğrulamasında axes, cube ve edge_guard beklenen değerleri verdi. Üç sınır ihlali örneği de hata verdi. AST, MIR, JS, WASM, Wine üzerinde AST-x64 ve MIR-x64 ile Linux ELF64 için toplam 42 kontrol uygulandı. edge_guard çıktısı artık tümünde 73 ve 98.
+
+### KAPSAM-120 — Linux ELF64 skaler STRING (belirtilen kapsam çözüldü)
+
+Atama sonrasında LEN, metin karşılaştırması ve birleştirme komutları ELF64 üretimini durduruyordu. Skaler metinler için +, LEN, PRINT, altı karşılaştırma, BYREF, değer parametreleri ve metin dönüşü destekleniyor. Sabitler salt okunur. Değer parametrelerinin kopyaları bütün giriş yazmaçları saklandıktan sonra alınıyor. Çağıran dönüş değerini devralıyor. Yerel kopyalar ve geçiciler yordam bitiminde bırakılıyor. LEN bayt sayar.
+
+tests/elf_text içindeki sekiz örnek AST, MIR, JS, WASM, Windows AST-x64 ve MIR-x64 (Wine), Linux ELF64 üzerinde aynı beklenen sonuçları verdi. linux/tests/check_text.sh sekiz ELF64 programını ayrıca ASan ve UBSan ile çalıştırır. İçinde sıfır baytı bulunan metinler, STRING dizileri ve metin işlevlerinin tamamı bu çalışma dışında kalır.
+
+### KAPSAM-121 — Windows MIR-x64 metin değer parametresinin ömrü (çözüldü)
+
+alias_text.uxb içinde Change(x, x, x) çağrısında ilk iki argüman aynı metnin adresini, sonuncu eski değerini taşır. Eski MIR-x64 çıktısı A yerine 2 idi. Yordam şimdi kendisine ait değer kopyasını girişte alıyor. Sahibi olmadığı çağıran adresini çıkışta serbest bırakmıyor. stack_text.uxb yığıttan gelen metinleri de denetler.
+
+### KAPSAM-122 — Web hedeflerinde yanlış yerel hizmet tanısı (çözüldü)
+
+suffix içindeki FFI ve Capital içindeki API harfleri JS ve WASM üretimini engelliyordu. MIR denetimi ortak sayısal işlem kimliğine göre çalışıyor. Çağrı hedefi ile bellek erişim modu yalnız ilgili komutun kendi alanından okunuyor. Metin sabitleri ve diğer argümanlar taranmıyor. Gerçek DLL, API ve NATIVE bellek kullanımı için JS ve WAT üretimi beklenen tanıyla reddediliyor. grow_text ve service_names olumlu örneklerdir.
