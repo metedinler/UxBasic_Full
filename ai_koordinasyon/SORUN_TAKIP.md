@@ -13259,3 +13259,12 @@ MIR-x64, JS ve WASM çıktıları beklenen metinlerle eşleşti (18/18).
 HEX(), OCT(1, 2) ve BIN() altı yolda da çıkış kodu 1 ve aynı tanı
 kodu ile reddedildi (18/18). x64 için NASM ve MinGW, web için Node
 ve wat2wasm kullanıldı. Test betiği eksik sonuçları artık reddediyor.
+
+#### R2 matrisi — 18 işlev için altı motor denetimi
+
+tests/r2_numeric_surface/unary.uxb ile ABS, ASC, ATN, CHR, COS, EXP,
+FIX, INT, LCASE, LEN, LOG, LTRIM, RTRIM, SGN, SIN, SQR, TAN ve UCASE
+sınandı. Windows x64 Wine ortamında 6 çalıştırmanın her birinde 18
+satır beklenen metinle eşleşti. Her işlevin boş çağrısı ayrı kaynakla
+altı yolda reddedildi (108/108). LEN bir veya iki argüman, diğerleri
+tek argüman beklediğini bildirdi. Bunlar seçili örneklerdir.

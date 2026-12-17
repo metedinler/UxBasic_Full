@@ -14,7 +14,7 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    positives = ["radix", "radix_signed", "radix_wide"]
+    positives = ["radix", "radix_signed", "radix_wide", "unary"]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -37,14 +37,24 @@ def main():
         "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
         "JS": ["js"], "WASM": ["wat"],
     }
+    negatives = []
     for stem, name in [("negative_text", "HEX"), ("negative_oct", "OCT"), ("negative_bin", "BIN")]:
+        negatives.append((fixture_root / (stem + ".uxb"),
+                          "UXB_RADIX_ARGUMENT_COUNT: " + name + " expects one argument"))
+    for line in (positive / "unary.uxb").read_text(encoding="utf-8").splitlines():
+        name = line.split("(", 1)[0].split()[1]
+        source = out / ("missing_" + name + ".uxb")
+        source.write_text(f"PRINT {name}()\n", encoding="utf-8")
+        count = "1 to 2" if name == "LEN" else "exactly 1"
+        negatives.append((source, f"{name} expects {count} argument(s)"))
+    for source, diagnostic in negatives:
+        stem = source.stem
         for engine, args in commands.items():
             folder = out / stem / engine
             folder.mkdir(parents=True)
-            stage = six.run([compiler, *args, fixture_root / (stem + ".uxb"),
+            stage = six.run([compiler, *args, source,
                              "--out-root", folder], folder, 30)
             (folder / "stage.json").write_text(json.dumps(stage, indent=2), encoding="utf-8")
-            diagnostic = "UXB_RADIX_ARGUMENT_COUNT: " + name + " expects one argument"
             ok = (stage["exitCode"] > 0 and not stage["timedOut"]
                   and diagnostic in stage["stdout"] + stage["stderr"])
             checks.append((stem + "/" + engine, ok))
