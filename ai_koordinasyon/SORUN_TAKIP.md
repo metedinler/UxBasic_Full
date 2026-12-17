@@ -12627,9 +12627,62 @@ arayüz başvuruları nesne kimliğini koruyor. Arayüz çağrısı modülün
 arayüz yuvası ve uygulayıcı sınıf üzerinden çözülüyor. Sınıf değişkenini
 BYREF ile yeniden bağlamak ayrı bir kapsamdır.
 
-### KAPSAM-141 — ELF64 nesne başvurusu taşıyan alanlar (açık)
+### KAPSAM-141 — ELF64 nesne başvurusu taşıyan alanlar (çözüldü)
 
 tests/oop_parity altında delete_child_in_destructor ve delete_field_target
 MIR 7'de MIR_FIELD_STORE işleminde durdu. class_field_nested yordam
 imzasında reddedildi. Nesne alanına atama başvuruyu korumalı. Yıkıcıda
 başka bir nesnenin silinmesi için beklenen sıra 7, 5, 8, 9.
+
+ELF64 nesne alanları artık başvuru kimliğini koruyor. Yordamlar ve
+yöntemler sınıf başvurusu döndürebiliyor. DELETE yalnız hedefi
+boşaltıyor. reference_rebind eski nesnenin değiştirme sırasında
+silinmediğini ve iki başvurudan silmenin yıkıcıyı tekrarlamadığını
+11, 22, 33, 11 çıktısıyla doğruluyor.
+
+### KAPSAM-142 — Statik yöntem ve CALL (çözüldü)
+
+Sekiz static_ örneğinde alıcısı olmayan yöntemler için THIS aranıyordu.
+Statik çağrıda ilk gerçek argüman artık ilk parametreye bağlanıyor.
+call_statement_forms içindeki CALL kullanılmayan sonucu bırakıyor.
+Metin sonucu kullanılmadığında çalışma zamanı kopyası serbest bırakılıyor.
+
+### KAPSAM-143 — Yıkıcıda aynı nesnenin tekrar silinmesi (çözüldü)
+
+delete_reentrant içinde genel sınıf değişkeni yıkıcıdan görülemiyordu.
+Genel değişkenlerde de MIR sınıf ve arayüz kaydı kullanılıyor. Nesnenin
+silinmesi sürerken aynı kimliğe ikinci DELETE etkisiz kalıyor. Sonuç
+3, 13, 9. Başka bir nesnenin yıkıcısını çağırmak geçerli.
+
+### KAPSAM-144 — NONE ve sınıf dizileri (çözüldü)
+
+null_nothing_basic örneğindeki PRINT NONE sıfır yazıyor. Ham başvurunun
+adresini yazdırma yolu açılmadı. neg_delete_array_element tarihsel adına
+rağmen olumlu testtir. Boş elemanın silinmesi çıktı üretmez.
+reference_array dolu ve boş elemanları, silme sonrasında NONE
+karşılaştırmasını ve aynı nesnenin başka bir başvurusunu sınar.
+
+### KAPSAM-145 — MAGIC TOSTRING sonrasında STR (çözüldü)
+
+magic_tostring_bare_call örneğinde ELF64 üretimi duruyor, WASM ise
+metin adresini yazıyordu. Yöntemin döndürdüğü metin STR içinde korunur.
+WASM test kapsamına eklendi. Beklenen çıktı K7.
+
+### KAPSAM-146 — Boş ve silinmiş nesne tanıları (çözüldü)
+
+İlk denemede 13 ELF64 çalışma zamanı hatası genel nesne hatası veriyordu.
+Artık yöntem adını içeren çağrı tanısı ile alan erişimi tanısı ayrılıyor.
+linux/tests/check_oop_errors.py 28 derleme ve 13 çalışma zamanı hatasında
+çıkış kodu ve beklenen tanı metnini denetler. neg_delete_field_alias_read
+örneğinde hata öncesi yıkıcı 5 yazmalıdır. linux/test_elf64.sh ayrıca
+bu çıktıyı kontrol eder.
+
+### KAPSAM-147 — JS ve WASM boş nesne çağrısında yöntem adı (çözüldü)
+
+Daha önce JS veya WASM beklentisi eksik olan 13 örneğe 23 denetim
+eklendi. İlk koşuda 19 denetim geçti. neg_null_receiver_chain ve
+neg_null_receiver_virtual örnekleri her iki motorda da durdu ancak
+tanıda VALUE ve SPEAK adları yoktu. JS çağrıya yöntem adını ekliyor.
+WASM doğrudan ve sanal çağrılarda aynı alıcı denetimini kullanıyor.
+Yöntem adı yalnızca tanı için taşınıyor, sanal çağrı sayısal yuva
+ile seçiliyor. Düzeltmeden sonra 23 denetimin tamamı geçti.
