@@ -268,3 +268,17 @@ REJECTIONS["ref_type"] = ("DIM r AS REF TO", "type expected near EOL")
 REJECTIONS["ref_missing"] = ("DIM r AS REF TO I32 = REF()", "REF expects an array operand")
 REJECTIONS["ref_mismatch"] = ("DIM a(1 TO 3) AS I32\nDIM r AS REF TO I16 = REF(a)\nPRINT r(2)",
                               "assignment requires explicit cast REF TO I32 to REF TO I16")
+SYNTAX["RANDOMIZE"] += ("rng_high",)
+for directive in "DEFBYT DEFDBL DEFEXT DEFINT DEFLNG DEFSNG DEFSTR".split():
+    key = "bad_" + directive
+    SYNTAX[directive] = ("def_defaults", key)
+    REJECTIONS[key] = (directive + " 9", directive + ": invalid range expression")
+SYNTAX["DEFINT"] += ("def_original",)
+SYNTAX["DEFDBL"] += ("def_ranges", "def_override")
+SYNTAX["DEFSTR"] += ("def_override",)
+
+HELPERS = {f"_UXB_VAL{k}_VALUE": 2 for k in
+           "I8 I16 I32 I64 U8 U16 U32 U64 F32 F64".split()}
+HELPERS["_UXB_VAL_STATUS"] = 3
+for helper in HELPERS:
+    SYNTAX[helper] = ("val", "private" + helper)

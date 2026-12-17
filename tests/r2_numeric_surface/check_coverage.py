@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from coverage import ENGINES, write_coverage
+from coverage import ENGINES, read_checks, write_coverage
 
 
 def classify(directory, checks):
@@ -16,7 +16,7 @@ def classify(directory, checks):
 
 
 def check(run):
-    checks = json.loads((run / "results.json").read_text(encoding="utf-8"))["checks"]
+    checks = read_checks(run)
     positives = json.loads((run / "six_engines/results.json").read_text(encoding="utf-8"))["cases"]
     programs = {Path(c["source"]).stem for c in positives}
     engines = {c["engine"] for c in positives}

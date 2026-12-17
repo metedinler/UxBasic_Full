@@ -1,5 +1,6 @@
 """Join this suite's actual results to all 490 R2 rows. No inference from spelling."""
 import csv
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -17,10 +18,22 @@ PROBES = {
 }
 
 
-def write_coverage(directory):
+def read_checks(directory):
     data = json.loads((directory / "results.json").read_text(encoding="utf-8"))
-    checks = {item["name"]: item["passed"] for item in data["checks"]}
-    if len(checks) != len(data["checks"]):
+    internal = directory / "internal_val/results.json"
+    if internal.exists():
+        extra = json.loads(internal.read_text(encoding="utf-8"))
+        digest = hashlib.sha256((directory / "positive/val.uxb").read_bytes()).hexdigest()
+        if extra["compiler"] != data["compiler"] or extra["val_sha256"] != digest:
+            raise ValueError("Compiler or VAL fixture mismatch")
+        data["checks"].extend(extra["checks"])
+    return data["checks"]
+
+
+def write_coverage(directory):
+    items = read_checks(directory)
+    checks = {item["name"]: item["passed"] for item in items}
+    if len(checks) != len(items):
         raise ValueError("Duplicate test result")
     with MATRIX.open(encoding="utf-8-sig") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))

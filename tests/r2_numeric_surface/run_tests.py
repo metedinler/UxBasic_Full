@@ -10,6 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("six", ROOT / "tests/support/run_six_engine_parity.py")
 six = importlib.util.module_from_spec(spec); spec.loader.exec_module(six)
 
+COMMANDS = {
+    "AST": ["run", "-e", "ast"], "MIR": ["run", "-e", "mir"],
+    "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
+    "JS": ["js"], "WASM": ["wat"],
+}
+
 def main():
     if len(sys.argv) != 3 and not (len(sys.argv) == 4 and sys.argv[3] == '--elf64'):
         print("usage: run_tests.py COMPILER OUT [--elf64]", file=sys.stderr); return 2
@@ -23,7 +29,8 @@ def main():
                  "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested",
                  "layout", "records", "rotations", "assertions", "optional", "bigi", "bigi_ops", "bigi_boundary", "bigi_initializer", "bigi_zero",
                  "contracts", "f80", "f128", "brackets", "literal_nested", "literal_dict", "literal_set",
-                 "rational", "rational_sign", "timer", "randomize", "rng_sequence", "rng_reseed", *OPERATORS]
+                 "rational", "rational_sign", "timer", "randomize", "rng_sequence", "rng_reseed", "rng_high",
+                 "def_defaults", "def_ranges", "def_original", "def_override", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -51,11 +58,7 @@ def main():
             return None
         return [(Path(c["source"]).stem + "/" + c["engine"], c["passed"]) for c in cases]
 
-    commands = {
-        "AST": ["run", "-e", "ast"], "MIR": ["run", "-e", "mir"],
-        "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
-        "JS": ["js"], "WASM": ["wat"],
-    }
+    commands = dict(COMMANDS)
     if "ELF64" in engines:
         commands["ELF64"] = ["elf64"]
     negatives = [(fixture_root / "negative_sqrt.uxb", "SQRT kaldirildi; SQR kullanin (TIP-P6)")]

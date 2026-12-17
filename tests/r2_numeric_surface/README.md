@@ -5,6 +5,9 @@ aynı örneklere ELF64 ekler. Her çalıştırmaya yeni bir çıktı dizini veri
 
 ```powershell
 python tests/r2_numeric_surface/run_tests.py bin/uxb.exe build/r2-run
+python tests/r2_numeric_surface/check_internal_val.py bin/uxb.exe build/r2-run
+python tests/r2_numeric_surface/coverage.py build/r2-run
+python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
 
 ```bash
@@ -187,3 +190,14 @@ REF örnekleri için ayrıca tests/r2_ref_views/run_tests.py çalıştırılır.
 RND ve RANDOMIZE örneklerinde sabit tohumlardan üretilen ardışık
 değerler ve yeniden tohumlama denetlenir. TIMER için tests/timer_tanimi
 paketi saat değerini sabitlemeden bağımsız koşulur.
+
+DEF ailesinde basit üst düzey atamalar, açık DIM, birden fazla aralık,
+varsayılanın değiştirilmesi ve geçersiz aralıklar sınanır. rng_high
+örneği, 2^53 ve 2^53+1 tohumlarını ayrı ayrı kullanır.
+
+check_internal_val.py aynı çalıştırmanın val.uxb girdisini kullanır.
+On bir yardımcı çağrının üretilmiş AST ve MIR içinde bulunduğunu denetler.
+Altı motorun her birinde aynı adların kullanıcı kodundan çağrılmasını
+sınar. Kapsam raporu ilgili satırı geçirmek için hem val programının
+başarısını hem de doğrudan çağrının reddini arar. Bu ek denetim ELF64
+için kanıt üretmez.

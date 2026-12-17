@@ -13719,3 +13719,19 @@ Windows x64 derlemesiyle Wine ve Node altında altı motorda 2772/2772
 kontrol geçti. REF ve DATA ek paketlerinin her biri 54/54, TIMER 48/48,
 SQR 6/6 geçti. Her motorda 245 satır örnekle doğrulandı, kaldırılan
 14 satırın ret sonucu doğrulandı. 231 satır henüz eşlenmedi.
+
+### R2 — DEF, RANDOMIZE ve dahili VAL çağrıları
+
+* DEF ailesi için harf dizisinde sayısal işlem kimlikleri tutuluyor.
+  Üst düzeyde ilk basit atamadan önce normal DIM düğümü üretiliyor.
+  AST-x64 yolunda 1.5, 2.5, 3.5 değerlerinin 2, 2, 4 olması giderildi.
+  Dört program 24/24, geçersiz harf aralıkları 42/42 geçti. İç içe
+  bloklar ve yordam kapsamları açık.
+* MIR ve WASM yollarında RANDOMIZE tamsayı tohumları 2^53 sınırında
+  birleşiyordu. MIR tamsayıyı koruyor, WASM iki 32 bit parçayı kullanıyor.
+  Ardışık 9007199254740992 ve 9007199254740993 altı motorda ayrıştı.
+* On bir dahili VAL çağrısı üretilmiş AST ve MIR çıktılarında görüldü.
+  Kullanıcı kodundan çağrı denemeleri 66/66 beklenen hatayı verdi.
+* Windows x64 sayısal IR testi 218 AST ve 762 MIR kaydıyla geçti.
+  Denetim etkin kodda 0 metin tabanlı dağıtım, arşivde 609 eşleşme
+  bildirdi. Bu sayım tüm dil özelliklerinin uygulandığı anlamına gelmez.
