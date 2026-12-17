@@ -13895,3 +13895,12 @@ değişmiş çıktılarla dört olumsuz kanıt denemesi geçti.
 
 Her motorda 321 örnek ve kaldırılan 14 öğenin reddi doğrulandı.
 155 satır henüz eşlenmedi. ELF64 bu çalıştırmanın dışında.
+
+### R2 — beb9c77e, sanal bellek
+
+Windows x64 hedefi bulutta Wine ile, JS ve WASM Node ile sınandı.
+Altı motorda 119 programın 714 çalıştırması ve 2.748 beklenen ret geçti.
+Yeni 20 bellek satırında 36 çalıştırma ve 120 sözdizimi reddi var.
+Her motorda 341 örnek ve kaldırılmış 14 öğenin reddi doğrulandı.
+135 satır eşlenmedi. Hatalı sözdizimi testleri çalışma zamanındaki
+sınır aşımı davranışını doğrulamaz. ELF64 çalıştırılmadı.
