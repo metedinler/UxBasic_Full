@@ -55,6 +55,8 @@ def main():
                         help='Compare exact UTF-8 stdout bytes with suite/cases.json raw_stdout')
     parser.add_argument('--exact-lines', action='store_true',
                         help='Allow CRLF/LF differences only, preserving spaces and blank lines')
+    parser.add_argument('--runtime-errors', type=Path,
+                        help='JSON mapping of negative case stems to required runtime diagnostics')
     parser.add_argument('--only', nargs='*')
     opts = parser.parse_args()
     compiler, suite, out = opts.compiler.resolve(), opts.suite.resolve(), opts.out.resolve()
@@ -80,6 +82,12 @@ def main():
                                   'dllSha256': digest(runtime_dll),
                                   'importLibrarySha256': digest(implib)}
     cross = os.name != 'nt' and runtime_dll is not None
+    errors = {}
+    if opts.runtime_errors:
+        errors = json.loads(opts.runtime_errors.read_text(encoding="utf-8"))
+        report["positiveExecutionOnly"] = False
+        if not errors or any(not isinstance(v, str) or not v.strip() for v in errors.values()):
+            raise ValueError("A runtime failure must have a nonempty diagnostic")
     raw_cases = None
     if opts.raw_cases:
         raw_cases = json.loads((suite / 'cases.json').read_text(encoding='utf-8-sig'))
@@ -88,7 +96,10 @@ def main():
         if opts.only and source.stem not in opts.only:
             continue
         expected_file = suite / 'expected' / (source.stem + '.txt')
-        if opts.raw_cases:
+        runtime_error = errors.get(source.stem)
+        if runtime_error:
+            expected = runtime_error
+        elif opts.raw_cases:
             expected = raw_cases[source.stem]['raw_stdout']
         elif not expected_file.is_file():
             raise RuntimeError(f'Positive oracle missing: {expected_file}')
@@ -177,6 +188,13 @@ def main():
             passed = (all(s['exitCode'] == 0 and not s['timedOut'] for s in stages)
                       and (engine in ('AST', 'MIR') or len(stages) == expected_stages) and matches
                       and (native_runtime is None or native_runtime['matchesConfigured']))
+            if runtime_error:
+                actual = final["stdout"] + final["stderr"]
+                passed = (len(stages) == (1 if engine in ("AST", "MIR") else expected_stages)
+                          and all(s["exitCode"] == 0 and not s["timedOut"] for s in stages[:-1])
+                          and final["exitCode"] > 0 and not final["timedOut"]
+                          and runtime_error in actual
+                          and (native_runtime is None or native_runtime["matchesConfigured"]))
             case = {'source': str(source), 'sourceSha256': digest(source), 'engine': engine,
                     'expected': expected, 'actual': actual, 'passed': passed, 'stages': stages}
             if native_runtime is not None:
@@ -188,7 +206,11 @@ def main():
             if not passed:
                 print(f'  wanted={expected!r} actual={actual[:1800]!r}', flush=True)
     print(f"Total {len(report['cases'])}; PASS {report['passed']}; FAIL {report['failed']}", flush=True)
-    return int(report['failed'] != 0 or not report['cases'])
+    observed = {Path(c["source"]).stem for c in report["cases"]}
+    missing = (set(opts.only or []) | set(errors)) - observed
+    if missing:
+        print("Missing fixtures:", sorted(missing))
+    return int(report['failed'] != 0 or not report['cases'] or bool(missing))
 
 if __name__ == '__main__':
     raise SystemExit(main())

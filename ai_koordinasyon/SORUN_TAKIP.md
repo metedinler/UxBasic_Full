@@ -13315,3 +13315,21 @@ Bu koşu yerel Windows veya görev kitaplıklarının tüm profillerini
 kapsamaz. Full dizininde ELF64 sütunu INCOMPLETE olarak kalır.
 [Linux koşusu](https://github.com/metedinler/uXBasiC-Linux/blob/a87f3da6/docs/analiz/R2_20261217.tsv)
 aynı testlerin ELF64 dahil 1.008/1.008 sonucunu içerir.
+
+#### 17 Aralık 2026 — Ek D.1 DATA, READ ve RESTORE (I32 örnekleri geçti)
+
+Önceki 5/7 sonucunda eksik olan AST-x64 ve ELF64 üreticileri artık ortak
+çalışma zamanını kullanıyor. ELF64 kaynak etiketinin adını MIR operandından
+da alıyor. Etiketsiz RESTORE, MIR-x64 ve WASM üzerinde başa dönüyor.
+17 öğeli DATA örneğinde 15. değer ikinci MIR çağrısının etiketi oluyordu.
+Her devam çağrısı artık etiket için boş bir operand ayırıyor.
+
+tests/r2_data_read_restore/run_tests.py üç doğru programı, iki çalışma
+zamanı hatasını ve dört derleme tanısını ayrı ayrı denetler. Windows x64
+Full derleyicisi Wine altında 54/54, Linux derleyicisi ELF64 dahil 63/63
+geçti. Negatif örneklerde hem hata aşaması hem tanı denetleniyor.
+İşlem dönüş kodları motora göre değişiyor. Örneğin bilinmeyen etikette
+AST 5, MIR 13, üretilen programlar 1 verdi. Hepsinde UXB_DATA_LABEL_UNKNOWN
+görüldü. Diğer veri türleri ve çok hedefli hatalı READ sırasında kısmi
+atama davranışı ayrıca sınanmalı. Bu üç komut R2 matrisinde ayrı satırlar
+olmadığı için 490 öğenin sayacı değişmedi.
