@@ -13647,3 +13647,11 @@ tür dönüştürme 36/36, hata alanları 12/12 ve Unicode 78/78 geçti.
 REQUIRES, ENSURES, OLD, F80 ve F128 için iki yönlü örnekler eklendi.
 490 satırda 236 örnek ve 14 kaldırma denetimi geçti, 240 eşlenmedi.
 Kayıt tablosunda yalnız SQR bulunuyor. SQRT altı motorda reddedildi.
+
+### S-538-L — koleksiyon sabitleri
+
+AST-x64 LIST_LITERAL, DICT_LITERAL ve SET_LITERAL üretimini mevcut
+LISTADD, DICTSET ve SETADD yazma yordamlarına bağladık. İç içe
+çağrılarda koleksiyon tanıtıcısı saklanıyor. Altı motorda boş ve
+iç içe listeler, sözlük, yinelenen küme öğesi, tür belirtilmiş ve
+belirtilmemiş koleksiyon programlarıyla 60/60 yürütme geçti.

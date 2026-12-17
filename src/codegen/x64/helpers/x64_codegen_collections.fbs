@@ -11,6 +11,71 @@ Private Sub X64CollectionMutationResult(ByRef cg As X64CodegenContext, ByVal ser
     X64EmitText cg, "    mov rax, -1"
 End Sub
 
+' Use the same element representation and text ownership for literal
+' elements and explicit LISTADD, LISTSET, DICTSET and SETADD calls.
+Private Function X64CollectionWrite(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByVal frame As Integer, ByVal service As Integer, ByVal indexNode As Integer, ByVal arg As Integer, ByRef errText As String) As Integer
+    Dim symbolName As String, nameText As String
+    Select Case service
+    Case UXB_COLL_LISTADD: symbolName = "__uxb_rt_list_add": nameText = "LISTADD"
+    Case UXB_COLL_LISTSET: symbolName = "__uxb_rt_list_set": nameText = "LISTSET"
+    Case UXB_COLL_DICTSET: symbolName = "__uxb_rt_dict_set": nameText = "DICTSET"
+    Case UXB_COLL_SETADD
+        If X64EmitExprToRax(ps, arg, cg, errText) = 0 Then Return 0
+        If X64ExprIsStringLike(ps, arg, cg) = 0 Then X64EmitCall1 cg, "__uxb_rt_str_i64"
+        X64EmitText cg, "    mov rdx, rax"
+        X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(frame)
+        X64EmitCall0 cg, "__uxb_rt_set_add"
+        X64CollectionMutationResult cg, service, "SETADD"
+        Return 1
+    Case Else
+        errText = "AST-x64: invalid collection write"
+        Return 0
+    End Select
+    Dim firstText As Integer = gX64CallTextCount
+    If indexNode >= 0 Then
+        If service = UXB_COLL_DICTSET AndAlso X64ExprIsStringLike(ps, indexNode, cg) Then
+            Dim keySlot As Integer = X64CreateCallTextSlot(cg, errText)
+            If keySlot = 0 Then Return 0
+            If X64SyncEmitArgument(ps, indexNode, cg, 0, errText, keySlot) = 0 Then Return 0
+        Else
+            If X64EmitExprToRax(ps, indexNode, cg, errText) = 0 Then Return 0
+            If service = UXB_COLL_DICTSET Then X64EmitCall1 cg, "__uxb_rt_str_i64"
+        End If
+        X64EmitText cg, "    mov " & X64FormatRbpRef(frame + 8) & ", rax"
+    End If
+    Dim vt As String
+    If UXBStep3InferExprType(ps, arg, vt, errText) = 0 Then Return 0
+    Dim fk As Integer = X64TypeToFloatKind(vt), valueKind As Integer = 1
+    Dim ownedText As Integer = 0
+    If X64TypeNameIsStringLike(vt) <> 0 Then
+        valueKind = 3
+        ownedText = X64CreateCallTextSlot(cg, errText)
+        If ownedText = 0 Then Return 0
+    ElseIf fk <> 0 Then
+        valueKind = 2
+    End If
+    If X64SyncEmitArgument(ps, arg, cg, fk, errText, ownedText) = 0 Then Return 0
+    If fk <> 0 Then
+        If fk = UXF_F32 Then X64EmitText cg, "    cvtss2sd xmm0, xmm0"
+        X64EmitText cg, "    movq rax, xmm0"
+    End If
+    If indexNode >= 0 Then
+        X64EmitText cg, "    mov r9, rax"
+        X64EmitText cg, "    mov r8d, " & X64ToStr(valueKind)
+        X64EmitText cg, "    mov rdx, " & X64FormatRbpRef(frame + 8)
+    Else
+        X64EmitText cg, "    mov r8, rax"
+        X64EmitText cg, "    mov edx, " & X64ToStr(valueKind)
+    End If
+    X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(frame)
+    X64EmitCall0 cg, symbolName
+    X64CollectionMutationResult cg, service, nameText
+    X64EmitText cg, "    mov " & X64FormatRbpRef(frame + 8) & ", rax"
+    X64ReleaseCallText cg, firstText
+    X64EmitText cg, "    mov rax, " & X64FormatRbpRef(frame + 8)
+    Return 1
+End Function
+
 ' Keep the handle in a frame slot across nested argument calls (Win64).
 Private Function X64CollectionEmitValue(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef cg As X64CodegenContext, ByRef handled As Integer, ByRef errText As String) As Integer
     handled = 0
@@ -18,6 +83,27 @@ Private Function X64CollectionEmitValue(ByRef ps As ParseState, ByVal nodeIdx As
     Dim nameText As String = UCase(Trim(ps.ast.nodes(nodeIdx).value))
     Dim service As Integer = UXBMIRCollectionService(nameText)
     Dim want As Integer, symbolName As String
+    Select Case nameText
+    Case "LIST_LITERAL": service = UXB_COLL_LISTADD: symbolName = "__uxb_rt_list_new"
+    Case "DICT_LITERAL": service = UXB_COLL_DICTSET: symbolName = "__uxb_rt_dict_new"
+    Case "SET_LITERAL": service = UXB_COLL_SETADD: symbolName = "__uxb_rt_set_new"
+    End Select
+    If symbolName <> "" Then
+        handled = 1
+        Dim itemCount As Integer = X64ChildCount(ps, nodeIdx)
+        Dim stride As Integer = IIf(service = UXB_COLL_DICTSET, 2, 1)
+        If itemCount Mod stride <> 0 Then errText = "AST-x64: missing dictionary value": Return 0
+        Dim literalFrame As Integer = X64EnsureLocalSlot(cg, X64NextLabel(cg, "collection_literal"), 2, 8)
+        X64EmitCall0 cg, symbolName
+        X64EmitText cg, "    mov " & X64FormatRbpRef(literalFrame) & ", rax"
+        For itemPos As Integer = 0 To itemCount - 1 Step stride
+            Dim key As Integer = -1
+            If stride = 2 Then key = X64ChildAt(ps, nodeIdx, itemPos)
+            If X64CollectionWrite(ps, cg, literalFrame, service, key, X64ChildAt(ps, nodeIdx, itemPos + stride - 1), errText) = 0 Then Return 0
+        Next
+        X64EmitText cg, "    mov rax, " & X64FormatRbpRef(literalFrame)
+        Return 1
+    End If
     Select Case service
     Case UXB_COLL_LIST_NEW: symbolName = "__uxb_rt_list_new": want = 0
     Case UXB_COLL_DICT_NEW: symbolName = "__uxb_rt_dict_new": want = 0
@@ -34,10 +120,10 @@ Private Function X64CollectionEmitValue(ByRef ps As ParseState, ByVal nodeIdx As
     Case UXB_COLL_SETCLEAR: symbolName = "__uxb_rt_set_clear": want = 1
     Case UXB_COLL_LISTREMOVE: symbolName = "__uxb_rt_list_remove": want = 2
     Case UXB_COLL_SETREMOVE: symbolName = "__uxb_rt_set_remove": want = 2
-    Case UXB_COLL_LISTADD: symbolName = "__uxb_rt_list_add": want = 2
-    Case UXB_COLL_LISTSET: symbolName = "__uxb_rt_list_set": want = 3
-    Case UXB_COLL_DICTSET: symbolName = "__uxb_rt_dict_set": want = 3
-    Case UXB_COLL_SETADD: symbolName = "__uxb_rt_set_add": want = 2
+    Case UXB_COLL_LISTADD: want = 2
+    Case UXB_COLL_LISTSET: want = 3
+    Case UXB_COLL_DICTSET: want = 3
+    Case UXB_COLL_SETADD: want = 2
     Case Else: Return 1
     End Select
     handled = 1
@@ -51,13 +137,13 @@ Private Function X64CollectionEmitValue(ByRef ps As ParseState, ByVal nodeIdx As
     End If
     Dim frame As Integer = X64EnsureLocalSlot(cg, X64NextLabel(cg, "collection_call"), 2, 8)
     X64EmitText cg, "    mov " & X64FormatRbpRef(frame) & ", rax"
-    If want = 2 And service <> UXB_COLL_LISTADD Then
+    If want = 2 And service <> UXB_COLL_LISTADD And service <> UXB_COLL_SETADD Then
         Dim keyNode As Integer = X64ChildAt(ps, nodeIdx, 1)
         If X64EmitExprToRax(ps, keyNode, cg, errText) = 0 Then Return 0
         If service <> UXB_COLL_LISTGET AndAlso service <> UXB_COLL_LISTREMOVE AndAlso X64ExprIsStringLike(ps, keyNode, cg) = 0 Then X64EmitCall1 cg, "__uxb_rt_str_i64"
         X64EmitText cg, "    mov rdx, rax"
         X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(frame)
-        If service = UXB_COLL_LISTREMOVE Or service = UXB_COLL_SETREMOVE Or service = UXB_COLL_SETADD Then
+        If service = UXB_COLL_LISTREMOVE Or service = UXB_COLL_SETREMOVE Then
             X64EmitCall0 cg, symbolName
             X64CollectionMutationResult cg, service, nameText
             Return 1
@@ -79,48 +165,7 @@ Private Function X64CollectionEmitValue(ByRef ps As ParseState, ByVal nodeIdx As
         X64EmitText cg, "    mov rax, " & X64FormatRbpRef(frame + 8)
         Return 1
     End If
-    Dim firstText As Integer = gX64CallTextCount
-    If want = 3 Then
-        Dim indexNode As Integer = X64ChildAt(ps, nodeIdx, 1)
-        If service = UXB_COLL_DICTSET AndAlso X64ExprIsStringLike(ps, indexNode, cg) Then
-            Dim keySlot As Integer = X64CreateCallTextSlot(cg, errText)
-            If keySlot = 0 Then Return 0
-            If X64SyncEmitArgument(ps, indexNode, cg, 0, errText, keySlot) = 0 Then Return 0
-        Else
-            If X64EmitExprToRax(ps, indexNode, cg, errText) = 0 Then Return 0
-            If service = UXB_COLL_DICTSET Then X64EmitCall1 cg, "__uxb_rt_str_i64"
-        End If
-        X64EmitText cg, "    mov " & X64FormatRbpRef(frame + 8) & ", rax"
-    End If
-    Dim arg As Integer = X64ChildAt(ps, nodeIdx, want - 1), vt As String
-    If UXBStep3InferExprType(ps, arg, vt, errText) = 0 Then Return 0
-    Dim fk As Integer = X64TypeToFloatKind(vt), valueKind As Integer = 1
-    Dim ownedText As Integer = 0
-    If X64TypeNameIsStringLike(vt) <> 0 Then
-        valueKind = 3
-        ownedText = X64CreateCallTextSlot(cg, errText)
-        If ownedText = 0 Then Return 0
-    ElseIf fk <> 0 Then
-        valueKind = 2
-    End If
-    If X64SyncEmitArgument(ps, arg, cg, fk, errText, ownedText) = 0 Then Return 0
-    If fk <> 0 Then
-        If fk = UXF_F32 Then X64EmitText cg, "    cvtss2sd xmm0, xmm0"
-        X64EmitText cg, "    movq rax, xmm0"
-    End If
-    If want = 3 Then
-        X64EmitText cg, "    mov r9, rax"
-        X64EmitText cg, "    mov r8d, " & X64ToStr(valueKind)
-        X64EmitText cg, "    mov rdx, " & X64FormatRbpRef(frame + 8)
-    Else
-        X64EmitText cg, "    mov r8, rax"
-        X64EmitText cg, "    mov edx, " & X64ToStr(valueKind)
-    End If
-    X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(frame)
-    X64EmitCall0 cg, symbolName
-    X64CollectionMutationResult cg, service, nameText
-    X64EmitText cg, "    mov " & X64FormatRbpRef(frame + 8) & ", rax"
-    X64ReleaseCallText cg, firstText
-    X64EmitText cg, "    mov rax, " & X64FormatRbpRef(frame + 8)
-    Return 1
+    Dim indexNode As Integer = -1
+    If want = 3 Then indexNode = X64ChildAt(ps, nodeIdx, 1)
+    Return X64CollectionWrite(ps, cg, frame, service, indexNode, X64ChildAt(ps, nodeIdx, want - 1), errText)
 End Function
