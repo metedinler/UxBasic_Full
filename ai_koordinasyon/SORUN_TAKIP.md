@@ -13558,3 +13558,17 @@ denetim geçti (2346/2346). DATA 54/54, Unicode 78/78, dinamik ASCII
 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36 geçti. R2 matrisinde 213
 örnekli ve 10 kaldırma tanılı satır var. 267 satır hâlâ eşlenmedi.
 Linux ve KAPSAM-174 beklemede. S-438 açık.
+
+## S-806 — Hata kaynağındaki yordam adı
+
+RaiseMe yordamından atılan hatada AST-x64 Source için raiseme,
+diğer beş motor RAISEME üretiyordu. AST-x64 hata verisine yazılan
+yordam adı artık büyük harfli. Kısa ve uzun CATCH ile 13 alan
+tests/r2_error_fields üzerinden 12/12 yürütmede doğrulandı. Engine
+beklentisi motor etiketine bağlı. File için son dosya adı denetlendi.
+Bu deney karmaşık ad alanları ve tüm yordam biçimlerini kapsamaz.
+
+Son değişiklik tek x64 üreticisini etkiliyor. Bu derlemede AST-x64
+49/49, altı motorun yakalama paketi 42/42, STATIC 18/18, SQR 6/6,
+TIP-P2 36/36 geçti. Önceki 2346 denetimin tamamı son değişiklikten
+sonra tekrarlanmadı. Kapsam sayıları değişmedi.
