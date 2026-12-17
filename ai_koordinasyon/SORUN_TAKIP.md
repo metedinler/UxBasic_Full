@@ -13749,3 +13749,16 @@ yürütmede ilk üç sayının milyonda bir basamakları eşleşti. Bağımsız
 tamsayı hesabıyla JS ve WASM üreticilerinin her birinde sekiz tohumdan
 16'şar çekilişin 53 biti karşılaştırıldı. Görev başına RNG durumu,
 QuickJS ve doğrudan Windows çalıştırması bu koşuda sınanmadı.
+
+### R2 — konsol, ikili dosya ve kayıt erişimi
+
+WASM, COLOR için UXB_WASM_CALL_TARGET_UNBOUND veriyordu. Konak bağlantısı
+ve 16 renkli terminal çıktısı eklendi. İki konsol programı Windows x64
+derlemesinde Wine ve Node ile 12/12 geçti. WASM konak çağrı sırası ve
+ANSI çıktısı ayrı sınandı.
+
+Açık bulgu. tests/wasm_file_provider içindeki binary_seek ve random_records
+altı motorda çalıştırıldı. JS ve WASM beklenen baytları yazdı. AST ikili
+dosyayı 7 yerine 32 bayt yazdı. MIR ikili dosya hizmetini bağlayamadı ve
+RANDOM dosyasını açamadı. AST-x64 iki örnekte PROGRAM ifadesini reddetti.
+MIR-x64 sırasıyla 7 ve 6 yerine 8 ve 4 bayt yazdı. Metin kanalı 6/6 geçti.

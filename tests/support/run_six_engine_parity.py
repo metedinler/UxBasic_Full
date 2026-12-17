@@ -5,6 +5,7 @@ artifact or stale output is counted as a successful positive-language probe.
 Outputs are kept as evidence; the runner deletes no workspace files.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -111,9 +112,8 @@ def main():
     if opts.raw_cases:
         raw_cases = json.loads((suite / 'cases.json').read_text(encoding='utf-8-sig'))
         report['comparison'] = 'raw_stdout'
-    for source in sorted(suite.glob('*.uxb')):
-        if opts.only and source.stem not in opts.only:
-            continue
+    def execute_source(source):
+        cases = []
         expected_file = suite / 'expected' / (source.stem + '.txt')
         runtime_error = errors.get(source.stem)
         if runtime_error:
@@ -218,12 +218,21 @@ def main():
                     'expected': expected, 'actual': actual, 'passed': passed, 'stages': stages}
             if native_runtime is not None:
                 case['nativeRuntime'] = native_runtime
-            report['cases'].append(case)
-            report['passed' if passed else 'failed'] += 1
+            cases.append(case)
+        return cases
+
+    # Each source owns its output tree. Only the caller updates the ordered report.
+    sources = [s for s in sorted(suite.glob('*.uxb')) if not opts.only or s.stem in opts.only]
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("UXB_PARITY_JOBS", "1"))) as pool:
+        for cases in pool.map(execute_source, sources):
+            for case in cases:
+                report['cases'].append(case)
+                report['passed' if case['passed'] else 'failed'] += 1
+                label = 'PASS' if case['passed'] else 'FAIL'
+                print(f"{label} {Path(case['source']).stem}/{case['engine']}", flush=True)
+                if not case['passed']:
+                    print(f"  wanted={case['expected']!r} actual={case['actual'][:1800]!r}", flush=True)
             (out / 'results.json').write_text(json.dumps(report, ensure_ascii=True, indent=2), encoding='utf8')
-            print(f"{'PASS' if passed else 'FAIL'} {source.stem}/{engine}", flush=True)
-            if not passed:
-                print(f'  wanted={expected!r} actual={actual[:1800]!r}', flush=True)
     print(f"Total {len(report['cases'])}; PASS {report['passed']}; FAIL {report['failed']}", flush=True)
     observed = {Path(c["source"]).stem for c in report["cases"]}
     missing = (set(opts.only or []) | set(errors)) - observed

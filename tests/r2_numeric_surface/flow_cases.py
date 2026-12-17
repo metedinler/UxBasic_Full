@@ -282,3 +282,16 @@ HELPERS = {f"_UXB_VAL{k}_VALUE": 2 for k in
 HELPERS["_UXB_VAL_STATUS"] = 3
 for helper in HELPERS:
     SYNTAX[helper] = ("val", "private" + helper)
+
+for command, code, error in (
+    ("CLS", "CLS 1", "CLS: unexpected arguments"),
+    ("COLOR", "COLOR 4", "COLOR: missing comma"),
+    ("LOCATE", "LOCATE 2", "LOCATE: missing comma"),
+    ("POS", "PRINT POS(1)", "POS expects exactly 0 argument(s)"),
+    ("CSRLIN", "PRINT CSRLIN(1)", "CSRLIN expects exactly 0 argument(s)"),
+):
+    key = "bad_" + command
+    REJECTIONS[key] = (code, error)
+    SYNTAX[command] = ("cursor", key)
+    if command != "COLOR":
+        SYNTAX[command] += ("unicode_cursor",)

@@ -211,3 +211,15 @@ ilk üç sonucunun milyonda bir basamaklarını yazdırır.
 python tests/r2_numeric_surface/check_rng.py --suite build/rng-wide
 python tests/support/run_six_engine_parity.py --compiler bin/uxb.exe --suite build/rng-wide --out build/rng-wide-run --exact-lines --engines AST MIR AST-x64 MIR-x64 JS WASM
 ```
+
+Konsol örnekleri imleç konumunu, renk değiştirirken konumun korunmasını
+ve Unicode metinden sonra sütun hesabını sınar. Aşağıdaki komut üretilen
+WASM dosyasını iki kez çalıştırarak konak çağrılarını ve terminalin
+ANSI dizilerini denetler.
+
+```powershell
+node tests/r2_numeric_surface/check_console.cjs build/r2-run
+```
+
+UXB_PARITY_JOBS ortam değişkeni eşzamanlı çalıştırılan program sayısını
+belirler. Varsayılan 1'dir. Her programın motorları sırayla çalışır.

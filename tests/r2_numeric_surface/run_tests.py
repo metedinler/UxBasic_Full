@@ -30,7 +30,7 @@ def main():
                  "layout", "records", "rotations", "assertions", "optional", "bigi", "bigi_ops", "bigi_boundary", "bigi_initializer", "bigi_zero",
                  "contracts", "f80", "f128", "brackets", "literal_nested", "literal_dict", "literal_set",
                  "rational", "rational_sign", "timer", "randomize", "rng_sequence", "rng_reseed", "rng_high",
-                 "def_defaults", "def_ranges", "def_original", "def_override", *OPERATORS]
+                 "def_defaults", "def_ranges", "def_original", "def_override", "cursor", "unicode_cursor", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
