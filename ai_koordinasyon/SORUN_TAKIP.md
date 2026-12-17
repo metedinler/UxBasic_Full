@@ -13678,3 +13678,21 @@ Kapsam sınıflandırıcı testinde 490 satırın 239'u SAMPLE_PASS,
 14'ü REMOVED_PASS, 237'si UNMAPPED. Yeni satırlar [, ] ve RATIONAL.
 Sözlük ve küme sabitleri DICT ve SET satırlarına ek kanıt sağlıyor.
 KAPSAM-174 ve Linux bu koşuya dahil edilmedi.
+
+### S-538-L / E-018 — sabit tamsayı dizilerinde REF
+
+AST-x64 REF(a) için görünen DIM bildiriminden adres ve sınırları alıyor.
+Okuma, doğrudan yazma ve yerel güncelleme aynı sınır denetimini kullanıyor.
+İlk koşuda yordam içindeki r(1) = 8 işlemi a(1) değerini değiştirmedi.
+Yerel yazmayı da dizi görünümü üzerinden yaptıktan sonra beklenen 8 alındı.
+
+tests/r2_ref_views/run_tests.py ile Wine ve Node üzerinde altı motorda
+24 olumlu yürütme, 6 sınır aşımı ve 24 hatalı kaynak kontrolü geçti.
+I16 ve I32 dizileri, sıfırdan farklı alt sınır, kopyalanmış REF ve
+yordam içi okuma/yazma denendi. Sınır aşımında ortak hata metni
+"out of bounds" fakat çıkış kodları 5/13/1/1/1/1 ve ayrıntılar farklı
+(S-438 açık). Koleksiyon regresyonu 60/60, SQR 6/6 geçti.
+
+Bu ayrı koşu R2 ana tablosuna eklenmedi. Dinamik REDIM, yordam dışına
+taşan referanslar, nesil ve yaşam süresi denetimleri, diğer öğe türleri
+ve tüm profil eşitliği açık. Temsil yalnız bu AST-x64 yoluna aittir.
