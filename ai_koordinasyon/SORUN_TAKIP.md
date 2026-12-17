@@ -13022,3 +13022,26 @@ tablosunun sabit ifade hesaplayıcısıyla çözülür. record_array_signed
 Wine altında Win64 AST ve Win64 MIR, JS ve WASM sonuçları 17 ve 19
 oldu. -3 indisini AST ile MIR reddetti ve ELF64 üretimi de durdu.
 Değişken iç indisli rows(i).samples(k) ve çok boyutlu iç alanlar açık.
+
+### KAPSAM-166 güncellemesi — değişken iç indis, tek boyutlu sayısal alan
+
+rows(i).samples(k) doğrudan okuma ve yazma, += ve son ek ++ işlemleri
+I32 alanlarda AST, MIR, ELF64, Win64 AST ve MIR (Wine), JS ve WASM
+ile doğrulandı. record_array_dynamic, record_array_once ve
+record_array_update örnekleri ortak test listesine alındı. Alt sınırın
+altında yazma (record_array_bounds) ve üst sınırın üstünde okuma
+ayrıca sınandı. İlk ++ denemesi ilk hücreyi değiştirdiğinden okuma ve
+yazma artık aynı hesaplanmış indis değerini kullanıyor.
+
+AST içinde indexedFieldId sıfırsa sabit alan erişimi korunur. Pozitif
+değer yerleşim tablosundaki alanın bir tabanlı numarasıdır. İç indis
+ifadesi firstChild üzerindedir. MIRLowerFieldCell bu ifadeyi bir kez
+indirger. MIR_ARRAY_FIELD_LOAD ve MIR_ARRAY_FIELD_STORE komutlarının
+6 ve 7 operandlı biçimleri korunur. Değişken indis varsa sırasıyla
+indis değeri, alt sınır, hücre sayısı ve bayt adımı eklenir. Sabit
+konum ilk hücreye aittir. Çalışma anında sınır kontrolünden sonra
+(indis - alt sınır) * adım kadar ilerlenir.
+
+Kalan kapsam çok boyutlu iç alanlar, 256 hücre üzerindeki diziler ve
+kayıt elemanlı iç dizilerdir. Bu sonuçlar tüm sayısal taşıyıcıların
+her platformda doğrulandığı anlamına gelmez.
