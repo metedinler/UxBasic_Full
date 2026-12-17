@@ -22,6 +22,13 @@ int UXCLZ_CALL counter_add(uxclz_handle, void* payload, const uxclz_value* args,
     return 1;
 }
 
+int UXCLZ_CALL echo_value(uxclz_handle, void*, const uxclz_value* args,
+                           std::uint32_t argc, uxclz_value* result) {
+    if (argc != 1 || !args || !result) return 0;
+    *result = args[0];
+    return 1;
+}
+
 int UXCLZ_CALL collide(uxclz_handle, void* left_payload,
                        uxclz_handle, void* right_payload,
                        const uxclz_value*, std::uint32_t, uxclz_value* result) {
@@ -60,6 +67,46 @@ int main() {
     assert(uxclz_invoke_args(counter, 1001, args, result) == 1);
     assert(uxclz_result_kind(result) == UXCLZ_VALUE_I64);
     assert(uxclz_result_i64(result) == 42);
+    assert(std::string(uxclz_type_name(counter_type)) == "Counter");
+    assert(std::string(uxclz_type_metadata_json(counter_type)).find("Counter") != std::string::npos);
+    assert(uxclz_object_type(counter) == counter_type);
+    assert(uxclz_object_retain(counter) == 1);
+    assert(uxclz_object_release(counter) == 1);
+    auto* payload = static_cast<Counter*>(uxclz_object_payload(counter));
+    assert(payload && payload->value == 42);
+
+    assert(uxclz_method_register(counter_type, 1002, "Echo", &echo_value) == 1);
+    auto round_trip = [&]() {
+        assert(uxclz_args_count(args) == 1);
+        uxclz_result_clear(result);
+        assert(uxclz_result_kind(result) == UXCLZ_VALUE_NULL);
+        assert(uxclz_invoke_args(counter, 1002, args, result) == 1);
+    };
+    uxclz_args_clear(args);
+    assert(uxclz_args_count(args) == 0);
+    assert(uxclz_args_push_u64(args, UINT64_MAX) == 1);
+    round_trip();
+    assert(uxclz_result_u64(result) == UINT64_MAX);
+    uxclz_args_clear(args);
+    assert(uxclz_args_push_f64(args, -1.25) == 1);
+    round_trip();
+    assert(uxclz_result_f64(result) == -1.25);
+    uxclz_args_clear(args);
+    assert(uxclz_args_push_ptr(args, payload) == 1);
+    round_trip();
+    assert(uxclz_result_ptr(result) == payload);
+    uxclz_args_clear(args);
+    assert(uxclz_args_push_bool(args, 1) == 1);
+    round_trip();
+    assert(uxclz_result_bool(result) == 1);
+    uxclz_args_clear(args);
+    assert(uxclz_args_push_strptr(args, "uXBasic") == 1);
+    round_trip();
+    assert(std::string(uxclz_result_strptr(result)) == "uXBasic");
+    uxclz_args_clear(args);
+    assert(uxclz_args_push_handle(args, counter) == 1);
+    round_trip();
+    assert(uxclz_result_handle(result) == counter);
     uxclz_args_free(args);
     uxclz_result_free(result);
 
@@ -82,6 +129,7 @@ int main() {
     assert(uxclz_object_release(counter) == 1);
     assert(uxclz_object_is_valid(counter) == 0);
     assert(uxclz_object_release(counter) == 0); // stale/double release must fail.
+    assert(*uxclz_last_error() != 0);
     assert(uxclz_reset_registry() == 1);
 
     std::cout << "UXCLZ_SMOKE_PASS value=42\n";

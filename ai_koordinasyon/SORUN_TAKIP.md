@@ -12384,6 +12384,9 @@ Tek F64 parametreli dönüşüm yordamları System V XMM0 üzerinden çağrılı
 
 KAPSAM-099 kaydında adı geçen üç açık örnek dahil tests/typed_task_routines altındaki 16 olumlu program ELF64, AST ve MIR ile eşleşti. AST ve MIR beş olumsuz örneği de beklenen tanıyla reddetti. linux/test_elf64.sh toplam 76 kontrolü hem çalışma dizininde hem paketten geçirdi.
 
+KAPSAM-150 ile uxmath, uxstats ve uxstats2 için 138 imza eklendi.
+uxcollections için 28 imzadan fazlası ve genel DLL desteği açık kalıyor.
+
 ### KAPSAM-103 — Linux ELF64 ile I32[] aktarımı (sabit sınırlar için çözüldü)
 
 S-068 ve S-097 kapsamındaki tek boyutlu I32 dizilerinde çağıran alt sınırı, uzunluğu ve elemanları saklar. Yordam adres alır. Yerel dizi, aynı adlı genel değişkeni gölgeleyen parametre, iç içe aktarım, negatif alt sınır ve yedinci argüman tests/array_params ile tests/elf_arrays altında sınanır. Beş sınır ihlalinde program 1 ile çıkar ve hatayı stderr akışına yazar. linux/test_elf64.sh gerçek ELF dosyalarını çalıştırır.
@@ -12720,3 +12723,23 @@ UXBShortCircuitId, ANDALSO ile && ve ORELSE ile || eşlerini tanır.
 AND, OR ve |> bu sınıfa girmez. tests/loop_modes/short_circuit.uxb
 sağ taraftaki işlevin çağrı sayısını 0, 0, 1, 2, 3, 4 olarak doğrular.
 SLOT açma ve kapama kararları da saklanan op kimliğini kullanır.
+
+### KAPSAM-150 — Linux ELF64 sayısal C imzaları (çözüldü)
+
+uxmath, uxstats ve uxstats2 için C başlıklarından imza tablosu üretiliyor.
+F64 ve tamsayı argümanlarına ayrı System V yazmaçları ayrılıyor.
+tests/elf_numeric içindeki math_native, stats_native ve stats2_native
+örnekleri 42, 40 ve 56 ayrı işlevi içe aktardı. AST, MIR ve Linux ELF64
+çıktıları toplam 195 satırda eşleşti. Hatalı modül, sonuç türü ve imza
+ile yapılan üç çağrıda derleyici çalıştırılabilir üretmedi.
+
+### KAPSAM-151 — Yerel kütüphanelerin işlev kapsamı (kısmi)
+
+uxffi için açık bırakma, çift bırakma ve toplu temizleme sınandı.
+uxclz için kayıttan sonra tür, içerik, başvuru sayısı ve tüm argüman
+türlerinin dönüşleri denetlendi. 21 Linux kütüphanesinde 768 doğrudan
+ctypes çağrı hedefi saptandı. Başarılı BIGFP ve uxclz testlerinin içe
+aktardığı sembollerle birleşim 866/1015 oldu. Bu sayı çalıştırma sayacı
+değildir. linux/check_library_exports.py, C++ adlarını hariç tutarak
+güçlü T sembollerini karşılaştırır. libuxb_runtime.so için bu kapsamda
+18/167 kayıt var. Kalan 149 işlevin ayrı testlerle eşlenmesi gerekiyor.
