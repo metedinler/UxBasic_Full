@@ -36,3 +36,12 @@ TIP-P6 tanısıyla reddedildiğini belirtir. Olumlu işlev sayısına eklenmez.
 İkili işleçlerde sağ operandın eksikliği, işlevlerde eksik ve fazla
 argüman sınanır. ^ bit düzeyinde XOR, ** üs alma işlemidir. Linux
 üzerinde NAN ve INF için önce linux/build_runtime.sh çalıştırın.
+
+S-809 gereği NXOR, EQV, EQA ve işleç IFF satırları da REMOVED_PASS
+olarak izlenir. select.uxb IFF işlevinin iki dalını ve XNOR sonucunu
+doğrular. flow_cases.py her hatalı örneğin beklenen tanısını ve
+kapsadığı satırları belirtir. İşlev ve işleç satırlarının yanı sıra
+flow.uxb için tanımlı satırlar da sonuç dizinine yazılır.
+
+UXB_TEST_JOBS değişkeni olumsuz örneklerin aynı anda kaç ayrı dizinde
+çalışabileceğini belirler. Varsayılan değer 1'dir.

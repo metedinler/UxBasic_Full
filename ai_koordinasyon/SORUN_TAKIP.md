@@ -13333,3 +13333,22 @@ AST 5, MIR 13, üretilen programlar 1 verdi. Hepsinde UXB_DATA_LABEL_UNKNOWN
 görüldü. Diğer veri türleri ve çok hedefli hatalı READ sırasında kısmi
 atama davranışı ayrıca sınanmalı. Bu üç komut R2 matrisinde ayrı satırlar
 olmadığı için 490 öğenin sayacı değişmedi.
+
+#### 17 Aralık 2026 — S-809 ve R2 kontrol akışı (KISMİ)
+
+Kılavuzun 7.2 ve D.8 bölümlerine göre NXOR, EQA, EQV ve işleç konumundaki
+IFF artık UXB_REMOVED_OPERATOR ile reddediliyor. Dört biçim için tanı
+XNOR kullanımını öneriyor. IFF(koşul, doğru, yanlış) işlevi geçerli.
+İşlevin eksik argüman tanısı UXB_IFF_ARGUMENT_COUNT olarak korundu.
+Eski eş adları olumlu kullanan dört örnekte XNOR kullanıldı, beklenen
+çıktılar değiştirilmedi. Eski yazımlar ayrı olumsuz örneklere taşındı.
+
+[Sonuç dizini](../docs/analiz/R2_20261217.tsv) R2 sırasını korur.
+101 satır seçili olumlu ve olumsuz örneklerle sınandı. Kaldırılan beş
+yazımın tanısı ayrıca doğrulandı. 384 satır bu pakete eşlenmedi.
+Örneğin ELSE içeren doğru programın çalışması tek başına ELSE için
+olumsuz örnek kanıtı sayılmadı. Önceki 85 satırlık ölçüm tarihsel kaldı.
+KAPSAM-174 ertelendi. BIGINT yazımı ve diğer Ek D maddeleri açık.
+
+Full PE32+ derleyicisi Wine altında 984/984 geçti. 96 çalıştırma ve
+888 olumsuz girdi denetlendi. DATA paketi ayrıca 54/54 geçti.

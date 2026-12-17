@@ -3,6 +3,7 @@ import csv
 import json
 from pathlib import Path
 import sys
+from flow_cases import FLOW, RETIRED
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +29,10 @@ def write_coverage(directory):
     probes = {name: stem for stem, names in PROBES.items() for name in names.split()}
     operators = {op: stem for stem, tokens in OPERATORS.items() for op in tokens}
     probes.update(operators)
+    flow = {name: "flow_" + case for case, (_, _, names) in FLOW.items() for name in names.split()}
+    probes.update(dict.fromkeys(flow, "flow"))
+    retired = {name: "retired_" + name for name in RETIRED}
+    retired["SQRT"] = "negative_sqrt"
     if probes.keys() - {row["Öğe"] for row in rows}:
         raise ValueError("Unknown R2 item")
     with (directory / "r2.tsv").open("w", encoding="utf-8", newline="") as stream:
@@ -35,16 +40,18 @@ def write_coverage(directory):
         writer.writerow(["R2", "Öğe", "Tür", "Test", *ENGINES])
         for index, row in enumerate(rows, 1):
             name = row["Öğe"]
-            stem = "negative_sqrt" if name == "SQRT" else probes.get(name)
+            stem = retired.get(name, probes.get(name))
             statuses = []
             for engine in ENGINES:
                 status = "UNMAPPED"
-                if name == "SQRT":
-                    rejected = checks.get(f"negative_sqrt/{engine}")
+                if name in retired:
+                    rejected = checks.get(f"{stem}/{engine}")
                     status = "INCOMPLETE" if rejected is None else ("REMOVED_PASS" if rejected else "FAIL")
                 elif stem:
                     keys = [stem, operator_id(name)] if name in operators else [
                         stem, "missing_" + name, "extra_" + name]
+                    if name in flow:
+                        keys = [stem, flow[name]]
                     results = [checks.get(f"{key}/{engine}") for key in keys]
                     status = "FAIL" if False in results else "SAMPLE_PASS" if all(results) else "INCOMPLETE"
                 statuses.append(status)

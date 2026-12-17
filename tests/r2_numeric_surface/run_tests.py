@@ -1,6 +1,9 @@
 """R2 numeric and text builtins across six engines and optional Linux ELF64."""
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import importlib.util, json, sys
+from flow_cases import FLOW, RETIRED
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +18,7 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
-    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", *OPERATORS]
+    positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -67,7 +70,7 @@ def main():
     for tokens in OPERATORS.values():
         for token in tokens:
             source = out / (operator_id(token) + ".uxb")
-            if token in OPERATORS["assign"]:
+            if token in OPERATORS["assign"] or token == "**=":
                 prefix = "DIM x AS I32 = 1\nx "
             elif token in ("NOT", "~", "!"):
                 prefix = "PRINT "
@@ -75,7 +78,20 @@ def main():
                 prefix = "PRINT 7 "
             source.write_text(prefix + token + "\n", encoding="utf-8")
             negatives.append((source, "expression expected near EOL"))
-    for source, diagnostic in negatives:
+    for name, (code, message, _) in FLOW.items():
+        source = out / f"flow_{name}.uxb"
+        source.write_text(code + "\n", encoding="utf-8")
+        negatives.append((source, message))
+    for token in RETIRED:
+        source = out / f"retired_{token}.uxb"
+        source.write_text(f"PRINT 1 {token} 0\n", encoding="utf-8")
+        negatives.append((source, f"UXB_REMOVED_OPERATOR: {token} kaldirildi, XNOR kullanin (S-809)"))
+    source = out / "missing_IFF.uxb"
+    source.write_text("PRINT IFF()\n", encoding="utf-8")
+    negatives.append((source, "UXB_IFF_ARGUMENT_COUNT: IFF requires exactly three arguments"))
+    def run_negative(pair):
+        source, diagnostic = pair
+        results = []
         stem = source.stem
         for engine, args in commands.items():
             folder = out / stem / engine
@@ -93,7 +109,12 @@ def main():
             (folder / "stage.json").write_text(json.dumps(stage, indent=2), encoding="utf-8")
             ok = (stage["exitCode"] > 0 and not stage["timedOut"]
                   and diagnostic in stage["stdout"] + stage["stderr"])
-            checks.append((stem + "/" + engine, ok))
+            results.append((stem + "/" + engine, ok))
+        return results
+
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("UXB_TEST_JOBS", "1"))) as pool:
+        for results in pool.map(run_negative, negatives):
+            checks.extend(results)
     passed = sum(ok for _, ok in checks); failed = len(checks) - passed
     print(f"{len(engines)}-engine numeric checks: {len(checks)} PASS: {passed} FAIL: {failed}")
     (out / "results.json").write_text(json.dumps({"compiler": str(compiler), "passed": passed, "failed": failed,

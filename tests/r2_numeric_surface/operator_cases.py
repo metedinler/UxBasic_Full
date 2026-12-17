@@ -3,6 +3,7 @@ OPERATORS = {
     "arithmetic": "+ - * / \\ MOD % ^ **".split(),
     "bitwise": "& | SHL SHR << >> AND OR XOR NOT ~ ! ANDALSO ORELSE && ||".split(),
     "logic": "NAND NOR XNOR IMP CIMP NIMP NCIMP IDA IDB NOTA NOTB".split(),
+    "power": ["**="],
     "assign": "+= -= *= \\= %= |= &= ^= <<= >>=".split(),
     "comparisons": "< > <= >= = == <> !=".split(),
 }
