@@ -182,3 +182,8 @@ listeleri, `literal_dict` boş ve dolu sözlükleri, `literal_set` yinelenen
 sıfır, tek parametre ve işlem içeren parametreleri sınar. En küçük I64
 değerinin sadeleştirme sınırları tests/compiler_consolidation/rational_normalize.bas
 içinde çalışma zamanı yardımcı işlevi düzeyinde doğrulanır.
+
+REF örnekleri için ayrıca tests/r2_ref_views/run_tests.py çalıştırılır.
+RND ve RANDOMIZE örneklerinde sabit tohumlardan üretilen ardışık
+değerler ve yeniden tohumlama denetlenir. TIMER için tests/timer_tanimi
+paketi saat değerini sabitlemeden bağımsız koşulur.

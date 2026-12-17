@@ -13712,3 +13712,10 @@ bir basamakları bağımsız tam sayı hesabıyla karşılaştırıldı. RND(0),
 RND(-7), RND(1) ve yeniden tohumlama ayrıca sınandı. Kılavuz S-783
 uyarınca parantezsiz RND ve TIMER kullanımları reddediliyor. RND metin
 argümanını artık tür denetiminde reddediyor.
+
+### R2 — REF ve rastgele sayı dizileri (bda6c838)
+
+Windows x64 derlemesiyle Wine ve Node altında altı motorda 2772/2772
+kontrol geçti. REF ve DATA ek paketlerinin her biri 54/54, TIMER 48/48,
+SQR 6/6 geçti. Her motorda 245 satır örnekle doğrulandı, kaldırılan
+14 satırın ret sonucu doğrulandı. 231 satır henüz eşlenmedi.
