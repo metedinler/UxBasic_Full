@@ -100,3 +100,14 @@ python3 tests/support/run_six_engine_parity.py --compiler bin/uxb.exe \
 `bounds.uxb` dinamik I32 dizisinin REDIM sonrası alt sınırını, üst
 sınırını, uzunluğunu ve ilk elemanını kontrol eder. `find.uxb` INSTR
 için iki ve üç argümanlı aramaları ve eşleşme bulunmamasını dener.
+
+D-050 kapsamında `val.uxb` ve `valn.uxb` doğrudan tipli dönüşümleri
+ve `VAL(OF T, ...)` biçimini sınar. Tipsiz VAL ve VALINT satırlarında
+kaldırma tanısı beklenir. Olumlu satırlarda eksik ve fazla argüman ile
+sayısal girdi de sınanır. `VAL(OF T,...)` için hatalı tip ve eksik
+virgül ayrıca sınanır. Tipli işlevler için kayıt tablosunu doğrulamak
+üzere aynı derlemeden alınmış CSV dosyasını kullanın.
+
+```bash
+python3 tests/r2_numeric_surface/check_parse_registry.py builtin.csv
+```

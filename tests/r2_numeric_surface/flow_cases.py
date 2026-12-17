@@ -76,3 +76,27 @@ for fn in ("LBOUND", "UBOUND"):
     REJECTIONS[fn.lower() + "_empty"] = (f"PRINT {fn}()", diagnostic)
     REJECTIONS[fn.lower() + "_extra"] = (f"PRINT {fn}(1,2,3)", diagnostic)
     REJECTIONS[fn.lower() + "_scalar"] = (f"PRINT {fn}(1)", f"{fn} needs an array variable")
+
+# D-050 keeps VAL(OF T, ...) separate from the retired untyped spelling.
+PARSE_RETIRED = {
+    "VAL": ('PRINT VAL("42")', "VAL(text) kaldirildi"),
+    "VALINT": ('PRINT VALINT("42")', "VALINT kaldirildi; VALI32 kullanin"),
+}
+for fn, rejection in PARSE_RETIRED.items():
+    REJECTIONS["removed_" + fn] = rejection
+SYNTAX["VAL(OF T,...)"] = ("val", "val_bad_type", "val_missing_comma")
+REJECTIONS["val_bad_type"] = ('PRINT VAL(OF STRING, "42")', "VAL(OF T, text): T must be")
+REJECTIONS["val_missing_comma"] = ('PRINT VAL(OF I32 "42")', "expected after the type")
+for suffix in ("I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64"):
+    for variant in (("",) if suffix.startswith("F") else ("", "N")):
+        fn = "VAL" + suffix + variant
+        missing, extra = "missing_" + fn, "extra_" + fn
+        SYNTAX[fn] = ("valn" if variant else "val", missing, extra, "numeric_" + fn)
+        message = fn + ": expected (text"
+        REJECTIONS[missing] = (f"PRINT {fn}()", message)
+        REJECTIONS[extra] = (f'PRINT {fn}("42",1,2,3,4)', message)
+        REJECTIONS["numeric_" + fn] = (f"PRINT {fn}(123)", "UXB_PARSE_TEXT_REQUIRED")
+REJECTIONS["val_numeric_var"] = ("DIM v AS I32 = 123\nPRINT VAL(OF I32, v)", "UXB_PARSE_TEXT_REQUIRED")
+REJECTIONS["val_boolean"] = ("PRINT VALI16(TRUE)", "UXB_PARSE_TEXT_REQUIRED")
+SYNTAX["VAL(OF T,...)"] += ("val_numeric_var",)
+SYNTAX["VALI16"] += ("val_boolean",)

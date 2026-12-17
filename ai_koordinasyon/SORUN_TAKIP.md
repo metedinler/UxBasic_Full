@@ -13439,3 +13439,28 @@ dört motor 1. Ek sınamalar SQR 6/6, STATIC 18/18 ve TIP-P2 altı motor
 
 Full yüzey paketi 1308/1308 (144 olumlu ve 1164 olumsuz), DATA paketi
 54/54 geçti. 131 örnekli satır, 5 kaldırma tanısı, 354 eşlenmemiş satır.
+
+#### Full — D-050 tipli VAL çağrıları
+
+`VAL(OF I32, "42")` ile `VALI32("42")` aynı tipli dönüşüm yoluna
+gidiyor. Kaldırılan tipsiz VAL ve VALINT artık CSV çıktısında yer
+almıyor. Tipli 18 işlev kayıtlı. REF ve CPLEN korunuyor. Toplam 118
+işlev kuralı var. Kayıt denetimi önceki CSV'deki iki eski adı yakaladı.
+
+Dönüşümün ilk argümanı sayı veya BOOLEAN olarak çözümlendiğinde
+sembol çözümünden sonra UXB_PARSE_TEXT_REQUIRED üretilir.
+R2 satırlarını sayarken tipsiz VAL ve VALINT kaldırma tanılarına,
+VAL(OF T,...) ayrı olumlu ve olumsuz örneklere bağlandı. TipN örnekleri
+başarılı metin dönüşümü ve argüman denetimleriyle sınırlıdır. Bütün
+taşma, sentinel ve LAX birleşimlerini kapsamaz.
+
+İç VAL çağrısı parser'ın NAN ve INF üretiminde kullanıldığı için
+tip çözümleyicisinde F64 olarak kalır. Kullanıcıya açık CSV listesinden
+çıkarılmıştır. NAN, INF, negatif sonsuz ve SQR ayrı sınandı.
+
+Son Windows x64 derlemesi Wine altında 1680/1680 yüzey denetimi
+(156 olumlu yürütme ve 1524 olumsuz girdi), DATA 54/54, D-056
+dinamik ASCII hatası 6/6, SQR 6/6, STATIC 18/18 ve TIP-P2 36/36
+geçti. R2 dizini 150 seçili olumlu ve olumsuz örnekli satır ile 7
+kaldırma tanısı içeriyor. 333 satır eşlenmedi. Test sayısı tüm
+satırların veya profillerin doğrulandığı anlamına gelmez.
