@@ -1,0 +1,108 @@
+#ifndef UXB_WEB_ADDRESS_FBS
+#define UXB_WEB_ADDRESS_FBS
+
+' Module-relative addresses are offsets into disjoint regions. The storage
+' remains the web global or array, including writes made through its address.
+Type UXBWebAddress
+    symbol As String
+    firstByte As Integer
+    byteCount As Integer
+    arrayFlag As Integer
+    lowIndex As Integer
+    operation As Integer
+    unsignedFlag As Integer
+End Type
+
+Private Function UXBWebRegion(ByRef m As MIRModule, ByRef fn As MIRFunction, ByRef rawSymbol As String, ByRef info As UXBWebAddress) As Integer
+    Dim key As String = UCase(Trim(Trim(rawSymbol), Chr(34)))
+    For g As Integer = 0 To m.globalVarCount - 1
+        If UCase(m.globalVars(g)) <> key Then Continue For
+        Select Case UCase(m.globalVarTypes(g))
+        Case "I32", "TYPE_I32", "U32", "TYPE_U32"
+        Case Else
+            Return 0
+        End Select
+        Dim span As Integer = (&H7FFFFFFF \ (m.globalVarCount + 1)) And -4
+        If span < 4 Then Return 0
+        info.unsignedFlag = (InStr(UCase(m.globalVarTypes(g)), "U32") > 0)
+        info.symbol = key
+        info.firstByte = span * (g + 1)
+        info.byteCount = 4
+        info.arrayFlag = 0
+        For b As Integer = 0 To fn.blockCount - 1
+            For j As Integer = 0 To fn.blocks(b).instructionCount - 1
+                Dim decl As MIRIRInstruction Ptr = @fn.blocks(b).instructions(j)
+                If UXBMIRCanonicalId(*decl) <> UXB_OPID_MIR_LOCAL_DECL Then Continue For
+                If decl->operandCount = 0 OrElse UCase(decl->operands(0)) <> key Then Continue For
+                If decl->operandCount <> 5 OrElse decl->operands(3) <> "4" Then Return 0
+                Dim lo As Integer = ValInt(decl->operands(1)), hi As Integer = ValInt(decl->operands(2))
+                If LTrim(Str(lo)) <> decl->operands(1) OrElse LTrim(Str(hi)) <> decl->operands(2) Then Return 0
+                If hi < lo OrElse hi - lo + 1 > span \ 4 Then Return 0
+                info.arrayFlag = 1
+                info.lowIndex = lo
+                info.byteCount = (hi - lo + 1) * 4
+            Next j
+        Next b
+        If m.globalVarIsArray(g) AndAlso info.arrayFlag = 0 Then Return 0
+        Return 1
+    Next g
+    Return 0
+End Function
+
+' Only an unambiguous VARPTR origin permits a native-mode load/store to
+' be handled in web storage. A zero initializer cannot authorize access.
+Private Function UXBWebAddressOrigin(ByRef m As MIRModule, ByRef fn As MIRFunction, ByRef valueName As String, ByRef info As UXBWebAddress, ByVal depth As Integer, ByVal useBlock As Integer, ByVal useIndex As Integer) As Integer
+    If depth > 16 Then Return 0
+    Dim key As String = UCase(Trim(valueName))
+    ' A later assignment in the same basic block kills earlier bindings.
+    ' Across block boundaries accept only a single non-null source.
+    Dim reaching As Integer = -1
+    For prev As Integer = useIndex - 1 To 0 Step -1
+        Dim op As MIRIRInstruction Ptr = @fn.blocks(useBlock).instructions(prev)
+        If UCase(op->result) = key Then
+            reaching = prev
+            Exit For
+        End If
+    Next prev
+    Dim found As Integer = 0
+    For b As Integer = 0 To fn.blockCount - 1
+        For j As Integer = 0 To fn.blocks(b).instructionCount - 1
+            If reaching >= 0 AndAlso (b <> useBlock OrElse j <> reaching) Then Continue For
+            Dim producer As MIRIRInstruction Ptr = @fn.blocks(b).instructions(j)
+            If UCase(producer->result) <> key OrElse producer->operandCount = 0 Then Continue For
+            Dim status As Integer
+            Select Case UXBMIRCanonicalId(*producer)
+            Case UXB_OPID_MIR_VARPTR
+                status = UXBWebRegion(m, fn, producer->operands(0), info)
+            Case UXB_OPID_MIR_LOAD_CONST
+                If producer->operands(0) = "0" Then Return -1
+                Return 0
+            Case UXB_OPID_MIR_STORE_LOCAL, UXB_OPID_MIR_LOAD_LOCAL, UXB_OPID_MIR_ADD, UXB_OPID_MIR_SUB
+                If UCase(producer->operands(0)) = key Then Return 0
+                status = UXBWebAddressOrigin(m, fn, producer->operands(0), info, depth + 1, b, j)
+            Case Else
+                Return 0
+            End Select
+            If status = 0 Then Return 0
+            If status = -1 Then Continue For
+            If found Then Return 0
+            found = 1
+        Next j
+    Next b
+    Return found
+End Function
+
+Private Function UXBWebResolveAddress(ByRef m As MIRModule, ByRef fn As MIRFunction, ByRef ins As MIRIRInstruction, ByRef info As UXBWebAddress, ByVal useBlock As Integer, ByVal useIndex As Integer) As Integer
+    info.operation = UXBMIRCanonicalId(ins)
+    Select Case info.operation
+    Case UXB_OPID_MIR_VARPTR
+        If ins.operandCount <> 1 OrElse UCase(fn.name) <> "MAIN" Then Return 0
+        Return UXBWebRegion(m, fn, ins.operands(0), info)
+    Case UXB_OPID_MIR_MEMORY_LOAD, UXB_OPID_MIR_MEMORY_STORE
+        If ins.operandCount <> IIf(info.operation = UXB_OPID_MIR_MEMORY_LOAD, 3, 4) Then Return 0
+        If ins.operands(0) <> "NATIVE" OrElse ins.operands(ins.operandCount - 1) <> "4" OrElse UCase(fn.name) <> "MAIN" Then Return 0
+        Return IIf(UXBWebAddressOrigin(m, fn, ins.operands(1), info, 0, useBlock, useIndex) = 1, 1, 0)
+    End Select
+    Return 0
+End Function
+#endif

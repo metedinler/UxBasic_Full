@@ -1,0 +1,1 @@
+Const UXB_WASM_ADDRESS_RANGE As Integer = 1003

@@ -77,6 +77,13 @@ def main():
             (positive / (stem + ".uxb")).write_bytes((check_root / (stem + ".uxb")).read_bytes())
             oracle = oracles[stem]["output"].rstrip("\n") + "\n"
             (positive / "expected" / (stem + ".txt")).write_text(oracle, encoding="utf-8")
+    address = fixture_root.parent / "r2_address"
+    for name in ("identity", "scalar", "element", "direct", "rebind", "unsigned"):
+        stem = "address_" + name
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes((address / (name + ".uxb")).read_bytes())
+        (positive / "expected" / (stem + ".txt")).write_bytes(
+            (address / "expected" / (name + ".txt")).read_bytes())
     handles = fixture_root.parent / "dosya_tutamaci"
     for stem in ("fh_okuma_geri", "fh_tasarim_ornegi", "fh_tip_adi_her_motor", "fh_freefile_siralama"):
         positives.append(stem)

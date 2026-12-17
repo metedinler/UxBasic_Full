@@ -429,3 +429,11 @@ for key, statement in {
 REJECTIONS["void_type"] = ("DIM n AS VOID", "unknown type: VOID")
 SYNTAX["VOID"] = ("void_call", "routines", "void_numeric", "void_condition",
                   "void_output", "void_argument", "void_assignment", "void_type")
+
+for form, expression in (("at_literal", "@4"), ("at_nested", "@@x"),
+                         ("varptr_text", 'VARPTR("x")'), ("varptr_sum", "VARPTR(1 + 2)")):
+    REJECTIONS[form] = ("DIM x AS I32\nDIM p AS PTR\np = " + expression,
+                        "VARPTR expects an identifier or an array element argument")
+SYNTAX["@"] = ("address_scalar", "address_identity", "address_element", "address_direct", "address_rebind", "address_unsigned",
+               "at_literal", "at_nested")
+SYNTAX["VARPTR"] = ("address_direct", "address_identity", "address_rebind", "address_unsigned", "varptr_text", "varptr_sum")

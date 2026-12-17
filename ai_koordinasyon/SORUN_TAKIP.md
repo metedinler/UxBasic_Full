@@ -14007,3 +14007,18 @@ VARPTR çağrısının karşılığını bulamıyor. WASM aynı çağrı için
 `UXB_WASM_CALL_TARGET_UNBOUND` veriyor. İki bellek programı her iki
 profilde de NATIVE kısıtına takılıyor. R2 matrisindeki @ ve VARPTR
 satırları açık tutuldu.
+
+### S-330 ve S-081 — Web adres erişimi
+
+Önceki altı açık yürütme düzeldi. JS ve WASM, MAIN içinde VARPTR ve @
+için MIR kaynağını izliyor. Dört baytlık I32/U32 erişiminde modül
+değişkenine veya sabit sınırlı tek boyutlu dizinin asıl elemanına
+okuma ve yazma yapılıyor. Aynı blokta yeniden atama en son bağlamayı
+kullanıyor. Bloklar arasında tek bir açık kaynak aranıyor.
+
+Altı program altı motorda 36/36 geçti. JS ve WASM için 12 sınır ve
+hizalama reddi gerçek çalışma anında, dört ham adres reddi derleme
+aşamasında doğrulandı. S-061 paketindeki 24 sanal ve dört yerel
+yürütme ile üç beklenen ret de geçti. Yerel rutin değişkenleri, farklı
+genişlikler, birden çok kaynağın birleştiği dallar ve ham işlem belleği
+bu örneklerle doğrulanmadı.

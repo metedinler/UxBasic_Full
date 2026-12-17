@@ -20,3 +20,21 @@ sırayla X, X, Y, X üzerinde dört MIR_VARPTR komutu gerekir. Kontrol
 betiği sayı, toplam, iç içe adres alma ve metin sabiti için de altı
 motorda ortak ret tanısını arar. IR kanıtı, çalıştırma sonucu yerine
 geçmez.
+
+## JS ve WASM
+
+`MAIN` içinde kaynağı izlenebilen I32 ve U32 modül değişkenleri ile
+sabit sınırlı tek boyutlu diziler için dört baytlık okuma ve yazma
+desteklenir. Adresler modüle göredir. Bellek işlemleri asıl değişkene
+veya diziye erişir. `direct` her iki yönde değişiklik görünürlüğünü,
+`rebind` aynı blokta işaretçinin başka bir değişkene bağlanmasını ve
+`unsigned` eksi birin işaretsiz dört bayt olarak okunmasını sınar.
+
+```powershell
+python tests/r2_address/check_web_bounds.py bin/uxb.exe build/address-bounds
+```
+
+Sınırdan önceki ve sonraki adresler ile hizasız adresler için gerçek
+Node yürütmesinde `UXB_ADDRESS_RANGE` gerekir. Ham sayısal adres
+kullanıldığında derleyici hedefe özgü NATIVE reddi vermelidir. Bu
+denetimler yalnızca JS ve WASM için geçerlidir.
