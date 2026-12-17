@@ -337,3 +337,12 @@ for suffix in HEADER_SUFFIXES:
     SYNTAX["." + suffix.upper()] = ("plain_" + suffix, "raw_" + suffix, "reject_entry_" + suffix)
 SYNTAX["INCLUDE"] = ("plain_uxb", "plain_bas", "plain_uxbh", "plain_upper_uxbh",
                      "plain_uxh", "plain_bi", "plain_inc", "reject_include_plain_txt")
+
+# Each job executes an actual source via a response file and emits four artifacts.
+SYNTAX[".BAS"] = ("sample_bas", "plain_bas", "reject_bad.bas")
+SYNTAX[".UXB"] = ("sample_uxb", "plain_uxb", "reject_bad.uxb")
+for extension, rejected in (
+    (".UXCLI", "missing.uxcli"), (".JSON", "tokens.json"), (".TXT", "pre.txt"),
+    (".AST.JSON", "sample.ast.json"), (".MIR.JSON", "sample.mir.json"),
+):
+    SYNTAX[extension] = ("sample_bas", "sample_uxb", "reject_" + rejected)

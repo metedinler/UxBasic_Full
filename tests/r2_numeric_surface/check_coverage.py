@@ -1,11 +1,12 @@
 """Verify the R2 report cannot pass a row with missing or failed evidence."""
 import csv
 import json
+import shutil
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from coverage import ENGINES, read_checks, write_coverage
+from coverage import ENGINES, export_checks, read_checks, write_coverage
 
 
 def classify(directory, checks):
@@ -13,6 +14,37 @@ def classify(directory, checks):
     write_coverage(directory)
     with (directory / "r2.tsv").open(encoding="utf-8") as report:
         return list(csv.DictReader(report, delimiter="\t"))
+
+
+def check_export_integrity(run):
+    """A removed or edited artifact must invalidate its evidence without changing the run."""
+    base = run / "exports"
+    main = json.loads((run / "six_engines/results.json").read_text(encoding="utf-8"))
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        paths = json.loads((base / "hashes.json").read_text(encoding="utf-8"))
+        for name in ["hashes.json", "diagnostics.json", "six_engines/results.json", *paths]:
+            path = Path(name)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError("Unexpected export path")
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(base / path, root / path)
+        list(export_checks(root, main))
+        for key in ("six_engines/sample_bas/AST/sample.ast.json", "six_engines/sample_uxb/WASM/pre.txt"):
+            target = root / key
+            for content in (None, b"bad export"):
+                if content is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(content)
+                try:
+                    list(export_checks(root, main))
+                except ValueError as error:
+                    if key not in str(error):
+                        raise
+                else:
+                    raise ValueError(f"Invalid artifact accepted: {key}")
+            shutil.copyfile(base / key, target)
 
 
 def check(run):
@@ -24,6 +56,10 @@ def check(run):
     headers = run / "filetypes/six_engines/results.json"
     if headers.exists():
         positives.extend(json.loads(headers.read_text(encoding="utf-8"))["cases"])
+    exports = run / "exports/six_engines/results.json"
+    if exports.exists():
+        check_export_integrity(run)
+        positives.extend(json.loads(exports.read_text(encoding="utf-8"))["cases"])
     programs = {Path(c["source"]).stem for c in positives}
     engines = {c["engine"] for c in positives}
     if not programs or not set(ENGINES[:6]) <= engines:

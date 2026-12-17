@@ -66,7 +66,37 @@ def read_checks(directory):
             stem, _, engine = item["name"].rpartition("_")
             if engine in ENGINES and stem.startswith(("reject_entry_", "reject_include_")):
                 data["checks"].append({"name": stem + "/" + engine, "passed": item["passed"]})
+    exports = directory / "exports"
+    if exports.exists():
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        data["checks"].extend(export_checks(exports, main))
     return data["checks"]
+
+
+def export_checks(exports, main):
+    def read(filename):
+        return json.loads((exports / filename).read_text(encoding="utf-8"))
+
+    parity = read("six_engines/results.json")
+    for key in ("compiler", "compilerSha256", "nativeRuntime"):
+        if parity[key] != main[key]:
+            raise ValueError(f"Response job {key} mismatch")
+    hashes = read("hashes.json")
+    for case in parity["cases"]:
+        source = Path(case["source"])
+        engine = case["engine"]
+        if engine not in ENGINES or source.name not in ("sample_bas.bas", "sample_uxb.uxb"):
+            raise ValueError("Unexpected export fixture")
+        for name in (source.name, "compile.uxcli", "tokens.json", "pre.txt", "sample.ast.json", "sample.mir.json"):
+            key = f"six_engines/{source.stem}/{engine}/{name}"
+            path = exports / key
+            if not path.is_file() or hashes.get(key) != hashlib.sha256(path.read_bytes()).hexdigest():
+                raise ValueError(f"Missing or modified export: {key}")
+            if name == source.name and hashes[key] != case["sourceSha256"]:
+                raise ValueError(f"Unexpected source copy: {key}")
+        yield {"name": source.stem + "/" + engine, "passed": case["passed"]}
+    for item in read("diagnostics.json"):
+        yield {"name": "reject_" + item["name"] + "/" + item["engine"], "passed": item["passed"]}
 
 
 def write_coverage(directory):

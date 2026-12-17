@@ -66,6 +66,8 @@ def main():
                         help='Allow CRLF/LF differences only, preserving spaces and blank lines')
     parser.add_argument('--runtime-errors', type=Path,
                         help='JSON mapping of negative case stems to required runtime diagnostics')
+    parser.add_argument('--response-artifacts', action='store_true',
+                        help='Run isolated .bas and .uxb fixtures via .uxcli and export frontend and MIR files')
     parser.add_argument('--only', nargs='*')
     opts = parser.parse_args()
     compiler, suite, out = opts.compiler.resolve(), opts.suite.resolve(), opts.out.resolve()
@@ -112,6 +114,20 @@ def main():
     if opts.raw_cases:
         raw_cases = json.loads((suite / 'cases.json').read_text(encoding='utf-8-sig'))
         report['comparison'] = 'raw_stdout'
+    def compile_stage(argv, source, folder):
+        if opts.response_artifacts:
+            # Keep absolute output paths on the command line so cross-platform
+            # compiler wrappers can convert them for the Windows process.
+            shutil.copyfile(source, folder / source.name)
+            index = argv.index(source)
+            response = folder / "compile.uxcli"
+            text = ' '.join(argv[1:index]) + f' "{source.name}"'
+            text += ' --tokens-json-out tokens.json --preprocessed-out pre.txt'
+            text += ' --ast-json-out sample.ast.json --mir-json-out sample.mir.json'
+            response.write_text(text + '\n', encoding='utf-8')
+            argv = [compiler, '@' + response.name, *argv[index + 1:]]
+        return run(argv, folder, opts.timeout)
+
     def execute_source(source):
         cases = []
         expected_file = suite / 'expected' / (source.stem + '.txt')
@@ -137,7 +153,7 @@ def main():
                 capture = folder / 'program_stdout.txt'
                 common += ['--interpreter-backend', engine, '--console-mode', 'CAPTURE',
                            '--program-output-out', capture]
-                stages.append(run(common, folder, opts.timeout))
+                stages.append(compile_stage(common, source, folder))
             else:
                 if engine == 'ELF64':
                     artifact = folder / 'program'
@@ -165,7 +181,7 @@ def main():
                              '--wat-out', folder / 'program.wat', '--wasm-out', artifact,
                              f'--wat2wasm={w2w}']
                     execute = [node, folder / 'run_wasm.js']
-                stages.append(run(build, folder, opts.timeout))
+                stages.append(compile_stage(build, source, folder))
                 if cross and engine in ('MIR-x64', 'AST-x64'):
                     for command in (
                         [os.environ.get('NASM', 'nasm'), '-f', 'win64', 'program.asm', '-o', 'program.obj'],
@@ -222,7 +238,11 @@ def main():
         return cases
 
     # Each source owns its output tree. Only the caller updates the ordered report.
-    sources = [s for s in sorted(suite.glob('*.uxb')) if not opts.only or s.stem in opts.only]
+    patterns = ('*.uxb', '*.bas') if opts.response_artifacts else ('*.uxb',)
+    sources = [s for pattern in patterns for s in sorted(suite.glob(pattern))
+               if not opts.only or s.stem in opts.only]
+    if len({s.stem for s in sources}) != len(sources):
+        raise ValueError('Source stems must be unique across extensions')
     with ThreadPoolExecutor(max_workers=int(os.environ.get("UXB_PARITY_JOBS", "1"))) as pool:
         for cases in pool.map(execute_source, sources):
             for case in cases:

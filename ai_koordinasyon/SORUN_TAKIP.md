@@ -13868,3 +13868,21 @@ Ek sonuçlar WSTRING 25/25, DATA 54/54, dahili VAL 66/66, SQR sözcük
 ve çağrı 24/24, SQR yürütme 6/6. Her motorda 314 satır örnekle,
 kaldırılan 14 satır beklenen retle doğrulandı. 162 satır açık.
 ELF64 ve doğrudan Windows oturumu bu koşuya dahil değil.
+
+### R2 — kaynak, yanıt dosyası ve derleyici çıktıları
+
+3cb2211f derlemesinin önceki ana paketine aynı Windows x64 derleyicisi
+ve çalışma zamanıyla ek kanıt bağlandı. Wine ve Node üzerinde altı
+motorda .bas ve .uxb dosyaları .uxcli aracılığıyla çalıştırıldı. 12/12
+yürütmede 42 ve 73 değerleri program çıktısı, ön işlenmiş metin,
+belirteç JSON, AST ve MIR içinde doğrulandı. Hatalı program, eksik yanıt
+dosyası ve çıktıların kaynak olarak kullanılması için 42/42 ret geçti.
+SQR yürütmesi güncel koşucuyla tekrar 6/6 geçti.
+
+.BAS, .UXB, .UXCLI, .JSON, .AST.JSON, .MIR.JSON ve .TXT için dosya
+rolleri sınandı. JSON yazıcısının farklı dosya son eklerini kabul ettiği
+gözlendi. Bu test çıktı adının son ekini zorunlu kılmaz. Eksik veya
+değişmiş çıktılarla dört olumsuz kanıt denemesi geçti.
+
+Her motorda 321 örnek ve kaldırılan 14 öğenin reddi doğrulandı.
+155 satır henüz eşlenmedi. ELF64 bu çalıştırmanın dışında.

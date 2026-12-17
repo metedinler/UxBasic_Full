@@ -8,6 +8,7 @@ python tests/r2_numeric_surface/run_tests.py bin/uxb.exe build/r2-run
 python tests/r2_numeric_surface/check_internal_val.py bin/uxb.exe build/r2-run
 python tests/r2_wstring_each/run_tests.py bin/uxb.exe build/r2-run/wstring
 python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin --out build/r2-run/filetypes
+python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
@@ -264,3 +265,10 @@ okunur. Ayrıca desteklenmeyen TXT dosyası reddedilmelidir. Başlık
 satırları için hem INCLUDE hem %%INCLUDE programları 42 yazmalı ve
 başlık doğrudan program olarak çalıştırıldığında beklenen hata alınmalıdır.
 Rapor, doğrudan başlatmayı ve dosya eklemeyi farklı işlemler olarak sınar.
+
+Yanıt dosyası denetiminde her motor .bas ve .uxb kaynaklarını ayrı
+.uxcli dosyalarıyla çalıştırır. Beklenen iki farklı sayı, ön işlenmiş
+metin, belirteç listesi, AST ve MIR içindeki PRINT girdisiyle eşleşmelidir.
+Hatalı kaynaklar, eksik yanıt dosyası ve üretilen çıktıların doğrudan
+kaynak olarak açılması ayrıca sınanır. Kapsam denetimi exports içindeki
+72 dosyanın özetini doğrular. Bozulma denemeleri geçici kopyalarda yapılır.
