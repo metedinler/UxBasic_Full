@@ -213,4 +213,15 @@ If UXBRoundModeId("ROUND") <> UXB_ROUND_EVEN Then End 104
 If UXBRoundModeId("ROUND_USER") <> UXB_ROUND_UNKNOWN Then End 105
 If UXBRoundModeId("ROUND_EVEN", 1) <> UXB_ROUND_UNKNOWN Then End 106
 If UXBRoundModeId("CEIL") <> UXB_ROUND_UNKNOWN Then End 107
+If UXBLoopHasPreTest(UXB_OPID_DO) OrElse UXBLoopHasPostTest(UXB_OPID_DO) Then End 90
+For modeKey As Integer = UXB_OP_LEGACY_LOOP_UNTIL To UXB_OP_LEGACY_DO_WHILE
+    If UXBLoopHasPreTest(modeKey) = UXBLoopHasPostTest(modeKey) Then End 91
+Next
+If UXBLoopHasPreTest(UXB_OP_LEGACY_WHILE_WEND) = 0 Then End 92
+If UXBShortCircuitId(UXB_OPID_SYMBOL_2626) <> UXB_OPID_ANDALSO Then End 93
+If UXBShortCircuitId(UXB_OPID_SYMBOL_7C7C) <> UXB_OPID_ORELSE Then End 94
+If UXBShortCircuitId(UXB_OPID_AND) <> UXB_OPID_INVALID Then End 95
+If UXBShortCircuitId(UXB_OPID_OR) <> UXB_OPID_INVALID Then End 96
+If UXBShortCircuitId(UXB_OP_LEGACY_SYMBOL_7C3E) <> UXB_OPID_INVALID Then End 97
+
 Print "PASS numeric IR"

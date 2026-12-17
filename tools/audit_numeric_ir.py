@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSIONS = {'.bas', '.fbs', '.bi', '.uxbh', '.uxmh', '.uxb', '.js', '.c', '.h', '.cpp', '.py', '.ps1', '.sh'}
 # Match decisions, excluding assignments in the body of a one-line If.
-TAG = r'(?:[A-Z0-9_]+_(?:STMT|EXPR|DECL)|(?:GENERIC|TYPE)_(?:PARAM|ARG)|MIR_[A-Z0-9_]+)'
+TAG = r'(?:[A-Z0-9_]+_(?:STMT|EXPR|DECL)|(?:GENERIC|TYPE)_(?:PARAM|ARG)|MIR_[A-Z0-9_]+|WHILE_WEND|(?:DO|LOOP)_(?:WHILE|UNTIL)|ANDALSO|ORELSE|&&|\|\|)'
 CASE = re.compile(r'^case\s+(?:"[^"]+"\s*,\s*)*"' + TAG + '"', re.I)
 COMPARE = re.compile(r'(?:<>|=)\s*"(' + TAG + ')"', re.I)
 BRANCH = re.compile(r'^(?:if|elseif|while|do while|return)\s+', re.I)
@@ -37,7 +37,7 @@ LEGACY_KIND = re.compile(
 # Recovering an ID via an AST or MIR spelling property adds a lookup to every visit.
 RELOOKUP = re.compile(
     r'\bUXB(?:AstExactKind|ExactOpcode)Id\(\s*(?:(?:UCase|Trim|X64Upper|SemTnUp)\(\s*)*'
-    r'[\w.]+(?:\([\w.()]+\))?\.(?:kind|op|opcode)\s*\)', re.I)
+    r'[\w.]+(?:\([\w.()]+\))?(?:\.|->)(?:kind|op|opcode)\s*\)', re.I)
 
 
 def inspect(name, text):
@@ -83,6 +83,11 @@ def inspect(name, text):
             # metadata consumes text and the round-trip test asserts its output.
             if name.endswith('/mir_instruction_record.fbs') and ': sourceTag = UXB_SOURCE_' in line:
                 category = 'metadata'
+            elif name.endswith('/parser_expr.fbs') and re.fullmatch(
+                    r'If tk\.(?:tokKind = TOK_OPERATOR|kind = "OP") And tk\.lexeme = "(?:&&|\|\|)"', branch, re.I):
+                category = 'source-token'
+            elif name == 'src/surface/uxb_surface_registry.fbs' and line.startswith('Case "AND", "ANDALSO", "ORELSE",'):
+                category = 'source-keyword'
             elif name == 'tests/compiler_consolidation/numeric_ir.bas' and ('canonical.opcode <>' in line or 'a.op <>' in line):
                 category = 'roundtrip'
             yield category, f'{name}:{start}: {branch[:180]}'

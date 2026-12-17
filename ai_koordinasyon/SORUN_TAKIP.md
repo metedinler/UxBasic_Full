@@ -12298,6 +12298,18 @@ Kısmi düzeltme ile aynı hassasiyet ve değerdeki değişmez sonuçlar paylaş
 
 Linux üzerinde 100 bin BIGI adımında tepe RSS, derleme dahil AST için 64900 KiB'den 37108 KiB'ye ve MIR için 78356 KiB'den 50444 KiB'ye indi. 10 bin ve 100 bin adımlık BIGF ve BIGD testlerinde de saklanan 101 ve son değerler doğrulandı. tests/compiler_consolidation/big_handles.bas 1024 tutamaç için çift başvuru, sınır ve kapanış testini içerir. tests/big_lifetime/nested.uxb dört yürütme yolunda geçti. Dizi, yardımcı yordam ve eşzamanlı çalışma için genel çözüm halen açık.
 
+Dördüncü kısmi düzeltme ile skaler DO ve WHILE döngülerinde AST ve
+AST-x64 temizleme noktaları eklendi. MIR-x64 güvenli komut listesine
+UNTIL için gerekli JNZ eklendi. Dizi içeren array_guard örneği hâlâ
+skaler temizleme çağrısı üretmemelidir. Linux deposunda
+`python3 linux/test_big_lifetime.py AST 100000 --loop loop_until`
+komutu ile BIGI tepe belleği ölçülür. Üç ayrı süreçte ortanca değer
+AST için 65416 KiB'den 37680 KiB'ye indi, MIR için 51036 KiB'den
+52036 KiB'ye çıktı. Ölçüme derleme dahildir. İki motorda da 101 ve
+100001 korundu. BIGI, BIGF ve BIGD ile beş döngü biçiminin her biri
+10 bin adımda iki motorda sınandı. Dizi, yordam ve eşzamanlı çalışma
+için genel yaşam süresi takibi hâlâ açık.
+
 ### KAPSAM-089 — Linux ELF64 yığın argümanları (çözüldü)
 
 System V AMD64 çağrılarında ilk altı işaretli tamsayı veya BYREF adresi yazmaçlarla, 7–15 arasındakiler yığınla aktarılıyor. Çağıran yordam hizalama alanını da geri alıyor. tests/elf_stack ile 7, 8, 9 ve 15 argüman, aynı adrese birden fazla başvuru, iç içe aktarım ve özyineleme sınandı. AST ve MIR için 10/10, Linux ELF64 paketi için iki yönlü GCC testi dahil 37/37 geçti.
@@ -12686,3 +12698,25 @@ tanıda VALUE ve SPEAK adları yoktu. JS çağrıya yöntem adını ekliyor.
 WASM doğrudan ve sanal çağrılarda aynı alıcı denetimini kullanıyor.
 Yöntem adı yalnızca tanı için taşınıyor, sanal çağrı sayısal yuva
 ile seçiliyor. Düzeltmeden sonra 23 denetimin tamamı geçti.
+
+### KAPSAM-148 — Döngü kararlarının sayısallaştırılması (çözüldü)
+
+DO WHILE, DO UNTIL, LOOP WHILE ve LOOP UNTIL için mevcut sözlüğün
+sonuna -84…-87 kimlikleri eklendi. WHILE WEND eski -76 kimliğini
+koruyor. AST yorumlayıcısı, MIR dönüşümü ve Windows AST-x64 kod üretimi
+koşulun gövdeden önce mi sonra mı sınanacağını aynı işlevlerle seçiyor.
+tests/loop_modes/entry.uxb ilk koşul yanlışken gövdenin atlandığını,
+son koşullu biçimlerde gövdenin en az bir kez çalıştığını doğrular.
+
+### KAPSAM-149 — Kısa devre ve dolaylı alan erişimi (çözüldü)
+
+AST ve MIR işlemlerinde işaretçi üzerinden erişilen kind, op ve opcode
+alanlarını tekrar metinden çözümleyen kararlar sayısal kimlik kullanıyor.
+Bu erişimler tools/audit_numeric_ir.py taramasına eklendi. Kaynak
+belirteçleri ile anahtar sözcük kayıtları ayrıca raporlanır. Tarama
+tanımlı kalıpları sınar ve tüm olası karşılaştırmaların kanıtı değildir.
+
+UXBShortCircuitId, ANDALSO ile && ve ORELSE ile || eşlerini tanır.
+AND, OR ve |> bu sınıfa girmez. tests/loop_modes/short_circuit.uxb
+sağ taraftaki işlevin çağrı sayısını 0, 0, 1, 2, 3, 4 olarak doğrular.
+SLOT açma ve kapama kararları da saklanan op kimliğini kullanır.
