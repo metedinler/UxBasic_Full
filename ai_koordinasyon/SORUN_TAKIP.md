@@ -6742,13 +6742,23 @@ Kütüphane tipi görev sınırından geçemez: `THREAD … AS RATIONAL` ve `DIM
 **Düzeltme:** yok. Kabul ölçütü: kayıttaki program AST, MIR, x64 ve JS'te (WASM destekliyorsa onda da) hedef davranışı verir; bu program yeni bir model testi olarak eklenir. Testi geçecek biçimde değiştirmek ya da beklentiyi gevşetmek çözüm sayılmaz.
 
 ## S-377 — [G-TIP-7] Tipli işaretçi yazımı `DIM p AS PTR TO I32` hata vermez ama ham `PTR` gibi davranır: `p + 1` bir bayt ilerler (`q - …` (AST, MIR, x64)
-**Bulundu:** 2026-10-11 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `ACIK` · **Tür:** SESSİZ (öncelik 1/6) · **Etkilenen:** AST, MIR, x64 · **Kılavuz kaydı:** G-TIP-7 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
+**Bulundu:** 2026-10-11 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `KAPANDI` · **Tür:** Düzeltildi · **Etkilenen:** AST, MIR, x64 · **Kılavuz kaydı:** G-TIP-7 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
 **İlgili eski kayıtlar:** S-113 (aynı davranış ailesi; durumları ayrı doğrulanmalı, kopya sayılıp kapatılmamalı)
 Tipli işaretçi yazımı `DIM p AS PTR TO I32` hata vermez ama ham `PTR` gibi davranır: `p + 1` bir bayt ilerler (`q - p` → `1`), tasarım bir `I32` elemanı (`4`) ilerlemesidir (S-113)
-**Geçici çözüm (kılavuzda önerilen, sorunu ÇÖZMEZ):** Ham `PTR` ile `p + i * SIZEOF(I32)` yazın; `PTR TO` yazmayın
-**Hedef:** Hata sessiz geçmez (İlke 2): ya doğru sonuç ya da anlaşılır açık ret.
-**Kök neden:** araştırılmadı; gözlem kılavuz yazımı sırasında yapıldı. En küçük yeniden üretim, Kılavuz V2'nin ilgili bölümündeki örnek ve Ek G satırıdır (`docs/tasarim/uXBasic_Hedeflenen_Sistem_ve_Kullanma_Kilavuzu_V2_TR.md`).
-**Düzeltme:** yok. Kabul ölçütü: kayıttaki program AST, MIR, x64 ve JS'te (WASM destekliyorsa onda da) hedef davranışı verir; bu program yeni bir model testi olarak eklenir. Testi geçecek biçimde değiştirmek ya da beklentiyi gevşetmek çözüm sayılmaz.
+**R2 doğrulaması** — E-005 ve E-006 gereğince işaretçi artışı eleman
+adımıyla, iki işaretçinin farkı baytla ölçülür. Eskiden PTR TO I32 için
+üç elemanlık artış, ifadeye ve motora bağlı olarak 3, 12 veya 48
+bayt olabiliyordu. Bazı arka uçlar adımı atlıyor, bazıları yeniden çarpıyordu.
+Tip bağlamadan sonra ortak AST üzerinde yalnız tamsayı ofseti
+`TypeLayoutStrideOf` ile ölçekleniyor. WASM farkı hesaplamadan önce iki
+doğrusal adresi işaretsiz olarak 64 bite genişletiyor.
+
+`tests/r2_numeric_surface/ptr_i32.uxb` altı motorda 12, −12, 4, 8, 8,
+100 verdi. `check_pointer_ir.py` sekiz örnekte AST ve MIR çarpanlarını
+doğruladı. Belleğe gerçekten erişen `typed_ptr_stride_deref.uxb` dört
+yerel motorda ikinci dizi elemanını 42 yaptı. Eski PowerShell testinin
+bir eleman için 1 beklentisi E-006 ile çelişiyordu, 4 bayta güncellendi.
+Bu kapanış diğer S-113 maddelerini kapsamaz.
 
 ## S-378 — [G-NESNE-14] Tanınmayan `MAGIC` adı hata vermez: `MAGIC BU_YOK() … END MAGIC` ve `MAGIC ITER() … END MAGIC` kabul edilir, hiçbir … (AST, MIR, x64)
 **Bulundu:** 2026-10-11 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `ACIK` · **Tür:** SESSİZ (öncelik 1/6) · **Etkilenen:** AST, MIR, x64 · **Kılavuz kaydı:** G-NESNE-14 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`

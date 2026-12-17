@@ -104,6 +104,16 @@ def main():
             report['nativeRuntime'][label + 'DllSha256'] = digest(dll)
             report['nativeRuntime'][label + 'ImportLibrarySha256'] = digest(library)
     cross = os.name != 'nt' and runtime_dll is not None
+    # For large cross-target runs, share only private copies created in this
+    # fresh output tree. Never link a program directly to the toolchain.
+    runtime_cache = None
+    if cross and os.environ.get('UXB_TEST_LINK_RUNTIME') == '1':
+        runtime_cache = out / '.runtime'
+        runtime_cache.mkdir()
+        for dll in runtime_dll.parent.glob('*.dll'):
+            staged = runtime_cache / dll.name
+            shutil.copyfile(dll, staged)
+            staged.chmod(0o444)
     errors = {}
     if opts.runtime_errors:
         errors = json.loads(opts.runtime_errors.read_text(encoding="utf-8"))
@@ -193,7 +203,10 @@ def main():
                         stages.append(run(command, folder, opts.timeout))
                     if artifact.is_file():
                         for dll in runtime_dll.parent.glob('*.dll'):
-                            shutil.copyfile(dll, folder / dll.name)
+                            if runtime_cache is None:
+                                shutil.copyfile(dll, folder / dll.name)
+                            else:
+                                os.link(runtime_cache / dll.name, folder / dll.name)
                 elif engine in ('MIR-x64', 'AST-x64'):
                     match = re.search(r'build tamamlandi:\s*([^\r\n]+)', stages[-1]['stdout'])
                     if match:

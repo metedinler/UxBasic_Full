@@ -290,3 +290,26 @@ Bu komut dört genişliğin en büyük işaretsiz değerlerini altı motorda
 çalıştırır. İşaretçi kullanan örnek için dört yerel motorun çıktısını,
 JS ve WASM derleyicilerinin NATIVE reddini ve eksik argüman tanısını
 ayrı kaydeder.
+
+## İşaretçi adımı ve tip sorguları
+
+```powershell
+python tests/r2_numeric_surface/check_pointer_ir.py bin/uxb.exe build/r2-pointer-ir
+```
+
+R2 E-005 ve E-006 uyarınca ham PTR adımı bir bayt, PTR TO T adımı
+yerleşim tablosundaki eleman aralığıdır. İki adresin farkı işaretli
+bayt uzaklığıdır. Örneğin PTR TO I32 için `(p + 3) - p` sonucu 12,
+`p - (p + 3)` sonucu −12 olur. Örnekler adresleri okumadan aritmetiği
+sınar. IR testi ayrıca AST ve MIR içinde çarpanları sayar. F80 hücresi
+16 bayt, üç I32 içeren Triple kaydı 12 bayttır. ptr_eval.uxb sayaçla
+ofset ifadesinin yalnız bir kez değerlendirildiğini doğrular.
+
+CASE IS ile IS.T ayrı örneklerle sınanır. ISANY için NONE, NaN,
+sonsuzluk, sıfır, boş metin ve TipN örnekleri TIP-P6 paketinden gelir.
+OBJECT örneğinde bir sınıf örneği atanır, varlığı sınanır ve referans
+NONE ile temizlenir.
+
+Çapraz derlemede `UXB_TEST_LINK_RUNTIME=1` her çıktı ağacında DLL'lerin
+birer salt okunur kopyasını oluşturur. Program dizinleri bu kopyaları
+sabit bağlantıyla paylaşır. Varsayılan davranış ayrı kopyalardır.

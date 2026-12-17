@@ -25,7 +25,7 @@ Check 'PTR TO T arithmetic preserves element semantics' {
     $text = & $Compiler run (Join-Path $root 'typed_ptr_stride.uxb') --interpreter-backend AST --out-root $outRoot 2>&1
     $text | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'typed pointer arithmetic failed' }
-    if (-not ($text | Where-Object { "$($_)".Trim() -eq '1' })) { throw 'typed pointer difference did not preserve one-element stride' }
+    if (-not ($text | Where-Object { "$($_)".Trim() -eq '4' })) { throw 'PTR TO I32 difference must be four bytes (R2 E-006)' }
 }
 Check 'PTR TO T + 1 advances by one element stride' {
     $outRoot = Join-Path $root 'out\typed_stride_deref'
