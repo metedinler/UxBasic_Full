@@ -13989,3 +13989,21 @@ bildirimlerini kapsıyor.
 Ana pakette 858 yürütme ve 2.916 ret denetimi geçti. Kanıt sınıflandırma
 testi altı motorda 365 satırı doğruladı. Bunların 351'i örnek çalıştırma,
 14'ü kaldırılan öğelere ait ret testleri. 125 satır açık.
+
+### R2 — S-330 / G-ISLEC-2, @ ve VARPTR
+
+`@x` tekli işlem olarak kaldığında kanonik MIR adres yerine değişken
+değerini taşıyordu. Ayrıştırıcı artık `@x` ve `VARPTR(x)` için aynı
+çağrı düğümünü üretir. Dizi indisinin yan etkisi bir kez gerçekleşir.
+`@@x` için yanıltıcı dizi tanısı yerine geçerli adres hedefi aranır.
+
+`tests/r2_address` üzerinde AST, MIR, AST-x64 ve MIR-x64 için 12/12
+çalıştırma geçti. Yazma sonrasında değişken ve dizi elemanı değişti,
+komşuları korundu. Dört üretim profilinde AST ve kanonik MIR kontrolü
+geçti. Dört hatalı ifade altı motorda 24/24 beklenen tanıyı verdi.
+
+JS ve WASM için altı yürütme açık. Adres eşitliği programında JS
+VARPTR çağrısının karşılığını bulamıyor. WASM aynı çağrı için
+`UXB_WASM_CALL_TARGET_UNBOUND` veriyor. İki bellek programı her iki
+profilde de NATIVE kısıtına takılıyor. R2 matrisindeki @ ve VARPTR
+satırları açık tutuldu.
