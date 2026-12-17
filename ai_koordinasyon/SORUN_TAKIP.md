@@ -12899,3 +12899,16 @@ hatayı ayrı metin alanından kopyalıyor. Sayısal hata alanı korunuyor.
 KAPSAM-160 kapsamındaki üç Linux programı AddressSanitizer ve
 UndefinedBehaviorSanitizer ile beklenen çıktıyı verdi. LIST, DICT ve
 SET için RETURN ve THROW örnekleri AST ve MIR'de 12/12 geçti.
+
+### KAPSAM-162 — WSTRING dizilerinde FOR EACH ve DO EACH
+
+MIR bir WSTRING dizisini skaler metin olarak dolaşmaya çalışıyordu.
+İkinci metin döngüsü uygulaması kaldırıldı. Dizi bildirimini gören
+metin yolu denetimi dizi sağlayıcısına bırakıyor. WSTRING başlangıç
+değeri artık boş metin. Dizi yineleyicisi hücreyi sahipli metin olarak
+taşıyor ve MIR_ITER_NEXT bildirilen eleman türünü koruyor.
+
+tests/iterators/dynamic_each_wstring.uxb Türkçe karakterleri, FOR EACH
+başlangıç kopyasını, döngü sonrasında son değeri ve DO EACH sırasında
+değişen elemanı sınar. Bu örnek yabancı API'lerin UTF-16 tamponlarını
+ve yönetilen TYPE alanlarını kapsamaz.
