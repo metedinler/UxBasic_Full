@@ -215,6 +215,11 @@ for name, program, bad, diagnostic in (
     ("RESULT", "optional", "DIM outcome AS RESULT OF I32, STRING = 42", "cannot convert TYPE_I32 to TYPE_RESULT"),
     ("RESULT OF T,E", "optional", "DIM outcome AS RESULT OF I32", "RESULT OF T,E icin virgul"),
     ("NONE", "optional", "DIM n AS I32 = NONE", "UXB_NULL_TYPE"),
+    ("REQUIRES", "contracts", "REQUIRES 1", "UXB_CONTRACT_CLAUSE_POSITION: REQUIRES"),
+    ("ENSURES", "contracts", "ENSURES 1", "UXB_CONTRACT_CLAUSE_POSITION: ENSURES"),
+    ("OLD", "contracts", "PRINT OLD(42)", "UXB_UNDEFINED_ROUTINE: 'OLD'"),
+    ("F80", "f80", 'DIM x AS F80 = "bad"', "cannot convert TYPE_STRING to TYPE_F80"),
+    ("F128", "f128", 'DIM x AS F128 = "bad"', "cannot convert TYPE_STRING to TYPE_F128"),
     ("BIGI", "bigi", 'DIM x AS BIGI = "bad"', "cannot convert TYPE_STRING to TYPE_BIGINT"),
     ("BIGINIT", "bigi", "PRINT BIGINIT()", "BIGINIT expects 2 to 3 argument(s)"),
 ):

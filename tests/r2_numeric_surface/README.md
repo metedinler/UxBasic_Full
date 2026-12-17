@@ -167,3 +167,10 @@ Geniş kayan nokta deneylerinde aynı dizine uxb_fp80.dll ve
 libuxb_fp80.dll.a ya da uxb_fp128.dll ve libuxb_fp128.dll.a eklenebilir.
 Koşucu her bulunan içe aktarma kitaplığı için eşleşen DLL'yi arar ve
 ikisini de sonuç dosyasında SHA-256 ile tanımlar.
+
+`f80` ve `f128` skaler örnekleri için yukarıdaki iki DLL ve içe aktarma
+kitaplıkları gereklidir. F128 kitaplığını uxb_f128_neg içeren güncel
+kaynaktan derleyin. Kesirler, iç içe işlemler, kendine atama ve işaret
+değişimi için seçilen sayılar ikilik sistemde tam temsil edilir. Bu
+örnekler F64 ötesinde hassasiyet ölçmez. `contracts` giriş ve çıkış
+koşullarını, OLD ile değişiklik öncesi değeri ve RESULT değerini kullanır.

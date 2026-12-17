@@ -13638,3 +13638,12 @@ F80 ve F128 skalerleriyle beş program altı motorda 30/30 geçti.
 İlk denemede iç içe F128 işlemleri için iki motor başarısız olmuştu.
 MIR-x64 skaler hesaplama hassasiyeti hâlâ F64. Geniş hassasiyet,
 dizi ve alan eşitliği bu sonuçla kapanmıyor.
+
+### R2 — sözleşmeler, F80 ve F128
+
+4987c951 ile Win64 Wine ve Node koşusunda 372 olumlu ve 2232 olumsuz
+denetim geçti (2604/2604). DATA ayrıca 54/54, SQR özel örnekleri 6/6,
+tür dönüştürme 36/36, hata alanları 12/12 ve Unicode 78/78 geçti.
+REQUIRES, ENSURES, OLD, F80 ve F128 için iki yönlü örnekler eklendi.
+490 satırda 236 örnek ve 14 kaldırma denetimi geçti, 240 eşlenmedi.
+Kayıt tablosunda yalnız SQR bulunuyor. SQRT altı motorda reddedildi.
