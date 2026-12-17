@@ -57,20 +57,14 @@ Private Sub MIRCloseLoopOwner(ByVal depth As Integer, ByRef module As MIRModule,
     End If
 End Sub
 
-Private Sub MIRLowerIteratorUnwindForThrow(ByRef ps As ParseState, ByVal stmtIdx As Integer, ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer)
-    Dim ancestor As Integer = ps.ast.nodes(stmtIdx).parent
-    Dim depth As Integer = gMirLowerLoopDepth
-    Do While ancestor >= 0 AndAlso ancestor < ps.ast.count AndAlso depth > 0
-        If MIRIsRoutineBoundaryKind(ps.ast.nodes(ancestor).kind) <> 0 Then Exit Do
-        Select Case ps.ast.nodes(ancestor).kindUpperId
-        Case UXB_AST_KIND_TRY_STMT
-            Exit Do
-        Case UXB_AST_KIND_FOR_EACH_STMT, UXB_AST_KIND_DO_EACH_STMT, UXB_AST_KIND_FOR_STMT, UXB_AST_KIND_DO_STMT
-            depth -= 1
-            MIRCloseLoopOwner depth, module, fnIdx, blkIdx, tempSeed
-        End Select
-        ancestor = ps.ast.nodes(ancestor).parent
-    Loop
+Private Sub MIRLowerIteratorUnwindForThrow(ByRef module As MIRModule, ByVal fnIdx As Integer, ByRef blkIdx As Integer, ByRef tempSeed As Integer)
+    ' The active handler may be outside a CATCH or FINALLY. Its saved depth
+    ' is authoritative even when there is no THROW node at the call site.
+    Dim retained As Integer = 0
+    If gMirLowerTryDepth > 0 Then retained = gMirLowerTryLoopDepth(gMirLowerTryDepth - 1)
+    For depth As Integer = gMirLowerLoopDepth - 1 To retained Step -1
+        MIRCloseLoopOwner depth, module, fnIdx, blkIdx, tempSeed
+    Next
 End Sub
 
 Private Function MIRIsRoutineBoundaryKind(ByRef kindText As String) As Integer
@@ -185,13 +179,16 @@ Private Function MIRLowerContinueUnwind(ByRef ps As ParseState, ByVal stmtIdx As
         Next loopSaveIdx
     End If
     Dim savedTryTargets(Any) As Integer
+    Dim savedTryLoopDepths(Any) As Integer
     Dim savedCancelTargets(Any) As Integer
     Dim saveIdx As Integer
     If savedTryDepth > 0 Then
         ReDim savedTryTargets(savedTryDepth - 1)
+        ReDim savedTryLoopDepths(savedTryDepth - 1)
         ReDim savedCancelTargets(savedTryDepth - 1)
         For saveIdx = 0 To savedTryDepth - 1
             savedTryTargets(saveIdx) = gMirLowerTryTarget(saveIdx)
+            savedTryLoopDepths(saveIdx) = gMirLowerTryLoopDepth(saveIdx)
             savedCancelTargets(saveIdx) = gMirLowerCancelTarget(saveIdx)
         Next saveIdx
     End If
@@ -278,9 +275,11 @@ Private Function MIRLowerContinueUnwind(ByRef ps As ParseState, ByVal stmtIdx As
     Loop
     If savedTryDepth > 0 Then
         ReDim Preserve gMirLowerTryTarget(savedTryDepth - 1)
+        ReDim Preserve gMirLowerTryLoopDepth(savedTryDepth - 1)
         ReDim Preserve gMirLowerCancelTarget(savedTryDepth - 1)
         For saveIdx = 0 To savedTryDepth - 1
             gMirLowerTryTarget(saveIdx) = savedTryTargets(saveIdx)
+            gMirLowerTryLoopDepth(saveIdx) = savedTryLoopDepths(saveIdx)
             gMirLowerCancelTarget(saveIdx) = savedCancelTargets(saveIdx)
         Next saveIdx
     End If
@@ -978,6 +977,7 @@ Private Sub MIREmitTryEscalationCheck(ByRef module As MIRModule, ByVal fnIdx As 
     excActiveName = MIRNextTemp(tempSeed)
     MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_LOAD_VAR, excActiveName, 1, "__mir_exc_active"
     MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JZ, "", 2, excActiveName, LTrim(Str(noExcBlock))
+    MIRLowerIteratorUnwindForThrow module, fnIdx, blkIdx, tempSeed
     MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(tryTarget))
     blkIdx = noExcBlock
 End Sub
@@ -1155,6 +1155,7 @@ Private Function MIRLowerTopLevelStmtErrorFlow(ByRef ps As ParseState, ByVal stm
             ' TIP-P4 yeniden firlatma (CATCH govdesinin ilk deyimi): deger ve __mir_exc_info_* hala yakalanan
             ' istisnanindir; yalniz etkin bayragi acilir ve THROW gibi hedefe gidilir.
             MIRMarkExceptionActive module, fnIdx, blkIdx, tempSeed
+            MIRLowerIteratorUnwindForThrow module, fnIdx, blkIdx, tempSeed
             Dim rethrowTarget As Integer
             If MIRCurrentTryTarget(rethrowTarget) <> 0 Then
                 MIRAppendInstruction module, fnIdx, blkIdx, MIR_OP_JMP, "", 1, LTrim(Str(rethrowTarget))
@@ -1177,7 +1178,7 @@ Private Function MIRLowerTopLevelStmtErrorFlow(ByRef ps As ParseState, ByVal stm
             If UXBStep3InferExprType(ps, throwExprIdx, throwPayloadType, throwPayloadTypeErr) <> 0 Then throwPayloadKind = MIRCatchPayloadKind(throwPayloadType)
             MIRCatchEmitThrowInfo ps, stmtIdx, throwPayloadKind, throwName, module, fnIdx, blkIdx, tempSeed
         End If
-        MIRLowerIteratorUnwindForThrow ps, stmtIdx, module, fnIdx, blkIdx, tempSeed
+        MIRLowerIteratorUnwindForThrow module, fnIdx, blkIdx, tempSeed
         MIRMarkExceptionActive module, fnIdx, blkIdx, tempSeed
 
         Dim throwTarget As Integer
@@ -1241,6 +1242,7 @@ Private Function MIRLowerTopLevelStmtErrorFlow(ByRef ps As ParseState, ByVal stm
         MIRCatchEmitAssertInfo ps, stmtIdx, asInfoMsgName, asInfoMsgKind, module, fnIdx, asFailCur, tempSeed
         MIRMarkExceptionActive module, fnIdx, asFailCur, tempSeed
 
+        MIRLowerIteratorUnwindForThrow module, fnIdx, asFailCur, tempSeed
         Dim asTarget As Integer
         If MIRCurrentTryTarget(asTarget) <> 0 Then
             MIRAppendInstruction module, fnIdx, asFailCur, MIR_OP_JMP, "", 1, LTrim(Str(asTarget))

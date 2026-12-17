@@ -12874,3 +12874,28 @@ bağlanmışsa başlangıç değerini dinamik dizinin LBOUND komutundan
 alıyor. dynamic_each_nested ve dynamic_each_exit sırasıyla 3 ve 5
 alt sınırlarını kullanıyor. 22 programda dört motor 88/88 ve Windows
 AST-x64 ile MIR-x64 Wine altında 44/44 geçti.
+
+### KAPSAM-160 — EACH içinde yordamdan taşınan hata
+
+dynamic_each_call_throw doğru iki satırı yazarken MIR-x64 üç
+yineleyiciden ikisini açık bırakıyordu. Çağrıdan sonra hata denetimi
+ekleyen MIR geçişi, normal devam bloğundaki kapatma komutlarını
+atlıyordu. TRY girişindeki döngü derinliği artık hedefle birlikte
+saklanıyor. Çağrının hata dalı sadece terk edilen döngüleri içten
+dışa kapatıyor. Dıştaki döngünün ikinci elemanına erişim korunuyor.
+
+dynamic_each_finally_throw iç FINALLY üzerinden taşımayı,
+dynamic_each_relay ise çağıran yordamın CATCH bloğuna geçişi sınar.
+Win64 izlemeli çalışma zamanı ile Wine altında yedi örnekte AST-x64
+ve MIR-x64 toplam 30 yineleyici açtı. 14 sürecin tamamında açık
+yineleyici sayısı sıfıra indi.
+
+### KAPSAM-161 — ELF64 hata dönüşü ve FINALLY metin kopyası
+
+ELF64, hata ile biten SUB için MIR'in ürettiği dahili __result__
+dönüşünü reddediyordu. Artık bu adla üretilen boş dönüş
+yordamın ortak çıkışına gidiyor. FINALLY metin türündeki bekleyen
+hatayı ayrı metin alanından kopyalıyor. Sayısal hata alanı korunuyor.
+KAPSAM-160 kapsamındaki üç Linux programı AddressSanitizer ve
+UndefinedBehaviorSanitizer ile beklenen çıktıyı verdi. LIST, DICT ve
+SET için RETURN ve THROW örnekleri AST ve MIR'de 12/12 geçti.
