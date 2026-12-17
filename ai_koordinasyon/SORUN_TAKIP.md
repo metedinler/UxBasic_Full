@@ -13072,3 +13072,13 @@ birlikte 12.087 bayttan 87 bayta indi. 12.000 NUL dışında fark yok.
 screen_explicit.uxb AST ile 753664 adresine açıkça yazılan A harfini
 ve aynı adresten okunan 65 değerini doğrular. Adres alanı ortaktır.
 Bu değişiklik sanal ekran belleğini kayıt belleğinden yalıtmaz.
+
+### KAPSAM-166 güncellemesi — çok boyutlu sayısal alanlar
+
+Kayıt dizisinde iki ve üç boyutlu I32 iç alanlar sabit ve değişken
+indislerle yedi yürütme yolunda sınandı. MIRLowerCellAxes, normal dizi
+ve kayıt alanı için aynı satır öncelikli konumu hesaplar. Her eksen
+ayrı denetlenir. record_grid_bounds geçerli bir komşu hücreye taşabilecek
+hatalı son ekseni yakalar. FOR EACH değişkeni üzerinde item.cells(i,j)
+ayrıca ele alınmalı. İlk denemede iki yorumlayıcı da yöntem çağrısı
+hatası verdi.
