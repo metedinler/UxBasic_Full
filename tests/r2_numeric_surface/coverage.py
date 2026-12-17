@@ -56,6 +56,8 @@ def write_coverage(directory):
                         keys = SYNTAX[name]
                     if name in TYPES:
                         keys = [stem, "invalid_" + name]
+                    if name == "LEN":
+                        keys.extend(("lengths", "len_bad_selector", "len_bad_ascii"))
                     if name == "LOG":
                         keys.extend(("edges", "text_LOG"))
                     if name == "SQR":

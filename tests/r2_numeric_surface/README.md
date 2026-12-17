@@ -82,3 +82,21 @@ ayrı bir CPLEN satırı olmadığından bu test toplam satır sayısını artı
 ayrı ayrı sınar. `static_each.uxb` sabit sınırlı diziye, `round.uxb`
 yuvarlama kiplerine ve ifade sözdizimine ayrıldı. SYNTAX sözlüğünde her
 madde için gerekli olumlu ve olumsuz örneklerin adları bulunur.
+
+`lengths.uxb` varsayılan UTF-8 bayt uzunluğunu ve UTF8, BYTES, UTF16,
+UTF32, CODEPOINT, ASCII seçicilerini dener. ASCII dışı sabit metin ve
+bilinmeyen seçici derlemede reddedilir. Bir STRING değişkeninin içeriği
+çalışma anında denetlenir. Dinamik hata sınaması derleyici hatasıyla
+geçemez. Her hedefin çalışması, sıfırdan farklı çıkış ve beklenen hata
+iletisi gerekir.
+
+```bash
+python3 tests/support/run_six_engine_parity.py --compiler bin/uxb.exe \
+  --suite tests/r2_len_selectors --out build/ascii-runtime \
+  --only negative_dynamic_ascii --runtime-errors tests/r2_len_selectors/runtime_errors.json \
+  --exact-lines --engines AST MIR AST-x64 MIR-x64 JS WASM
+```
+
+`bounds.uxb` dinamik I32 dizisinin REDIM sonrası alt sınırını, üst
+sınırını, uzunluğunu ve ilk elemanını kontrol eder. `find.uxb` INSTR
+için iki ve üç argümanlı aramaları ve eşleşme bulunmamasını dener.

@@ -56,3 +56,23 @@ REJECTIONS = {
     "cp_offset": ('PRINT CPLEN("abc", "1")', "CPLEN expects an integer byte offset"),
     "suffix": ('PRINT LEFT$("abc", 2)', "LEX_UNKNOWN_CHAR"),
 }
+
+SYNTAX.update({
+    "REDIM": ("bounds", "redim_upper"),
+    "LBOUND": ("bounds", "lbound_empty", "lbound_extra", "lbound_scalar"),
+    "UBOUND": ("bounds", "ubound_empty", "ubound_extra", "ubound_scalar"),
+    "INSTR": ("find", "instr_start", "instr_missing", "instr_extra"),
+})
+REJECTIONS.update({
+    "redim_upper": ("DIM a() AS I32\nREDIM a(1 TO ) AS I32", "upper bound expected after TO"),
+    "instr_missing": ('PRINT INSTR("abc")', "UXB_TEXT_ARGUMENT_COUNT: INSTR expects 2 or 3 arguments"),
+    "instr_extra": ('PRINT INSTR(1,"abc","a","b")', "UXB_TEXT_ARGUMENT_COUNT: INSTR expects 2 or 3 arguments"),
+    "instr_start": ('PRINT INSTR(0,"abc","a")', "INSTR start must be >= 1"),
+    "len_bad_selector": ('PRINT LEN(UNKNOWN, "abc")', "UXB_LEN_SELECTOR"),
+    "len_bad_ascii": ('PRINT LEN(ASCII, "çağ😀")', "UXB_LEN_ASCII"),
+})
+for fn in ("LBOUND", "UBOUND"):
+    diagnostic = f"{fn} expects (array [, dimension])"
+    REJECTIONS[fn.lower() + "_empty"] = (f"PRINT {fn}()", diagnostic)
+    REJECTIONS[fn.lower() + "_extra"] = (f"PRINT {fn}(1,2,3)", diagnostic)
+    REJECTIONS[fn.lower() + "_scalar"] = (f"PRINT {fn}(1)", f"{fn} needs an array variable")

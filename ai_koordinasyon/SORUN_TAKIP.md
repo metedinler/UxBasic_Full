@@ -13409,3 +13409,33 @@ sıfır verdi, WASM derlemesi başarısız oldu. KAPSAM-174 ertelendi.
 Full son koşusu 1218/1218 geçti (126 olumlu, 1092 olumsuz). DATA ayrıca
 54/54 geçti. 127 R2 satırında seçili örnekler ve 5 kaldırma tanısı
 doğrulandı. 358 satır eşlenmedi.
+
+#### Full — D-056 seçicileri, dizi sınırları ve INSTR (kısmi)
+
+D-056 için x64 ve WASM artık LEN seçicisini değişken olarak okumuyor.
+"çağ😀" için beklenen UTF-8 bayt sayısı 9, UTF-16 birim sayısı 5 ve
+Unicode kod noktası sayısı 4. Varsayılan LEN ile UTF8, BYTES, UTF16,
+UTF32, CODEPOINT ve ASCII seçicileri sınandı. WASM metin uzunluğu
+artık UTF-8 bayt sayısıdır. Dizi uzunluğu eleman sayısı olarak kaldı.
+
+ASCII dışı sabit ve bilinmeyen seçici ortak ön uçta reddediliyor.
+Metin değişkeninden gelen ASCII dışı veri için ayrıca çalışma anında
+UXB_LEN_ASCII tanısı aranıyor. Motorların genel hata ön ekleri ve
+sayısal çıkış kodları hâlâ farklı (S-438). GRAPHEME şimdilik kod noktası
+sayıyor. Birleşik grafem kümelerinin ayrılması açık kaldı.
+
+REDIM, LBOUND, UBOUND ve INSTR için olumlu ve olumsuz örnekler eklendi.
+INSTR'a eksik veya fazla argüman verilmesi artık anlamsal hata.
+KAPSAM-174 ve Linux hedefi bu değişikliklere dahil edilmedi.
+
+`tools/audit_numeric_ir.py --archive-baseline --indirect --strict` geçti.
+609 arşiv eşleşmesinin SHA-256 değerleri değişmemiş. Taramada arşiv dışı
+doğrudan ve dolaylı eşleşme yok. Bu sonuç yalnızca aracın tanıdığı AST ve
+MIR karar kalıpları için geçerlidir.
+
+Dinamik ASCII hatası 6/6 geçti. Çıkış kodları AST 5, MIR 13 ve diğer
+dört motor 1. Ek sınamalar SQR 6/6, STATIC 18/18 ve TIP-P2 altı motor
+örnekleri 36/36 geçti.
+
+Full yüzey paketi 1308/1308 (144 olumlu ve 1164 olumsuz), DATA paketi
+54/54 geçti. 131 örnekli satır, 5 kaldırma tanısı, 354 eşlenmemiş satır.

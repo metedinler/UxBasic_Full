@@ -266,7 +266,7 @@ const stringOp = (id, a, b) => {
   switch (id | 0) {
     case 1: return internText(text(a) + text(b));
     case 2: return text(a) === text(b) ? 0 : text(a) < text(b) ? -1 : 1;
-    case 3: { const r = (typeof arrays !== 'undefined' && arrays.get) ? arrays.get(a|0) : null; return r ? r.data.length : text(a).length; }
+    case 3: { const r = (typeof arrays !== 'undefined' && arrays.get) ? arrays.get(a|0) : null; return r ? r.data.length : new TextEncoder().encode(text(a)).length; }
     case 4:
       if (!text(a).length) throw new Error("ASC empty string");
       return text(a).charCodeAt(0);
@@ -284,6 +284,8 @@ const stringOp = (id, a, b) => {
     case 14: return internText(radixText(a, 8));
     case 15: return internText(radixText(a, 2));
     case 17: return Array.from(text(a)).length;
+    case 18: return text(a).length;
+    case 19: { const str = text(a); if (/[^\x00-\x7f]/.test(str)) throw new Error('UXB_LEN_ASCII: LEN invalid selector or text encoding: ASCII'); return str.length; }
     case 16: { const raw = new TextEncoder().encode(text(a)); const p = b|0; if (p < 0 || p >= raw.length) return 1; const c = raw[p]; return c < 192 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4; }
     case 99: throw new Error(text(a));
     default: throw new Error('UXB_WASM_STRING_OPERATION_UNBOUND:' + id);

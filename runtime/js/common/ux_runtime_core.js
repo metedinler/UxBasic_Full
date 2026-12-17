@@ -454,7 +454,7 @@
           const lenText = String(a.length >= 2 ? (a[1] ?? "") : (a[0] ?? ""));
           if (lenSelector === "UTF16") return lenText.length;
           if (lenSelector === "UTF32" || lenSelector === "CODEPOINT" || lenSelector === "GRAPHEME") return Array.from(lenText).length;
-          if (lenSelector === "ASCII") { for (const ch of lenText) if (ch.codePointAt(0) > 127) return fail("UXB_LEN_ASCII", "LEN ASCII selector requires ASCII text"); return lenText.length; }
+          if (lenSelector === "ASCII") { for (const ch of lenText) if (ch.codePointAt(0) > 127) return fail("UXB_LEN_ASCII", "UXB_LEN_ASCII: LEN invalid selector or text encoding: ASCII"); return lenText.length; }
           if (lenSelector === "UTF8" || lenSelector === "BYTES") return new TextEncoder().encode(lenText).length;
           return fail("UXB_LEN_SELECTOR", `unknown LEN selector: ${lenSelector}`);
         }
