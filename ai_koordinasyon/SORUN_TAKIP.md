@@ -12829,3 +12829,24 @@ görüyor. Metin örneği NEXT sonrasında son bağlanan değeri de denetliyor.
 içinde. AST, MIR, JS ve WASM 60/60, Windows'un iki x64 yolu Wine
 altında 30/30 geçti. Dinamik TYPE, WSTRING, dönüşüm gerektiren farklı
 bağlama türleri ve erken çıkışlarda kaynak ömrü ayrıca sınanmalı.
+
+### KAPSAM-156 güncellemesi — Dinamik TYPE dizileri
+
+AST-x64 dinamik FOR EACH ile aynı türdeki düz sayısal kayıtları
+bağlayabiliyor. dynamic_each_pair, dynamic_each_mixed ve
+dynamic_each_nested sırasıyla döngü sırasında yapılan değişikliği,
+I16/F64 alanlarını ve alt sınırı 3 olan dizide iki iç içe döngüyü
+sınıyor. İç içe TYPE tanımları, yönetilen alanlar ve WSTRING açık.
+
+### KAPSAM-157 — Windows'ta geniş TYPE dizisinde boş döngü (örnek doğrulandı)
+
+Eski DLL, 16 bayttan geniş öğe için ITER_CREATE çağrısında sıfır
+döndürüyordu. MIR-x64 iki döngüyü de atlayabiliyordu. Runtime seçilen
+öğenin baytlarını bildirilen boyuta göre saklıyor. AST-x64 sekizer
+baytlık parçalar ve kalan baytları kopyalıyor. Derleyici ve DLL birlikte
+yenilenmeli. KAPSAM-152 kaydındaki 16 bayt sınırı kaldırıldı.
+
+dynamic_each_wide 24 baytlık kaydın başını ve sonunu denetliyor.
+19 programın AST/MIR/JS/WASM sonuçları 76/76, Windows AST-x64 ve
+MIR-x64 sonuçları Wine altında 38/38 geçti. runtime_values.cpp ayrıca
+16. bayt konumundaki 8 baytlık alanı ve sınırı aşan okumayı denetliyor.

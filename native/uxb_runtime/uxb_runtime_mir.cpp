@@ -201,7 +201,7 @@ struct UxbIterator {
 std::mutex iterators_mutex;
 std::vector<std::unique_ptr<UxbIterator>> iterators;
 // ITER_FIELD reads the element selected by the last NEXT, never borrowed storage.
-thread_local std::array<char, 16> iterator_last_aggregate_cell{};
+thread_local std::vector<char> iterator_last_aggregate_cell;
 thread_local int64_t iterator_last_handle = 0;
 thread_local int64_t iterator_last_aggregate_bytes = 0;
 
@@ -230,8 +230,11 @@ int64_t iterator_create_native(int64_t source, const char* kindText, const char*
         if (first == std::string::npos) return 0;
         const std::string type = kind.substr(6, first - 6);
         int bytes = 0;
-        try { bytes = std::stoi(kind.substr(first + 1)); } catch (...) { return 0; }
-        if (source == 0 || bytes <= 0 || bytes > 16) return 0;
+        const auto width = kind.substr(first + 1);
+        if (source == 0 || type.empty() || width.empty() ||
+            width.find_first_not_of("0123456789") != std::string::npos) return 0;
+        try { bytes = std::stoi(width); } catch (...) { return 0; }
+        if (bytes <= 0) return 0;
         const int64_t* desc = reinterpret_cast<const int64_t*>(source);
         const int64_t data = desc[0];
         const int64_t lower = desc[1];
@@ -317,9 +320,14 @@ int64_t iterator_next_native(int64_t handle) {
             }
             base = it->array_snapshot.data();
         }
-        const char* cell = base + it->cursor * it->array_element_bytes;
+        const auto stride = static_cast<std::size_t>(it->array_element_bytes);
+        if (it->cursor >= iterator_last_aggregate_cell.max_size() / stride) {
+            it->last_has_value = false;
+            return 0;
+        }
+        const char* cell = base + it->cursor * stride;
+        iterator_last_aggregate_cell.assign(cell, cell + stride);
         iterator_last_aggregate_bytes = it->array_element_bytes;
-        std::memcpy(iterator_last_aggregate_cell.data(), cell, it->array_element_bytes);
         if (it->array_element_type == "STRING" && it->array_element_bytes >= static_cast<int64_t>(sizeof(const char*))) {
             const char* text = nullptr;
             std::memcpy(&text, cell, sizeof(text));

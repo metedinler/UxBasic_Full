@@ -183,6 +183,26 @@ static void iteration() {
     assert(RT(host_call4, "ITER_HASVALUE", live, 0, 0) == 0);
     assert(RT(iter_field, 8, 8) == 0);
     RT(host_call4, "ITER_CLOSE", live, 0, 0);
+
+    int64_t wide[] = {1, 2, 3, 4, 5, 6};
+    desc[0] = reinterpret_cast<int64_t>(wide);
+    desc[2] = 2;
+    auto wide_iter = [&](const char* policy) {
+        return RT(host_call4, "ITER_CREATE", reinterpret_cast<int64_t>(desc),
+                  reinterpret_cast<int64_t>("ARRAY:TRIPLE:24"), reinterpret_cast<int64_t>(policy));
+    };
+    snapshot = wide_iter("SNAPSHOT");
+    live = wide_iter("LIVE");
+    assert(snapshot && live);
+    wide[5] = 77;
+    for (auto h : {snapshot, live}) {
+        assert(RT(host_call4, "ITER_NEXT", h, 0, 0) == 1);
+        assert(RT(iter_field, 16, 8) == 3);
+        assert(RT(host_call4, "ITER_NEXT", h, 0, 0) == 4);
+        assert(RT(iter_field, 16, 8) == (h == snapshot ? 6 : 77));
+        assert(RT(iter_field, 17, 8) == 0);
+        RT(host_call4, "ITER_CLOSE", h, 0, 0);
+    }
 }
 
 static void locks() {

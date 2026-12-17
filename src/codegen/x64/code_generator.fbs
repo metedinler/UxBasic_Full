@@ -7147,6 +7147,47 @@ Private Sub X64EmitEachHostCall(ByRef cg As X64CodegenContext, ByVal operation A
     X64EmitText cg, "    add rsp, 32"
 End Sub
 
+Private Function X64BindEachRecord(ByRef cg As X64CodegenContext, ByRef target As String, ByVal recordBytes As Integer, ByRef errText As String) As Integer
+    ' Keep the destination and cursor outside Win64 shadow space. No record-sized
+    ' stack allocation and no unrolled code proportional to the number of fields.
+    If cg.currentRoutineLabel <> "" Then
+        X64EnsureLocalSlot cg, target, 1, recordBytes
+    Else
+        X64EnsureGlobalSymbol cg, target, 1, recordBytes
+    End If
+    If X64EmitAddrOfVar(cg, target, errText) = 0 Then Return 0
+    X64EmitText cg, "    sub rsp, 48"
+    X64EmitText cg, "    mov [rsp+32], rax"
+    X64EmitText cg, "    mov qword [rsp+40], 0"
+    Dim chunkLoop As String = X64NextLabel(cg, "record_word")
+    Dim whole As Integer = recordBytes - (recordBytes Mod 8)
+    If whole > 0 Then
+        X64EmitLabel cg, chunkLoop
+        X64EmitText cg, "    mov rcx, [rsp+40]"
+        X64EmitText cg, "    mov edx, 8"
+        X64EmitText cg, "    call __uxb_rt_iter_field"
+        X64EmitText cg, "    mov r10, [rsp+32]"
+        X64EmitText cg, "    mov rcx, [rsp+40]"
+        X64EmitText cg, "    mov [r10+rcx], rax"
+        X64EmitText cg, "    add rcx, 8"
+        X64EmitText cg, "    mov [rsp+40], rcx"
+        X64EmitText cg, "    cmp rcx, " & X64ToStr(whole)
+        X64EmitText cg, "    jb " & chunkLoop
+    End If
+    If recordBytes > whole Then
+        X64EmitText cg, "    mov ecx, " & X64ToStr(whole)
+        X64EmitText cg, "    mov edx, " & X64ToStr(recordBytes - whole)
+        X64EmitText cg, "    call __uxb_rt_iter_field"
+        X64EmitText cg, "    mov r10, [rsp+32]"
+        For tailPos As Integer = whole To recordBytes - 1
+            X64EmitText cg, "    mov [r10+" & X64ToStr(tailPos) & "], al"
+            X64EmitText cg, "    shr rax, 8"
+        Next
+    End If
+    X64EmitText cg, "    add rsp, 48"
+    Return 1
+End Function
+
 Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info As UXBArrayMemoryInfo, ByRef itemVarName As String, ByRef indexVarName As String, ByVal bodyNode As Integer, ByVal snapshotValues As Integer, ByRef cg As X64CodegenContext, ByRef endLabel As String, ByRef errText As String, ByRef iteratorName As String) As Integer
     Dim baseOffset As Integer
     Dim globalLabel As String
@@ -7162,6 +7203,12 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
     Dim dynamicBounds As Integer = IIf(info.dynamicBounds <> 0, 1, 0)
     Dim dynamicLowerName As String = ""
     Dim dynamicUpperName As String = ""
+    Dim recordLayout As Integer = FindTypeLayoutIndex(info.elementType)
+    If X64FindClassDeclNode(ps, info.elementType) >= 0 Then recordLayout = -1
+    If recordLayout >= 0 Then
+        strideBytes = gTypeLayouts(recordLayout).sizeBytes
+        info.elementBytes = strideBytes
+    End If
     If dynamicBounds <> 0 Then
         If snapshotValues <> 0 Then
             Dim elemType As String = UCase(Trim(info.elementType))
@@ -7173,8 +7220,23 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
                     errText = "x64-codegen: dynamic snapshot requires matching element and binding types"
                     Return 0
                 End If
+            Case UXB_TID_NAMED
+                If recordLayout < 0 OrElse UCase(Trim(bindingType)) <> elemType OrElse strideBytes < 1 Then
+                    errText = "x64-codegen: dynamic EACH requires a matching flat numeric TYPE"
+                    Return 0
+                End If
+                For fi As Integer = gTypeLayouts(recordLayout).firstField To gTypeLayouts(recordLayout).firstField + gTypeLayouts(recordLayout).fieldCount - 1
+                    Dim fieldId As Integer = UXBMIRTypeId(gTypeLayoutFields(fi).fieldTypeName)
+                    Select Case fieldId
+                    Case UXB_TID_I8, UXB_TID_I16, UXB_TID_I32, UXB_TID_I64, UXB_TID_U8, UXB_TID_U16, UXB_TID_U32, UXB_TID_U64, UXB_TID_F32, UXB_TID_F64
+                        If gTypeLayoutFields(fi).isArray = 0 Then Continue For
+                    End Select
+                    errText = "x64-codegen: dynamic EACH requires scalar numeric TYPE fields"
+                    Return 0
+                Next
+                X64EmitText cg, "extern __uxb_rt_iter_field"
             Case Else
-                errText = "x64-codegen: dynamic FOR EACH snapshot requires a numeric or STRING array or MIR-x64"
+                errText = "x64-codegen: unsupported dynamic FOR EACH snapshot element"
                 Return 0
             End Select
             iteratorName = X64NextLabel(cg, "array_iterator")
@@ -7224,12 +7286,6 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
     If dynamicBounds <> 0 Then strideBytes = info.elementBytes
     If strideBytes <= 0 Then strideBytes = 8
 
-    Dim recordLayout As Integer = FindTypeLayoutIndex(info.elementType)
-    If X64FindClassDeclNode(ps, info.elementType) >= 0 Then recordLayout = -1
-    If recordLayout >= 0 Then
-        strideBytes = gTypeLayouts(recordLayout).sizeBytes
-        info.elementBytes = strideBytes
-    End If
     Dim snapshotNames(Any) As String
     Dim snapshotCount As Integer = 0
     If snapshotValues <> 0 AndAlso dynamicBounds = 0 Then
@@ -7313,7 +7369,9 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
         X64EmitEachHostCall cg, "ITER_NEXT"
         ' ITER_NEXT returns the original F32/F64 bits and borrowed text.
         Dim iterFloat As Integer = X64TypeToFloatKind(info.elementType)
-        If iterFloat = UXF_F32 OrElse iterFloat = UXF_F64 Then
+        If recordLayout >= 0 Then
+            If X64BindEachRecord(cg, itemVarName, strideBytes, errText) = 0 Then Return 0
+        ElseIf iterFloat = UXF_F32 OrElse iterFloat = UXF_F64 Then
             X64EmitText cg, "    movq xmm0, rax"
             If X64EmitStoreXmm0ToFloatVarAs(cg, itemVarName, iterFloat, errText) = 0 Then Return 0
         Else
