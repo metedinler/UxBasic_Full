@@ -12544,11 +12544,27 @@ beklenen sonucu verdi. Windows yürütmeleri Wine altında yapıldı. Linux
 ELF64 metin testlerinde AddressSanitizer ve UndefinedBehaviorSanitizer
 kullanıldı. linux/tests/check_u64.py sekiz STR sınamasını da içerir.
 
-### KAPSAM-132 — ELF64 sınıf alanlarında metin sahipliği (açık)
+### KAPSAM-132 — ELF64 sınıf alanlarında metin sahipliği (çözüldü)
 
-tests/native_nul/fields.uxb diğer altı yolda geçiyor. Linux ELF64 üretimi
-2 numaralı MIR_LOAD_CONST işleminde TEXTCELL türüne sıfır yüklerken
-duruyor. Sonraki adımlarda MIR_OBJECT_NEW, MIR_FIELD_LOAD ve MIR_METHOD_CALL
-var. Nesne alanı değiştirildiğinde ve DELETE sonrasında daha önce alınmış
-metin kopyasının uzunluğu 3 kalmalıdır. Sağlama için tests/native_nul/cases.json
-ve bellek denetimli yürütme kullanılmalı.
+İlk durumda tests/native_nul/fields.uxb içindeki TEXTCELL başlatması
+ELF64 üretiminde MIR_LOAD_CONST işleminde duruyordu. ELF64 üreticisi
+NEW ile oluşturulan sınıfı kimlikle temsil ediyor. Çağrı taraması kurucu,
+doğrudan yöntem ve yıkıcıları kapsıyor. STRING alanları uzunluk bilgisiyle
+kopyalanıyor. fields.uxb yedi yolda da 3, 3, 3, 66 ve 3 üretti.
+
+### KAPSAM-133 — DELETE ve nesnenin ikinci başvurusu (çözüldü)
+
+İlk ELF64 denemesinde DELETE yıkıcıyı çağırmıyordu. Artık yıkıcı çalışırken
+alanlarını okuyabiliyor. Aynı nesnenin başka bir başvuru üzerinden tekrar
+silinmesi yıkıcıyı çalıştırmıyor. Yeni bir nesne oluşturulduğunda eski
+başvuruyla alan okuması reddediliyor. tests/elf_text/delete_text.uxb ve
+two_fields.uxb iki farklı nesne ve iki alanı sınar. 2048 kez oluşturma,
+yöntem çağrısı ve silme denemesi AST, MIR ve bellek denetimli ELF64 üzerinde
+8192 verdi. Tekrar için linux/tests/check_text.sh kullanılabilir.
+
+### KAPSAM-134 — ELF64 sayısal sınıf alanları (açık)
+
+tests/oop_parity/ctor_this_me.uxb iki I32 alanını THIS ve ME üzerinden
+yazıyor. ELF64 üretimi 17 numaralı MIR_FIELD_STORE işleminde duruyor.
+Alanların genişliği ve işaret bilgisi korunmalı. Yöntem toplamı 7 vermeli.
+Sanal çağrı ve kalıtım zinciri için ayrıca doğrulama gerekiyor.

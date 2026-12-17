@@ -48,3 +48,14 @@ SPACE ve STRING işlemlerini sınar. `tests/native_nul` altındaki
   değiştirir. Birleştirmede dördüncü indeksin metni kullanılmalıdır.
 - `local_text` yerel dizi yok edildikten sonra işlevin döndürdüğü
   metnin geçerliliğini ve STR ile negatif sayı ve sıfır dönüşümünü sınar.
+
+## Sınıf alanlarında metin
+
+- `two_fields` iki nesnenin iki ayrı STRING alanını ve parametre alan bir
+  yöntemi sınar. Kaynak alan değişince önceki kopya değişmez. İki nesne
+  de silindikten sonra saklanan yöntem sonucu hâlâ `AB!` olmalıdır.
+- `delete_text` aynı nesneyi iki farklı değişken üzerinden siler.
+  Yıkıcı her nesne için bir kez çağrılır. Yıkıcı kendi alanını okuyabilir.
+- `tests/native_nul/fields.uxb` içinde uzunluğu 3 olan metin A, sıfır ve B
+  baytlarını içerir. Alan değiştirildikten ve nesne silindikten sonra
+  kopyanın uzunluğu yine 3 olmalıdır.
