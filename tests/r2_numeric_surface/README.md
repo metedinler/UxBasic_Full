@@ -236,3 +236,15 @@ INPUT # ile sınırlıdır. Bir dosya eksik veya farklıysa örnek başarısızd
 komutu büyük ve karışık harflerle SQR ve SQRT için altı motorun sözcük
 çıktısını inceler. Yalnızca SQR anahtar sözcüktür. SQRT bir işlev
 olarak çağrıldığında TIP-P6 hatası beklenir.
+
+B-015 için pipe_order.uxb önce 9, ardından 4 yazmalıdır. İki çağrının
+sonuçları aynı sırada Difference yordamına gider. AST ve MIR dışa
+aktarımlarında bu ilişkiyi aşağıdaki komutlarla denetleyebilirsiniz.
+
+```powershell
+bin/uxb.exe run tests/r2_numeric_surface/pipe_order.uxb --ast-json-out build/pipe_ast.json --mir-json-out build/pipe_mir.json
+python tests/r2_numeric_surface/check_pipe_ir.py build/pipe_ast.json build/pipe_mir.json
+```
+
+ONE ve ZERO için operators_codex2/aliases.uxb, CHECK ve END CHECK için
+tip_p5_check_20261121 içindeki dört program ve cases.json kullanılır.

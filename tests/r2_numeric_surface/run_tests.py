@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import importlib.util, json, sys
-from flow_cases import FLOW, RETIRED, TYPES, REJECTIONS
+from flow_cases import CHECK_PROGRAMS, FLOW, RETIRED, TYPES, REJECTIONS
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +40,8 @@ def main():
                  "layout", "records", "rotations", "assertions", "optional", "bigi", "bigi_ops", "bigi_boundary", "bigi_initializer", "bigi_zero",
                  "contracts", "f80", "f128", "brackets", "literal_nested", "literal_dict", "literal_set",
                  "rational", "rational_sign", "timer", "randomize", "rng_sequence", "rng_reseed", "rng_high",
-                 "def_defaults", "def_ranges", "def_original", "def_override", "cursor", "unicode_cursor", *OPERATORS]
+                 "def_defaults", "def_ranges", "def_original", "def_override", "cursor", "unicode_cursor",
+                 "choice_expr", "pipe_expr", "pipe_order", *OPERATORS]
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -53,6 +54,17 @@ def main():
         (positive / (stem + ".uxb")).write_bytes((folder / (stem + ".uxb")).read_bytes())
         if stem == "channel":
             (positive / "expected/channel.txt").write_bytes((folder / "expected/channel.txt").read_bytes())
+    alias_root = fixture_root.parent / "operators_codex2"
+    positives.append("aliases")
+    (positive / "aliases.uxb").write_bytes((alias_root / "aliases.uxb").read_bytes())
+    (positive / "expected/aliases.txt").write_bytes((alias_root / "aliases.expected.txt").read_bytes())
+    check_root = fixture_root.parent / "tip_p5_check_20261121"
+    oracles = json.loads((check_root / "cases.json").read_text(encoding="utf-8"))
+    for stem in CHECK_PROGRAMS:
+        positives.append(stem)
+        (positive / (stem + ".uxb")).write_bytes((check_root / (stem + ".uxb")).read_bytes())
+        oracle = oracles[stem]["output"].rstrip("\n") + "\n"
+        (positive / "expected" / (stem + ".txt")).write_text(oracle, encoding="utf-8")
     ref_root = fixture_root.parent / "r2_ref_views"
     for case in ("refs", "local", "narrow", "copy"):
         stem = "ref_" + case

@@ -13805,3 +13805,20 @@ SQR tek karekök yerleşik işlevi. Büyük ve karışık harflerle sözcük
 türü ve çağrı denetimi 24/24, çalışma zamanı 6/6 geçti. Tür kayıt
 çıktısında yalnızca SQR var. Ana paket sözcük değişikliğinden önce,
 hedefli SQR testleri değişiklikten sonra çalıştırıldı.
+
+### R2 — B-015 ve koşullu ifadeler
+
+0751ec42 derlemesiyle ana paket 2952/2952, dahili VAL denetimi 66/66,
+DATA 54/54 geçti. SQR anahtar sözcük temizliği bu koşuya dahildir.
+
+B-015 kapsamında `3 |> AddTo(4)` çağrısı altı motorda da tek argüman
+nedeniyle reddediliyordu. Ayrıştırıcı sol değeri çağrı doğrulamasından
+önce ilk argüman olarak bir kez bağlıyor. Çıplak hedeflerin mevcut
+gösterimi korunuyor. Açık argüman, zincir, işlem önceliği, SQR, LEFT,
+VALI32, yan etkili seçim ve takma ad örnekleri 24/24 geçti. AST ve
+MIR çıktılarında TraceInt(9) ve TraceInt(4) birer kez aynı sırada
+Difference çağrısına aktarılıyor.
+
+Açık belge çelişkisi. 17 Aralık kılavuzunda ONE hem sayısal 1 hem
+TRUE eş adı olarak yazılmış. Depodaki operators_codex2/aliases.expected.txt
+ve altı motor CINT(ONE) için -1 veriyor. TRUE eş adı korundu.

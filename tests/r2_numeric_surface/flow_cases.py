@@ -309,3 +309,20 @@ for command, code, error, examples in (
     key = "bad_file_" + command
     REJECTIONS[key] = (code, error)
     SYNTAX[command] = (*examples, key)
+
+# ONE/ZERO are BASIC boolean aliases. CINT(TRUE) is -1.
+SYNTAX["ONE"] = ("aliases", "choice_expr", "reserved_one")
+SYNTAX["ZERO"] = ("aliases", "choice_expr", "reserved_zero")
+REJECTIONS["reserved_one"] = ("DIM ONE AS I32", "DIM: 'one' is a reserved uXBasic keyword")
+REJECTIONS["reserved_zero"] = ("DIM ZERO AS I32", "DIM: 'zero' is a reserved uXBasic keyword")
+SYNTAX["?"] = ("choice_expr", "missing_choice_colon")
+REJECTIONS["missing_choice_colon"] = ("PRINT 1 ? 5", "missing : in ternary expression")
+SYNTAX["|>"] = ("pipe_expr", "pipe_order", "missing_pipe_target", "invalid_pipe_target", "pipe_sqr_extra")
+REJECTIONS["missing_pipe_target"] = ("PRINT 1 |>", "expression expected near EOL")
+REJECTIONS["invalid_pipe_target"] = ("PRINT 1 |> 2", "|> target must be identifier")
+REJECTIONS["pipe_sqr_extra"] = ("PRINT 16 |> SQR(2)", "SQR expects exactly 1 argument")
+CHECK_PROGRAMS = ("p5_tasma", "p5_dar", "p5_genis", "p5_bolme")
+SYNTAX["CHECK"] = (*CHECK_PROGRAMS, "missing_end_check")
+SYNTAX["END CHECK"] = (*CHECK_PROGRAMS, "missing_end_check", "stray_end_check")
+REJECTIONS["missing_end_check"] = ("CHECK\nPRINT 1", "missing END CHECK")
+REJECTIONS["stray_end_check"] = ("END CHECK", "END: unexpected arguments")
