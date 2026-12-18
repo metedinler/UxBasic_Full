@@ -371,7 +371,14 @@ function uxbGraphemeCount(value) {
     return parse;
   })();
 
-  const rational = (n, d) => { if (d < 0) { n = -n; d = -d; } let a = Math.abs(n), b = Math.abs(d); while (b) { const t = a % b; a = b; b = t; } const g = a || 1; return { __uxbRational: true, n: n / g, d: d / g }; };
+  const rationalInteger = v => typeof v === "bigint" ? v : BigInt(Math.trunc(v ?? 0));
+  const rational = (n, d) => {
+    if (d < 0n) { n = -n; d = -d; }
+    let a = n < 0n ? -n : n, b = d;
+    while (b) { const t = a % b; a = b; b = t; }
+    return { __uxbRational: true, n: n / a, d: d / a };
+  };
+  const rationalOperand = v => v?.__uxbRational ? v : { n: rationalInteger(v), d: 1n };
   const formatNumber = (value) => value && value.__uxbRational ? `${value.n}/${value.d}` : formatSignificantNumber(value, 16);
 
   // S-085: I64/U64 JS tasiyicisi hibrittir: deger |x| <= 2^53-1 ise Number (ayirma yok, hizli yol), disindaysa BigInt
@@ -732,18 +739,18 @@ function uxbGraphemeCount(value) {
           if (kind === "BIGI" || kind === "BIGINT") return BigInt(value);
           return fail("UXB_BIG_RUNTIME_REQUIRED", `BIGINIT ${kind} requires a real external precision runtime`);
         }
-        case "RATIONAL.FROM_I64": return rational(Number(a[0] ?? 0), 1);
-        case "RATIONAL.FROM_PAIR": { const n = Number(a[0] ?? 0), d = Number(a[1] ?? 0); if (d === 0) return fail("UXB_INTERP_ERR_DIV_ZERO", "RATIONAL.FROM_PAIR divide by zero"); return rational(n, d); }
-        case "RATIONAL.ADD": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return rational(x.n * y.d + y.n * x.d, x.d * y.d); }
-        case "RATIONAL.SUB": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return rational(x.n * y.d - y.n * x.d, x.d * y.d); }
-        case "RATIONAL.MUL": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return rational(x.n * y.n, x.d * y.d); }
-        case "RATIONAL.DIV": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; if (y.n === 0) return fail("UXB_INTERP_ERR_DIV_ZERO", "RATIONAL.DIV divide by zero"); return rational(x.n * y.d, x.d * y.n); }
-        case "RATIONAL.EQ": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return x.n * y.d === y.n * x.d ? -1 : 0; }
-        case "RATIONAL.NE": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return x.n * y.d !== y.n * x.d ? -1 : 0; }
-        case "RATIONAL.LT": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return x.n * y.d < y.n * x.d ? -1 : 0; }
-        case "RATIONAL.LE": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return x.n * y.d <= y.n * x.d ? -1 : 0; }
-        case "RATIONAL.GT": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return x.n * y.d > y.n * x.d ? -1 : 0; }
-        case "RATIONAL.GE": { const x = a[0]?.__uxbRational ? a[0] : { n: Number(a[0] ?? 0), d: 1 }, y = a[1]?.__uxbRational ? a[1] : { n: Number(a[1] ?? 0), d: 1 }; return x.n * y.d >= y.n * x.d ? -1 : 0; }
+        case "RATIONAL.FROM_I64": return rational(rationalInteger(a[0]), 1n);
+        case "RATIONAL.FROM_PAIR": { const n = rationalInteger(a[0]), d = rationalInteger(a[1]); if (d === 0n) return fail("UXB_INTERP_ERR_DIV_ZERO", "RATIONAL.FROM_PAIR divide by zero"); return rational(n, d); }
+        case "RATIONAL.ADD": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return rational(x.n * y.d + y.n * x.d, x.d * y.d); }
+        case "RATIONAL.SUB": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return rational(x.n * y.d - y.n * x.d, x.d * y.d); }
+        case "RATIONAL.MUL": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return rational(x.n * y.n, x.d * y.d); }
+        case "RATIONAL.DIV": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); if (y.n === 0n) return fail("UXB_INTERP_ERR_DIV_ZERO", "RATIONAL.DIV divide by zero"); return rational(x.n * y.d, x.d * y.n); }
+        case "RATIONAL.EQ": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return x.n * y.d === y.n * x.d ? -1 : 0; }
+        case "RATIONAL.NE": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return x.n * y.d !== y.n * x.d ? -1 : 0; }
+        case "RATIONAL.LT": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return x.n * y.d < y.n * x.d ? -1 : 0; }
+        case "RATIONAL.LE": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return x.n * y.d <= y.n * x.d ? -1 : 0; }
+        case "RATIONAL.GT": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return x.n * y.d > y.n * x.d ? -1 : 0; }
+        case "RATIONAL.GE": { const x = rationalOperand(a[0]), y = rationalOperand(a[1]); return x.n * y.d >= y.n * x.d ? -1 : 0; }
         default:
           return fail("UXB_JS_BUILTIN_UNSUPPORTED", `unsupported uXBasic builtin on JavaScript target: ${op}`);
       }

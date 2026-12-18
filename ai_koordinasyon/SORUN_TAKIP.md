@@ -14397,3 +14397,10 @@ Sekiz program 48/48 geçti. Sayısal IR sınaması 218 AST ve 762 MIR
 kimliğiyle geçti. SQR korunuyor, SQRT ve MIR_SQRT kayıtlı değil.
 MIR rutin sınırı, ana gövde, ELSEIF ve MEMCOPY kararlarında AST
 kimliklerini kullanıyor. Kayıt dışı uzantılarda metin uyumu sürüyor.
+
+S-112 geniş değerler — lib_wide tek argümanda 9007199254740993/1,
+iki argümanda -5/4294967297 bekliyor. JS dönüşümünde BigInt, WASM
+çağrısında işaretli 64 bit için iki 32 bit parça kullanılıyor. Bu
+örnek önce 4/6, düzeltme sonrasında 6/6 geçti. Toplam dokuz olumlu
+program 54/54, lib_zero ve lib_divzero çalışma zamanı hataları 12/12,
+hatalı bildirimler 18/18 geçti. Taşma sınırlarının tamamı açık.

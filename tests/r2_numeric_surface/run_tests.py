@@ -63,7 +63,13 @@ def main():
                       *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
                       "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
                       "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime",
-                      "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested", "lib_order"))
+                      "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested", "lib_order",
+                      "lib_wide"))
+    runtime_errors = fixture_root / "runtime_errors.json"
+    failures = json.loads(runtime_errors.read_text(encoding="utf-8"))
+    if set(failures).intersection(positives):
+        raise ValueError("Runtime rejection cannot replace a positive oracle")
+    positives.extend(failures)
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -126,7 +132,8 @@ def main():
 
     def run_positive():
         run = six.run([sys.executable, ROOT / "tests/support/run_six_engine_parity.py", "--compiler", compiler,
-                       "--suite", positive, "--out", parity, "--exact-lines", "--engines", *engines], ROOT, max(600, 6 * len(positives)))
+                       "--suite", positive, "--out", parity, "--runtime-errors", runtime_errors,
+                       "--exact-lines", "--engines", *engines], ROOT, max(600, 6 * len(positives)))
         results = json.loads((parity / "results.json").read_text(encoding="utf-8")) if (parity / "results.json").is_file() else {}
         cases = results.get("cases", [])
         required = {(stem, engine) for stem in positives for engine in engines}
