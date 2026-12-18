@@ -221,6 +221,26 @@ if (!$SkipX86) {
     Invoke-FbcBuild $fbc32 $source $x86temp 'x86' (Join-Path $logs 'compiler_x86_fbc.log') -ReleaseMode:$releaseMode
     Move-Item -Force $x86temp $x86
 }
+# Keep one executable at the selected path. Record the binary's own version,
+# not the version of a potentially newer checkout.
+$versionText = (& $x64 --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $versionText -notmatch '^uXBasic (\d+\.\d+\.\d+)'uxb.compiler_hosts.v1';x64=$x64;x64_alias='';x86=if($SkipX86){''}else{'bin/uxb_x86.exe'};target_codegen='x64';generated_at=(Get-Date).ToString('o')}
+$summary | ConvertTo-Json | Set-Content (Join-Path $build 'compiler_hosts.json') -Encoding UTF8
+Write-Host "OK: x64 compiler=$x64"
+if (!$SkipX86) { Write-Host "OK: x86 host=$(Join-Path $bin 'uxb_x86.exe')" }
+Write-Host 'COMPILER_ARCH=x64'
+exit 0
+) {
+    throw "Cannot verify compiler version for $x64 ($versionText)"
+}
+$binaryVersion = $Matches[1]
+$record = [ordered]@{
+    utc = [DateTime]::UtcNow.ToString('o')
+    exe = [IO.Path]::GetFileName($x64)
+    version = $binaryVersion
+    sha256 = (Get-FileHash -LiteralPath $x64 -Algorithm SHA256).Hash
+}
+$record | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $build 'compiler-history.jsonl') -Encoding UTF8
 $summary=@{schema='uxb.compiler_hosts.v1';x64=$x64;x64_alias='';x86=if($SkipX86){''}else{'bin/uxb_x86.exe'};target_codegen='x64';generated_at=(Get-Date).ToString('o')}
 $summary | ConvertTo-Json | Set-Content (Join-Path $build 'compiler_hosts.json') -Encoding UTF8
 Write-Host "OK: x64 compiler=$x64"
