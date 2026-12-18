@@ -9,6 +9,7 @@ Const UXB_WEB_TASK_STATUS = 1035
 Const UXB_WEB_TASK_CANCEL = 1036
 Const UXB_WEB_TASK_WAIT = 1037
 Const UXB_WEB_TASK_ERROR = 1038
+Const UXB_WEB_TASK_HIGH = 1039
 
 Private Function UXBWebTaskService(ByRef target As String) As Integer
     Select Case target
@@ -32,7 +33,7 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "const __uxbLanes=new Map();" & Chr(10)
     For i As Integer = 0 To m.functionCount - 1
         If UXBTaskIsolated(m.functions(i)) Then
-            s &= "__uxbLanes.set('" & m.functions(i).name & "'," & Str(m.functions(i).paramVarCount) & ");" & Chr(10)
+            s &= "__uxbLanes.set('" & m.functions(i).name & "',{argc:" & Str(m.functions(i).paramVarCount) & ",wide:" & IIf(UXBMIRTypeId(m.functions(i).returnType) = UXB_TID_I64, "true", "false") & "});" & Chr(10)
         End If
     Next
     s &= "const __uxbTasks=new Map();" & Chr(10)
@@ -45,15 +46,15 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  const wt=__uxbThreads();" & Chr(10)
     s &= "  if(!wt || !filename) throw Error('UXB_TASK_WORKER_UNAVAILABLE');" & Chr(10)
     s &= "  if(!__uxbLanes.has(lane)) throw Error('UXB_TASK_LANE_UNSUPPORTED');" & Chr(10)
-    s &= "  args=args.slice(0,__uxbLanes.get(lane)).map(Number);" & Chr(10)
-    s &= "  if(args.some(v=>v!==(v|0))) throw Error('UXB_TASK_ARGUMENT_RANGE');" & Chr(10)
-    s &= "  const state=new Int32Array(new SharedArrayBuffer(12));" & Chr(10)
+    s &= "  const {argc,wide}=__uxbLanes.get(lane); args=args.slice(0,argc).map(wide?BigInt:Number);" & Chr(10)
+    s &= "  if(!wide && args.some(v=>v!==(v|0))) throw Error('UXB_TASK_ARGUMENT_RANGE');" & Chr(10)
+    s &= "  const state=new Int32Array(new SharedArrayBuffer(16));" & Chr(10)
     s &= "  const worker=new wt.Worker(filename,{workerData:{uxbLane:lane,args,state}});" & Chr(10)
     s &= "  const id=__uxbNextTask++;" & Chr(10)
     s &= "  const fail=()=>{if(Atomics.compareExchange(state,0,0,-1)===0) Atomics.notify(state,0);};" & Chr(10)
     s &= "  worker.once('error',fail);" & Chr(10)
     s &= "  worker.once('exit',()=>{fail(); const t=__uxbTasks.get(id); if(t)t.worker=null;});" & Chr(10)
-    s &= "  __uxbTasks.set(id,{state,worker});" & Chr(10)
+    s &= "  __uxbTasks.set(id,{state,worker,wide});" & Chr(10)
     s &= "  return id;" & Chr(10)
     s &= "}" & Chr(10)
     s &= "function __uxbTaskJoin(id,waitOnly=false){" & Chr(10)
@@ -68,7 +69,7 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  if(waitOnly) return 0;" & Chr(10)
     s &= "  if(Atomics.load(s,0)===-2) throw Error('CANCELLED');" & Chr(10)
     s &= "  if(Atomics.load(s,0)<0) throw Error('UXB_TASK_WORKER_FAILED');" & Chr(10)
-    s &= "  return Atomics.load(s,1);" & Chr(10)
+    s &= "  return task.wide?((BigInt(Atomics.load(s,3))<<32n)|BigInt(Atomics.load(s,1)>>>0)):Atomics.load(s,1);" & Chr(10)
     s &= "}" & Chr(10)
     s &= "const __uxbGroups=new Map();" & Chr(10)
     s &= "function __uxbTaskOp(id,a,b){" & Chr(10)
@@ -101,12 +102,12 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  const {uxbLane,args,state}=data;" & Chr(10)
     s &= "  Atomics.store(state,2,wt.threadId);" & Chr(10)
     s &= "  const finish=(ok,v)=>{" & Chr(10)
-    s &= "    Atomics.store(state,1,v);" & Chr(10)
+    s &= "    if(typeof v==='bigint'){Atomics.store(state,3,Number(BigInt.asIntN(32,v>>32n)));v=Number(BigInt.asIntN(32,v));} Atomics.store(state,1,v);" & Chr(10)
     s &= "    Atomics.compareExchange(state,0,0,ok);" & Chr(10)
     s &= "    Atomics.notify(state,0);" & Chr(10)
     s &= "  };" & Chr(10)
     s &= "  Promise.resolve().then(()=>table[uxbLane](...args)).then(v=>{" & Chr(10)
-    s &= "    if(typeof v==='bigint') v=Number(v);" & Chr(10)
+    s &= "    if(__uxbLanes.get(uxbLane).wide) return finish(1,BigInt(v)); v=Number(v);" & Chr(10)
     s &= "    if(!Number.isInteger(v) || v!==(v|0)) throw Error('UXB_TASK_RESULT_RANGE');" & Chr(10)
     s &= "    finish(1,v);" & Chr(10)
     s &= "  }).catch(()=>finish(-1,0));" & Chr(10)

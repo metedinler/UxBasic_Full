@@ -14535,3 +14535,13 @@ Node'da check.py --cancellation 6/6, RUNNING ardından iki CANCELLED.
 AST ve MIR ek görev örnekleri 14/14. En çok üç I32 parametreli, I32
 veya türsüz dönüşlü basit yerel işlemlerle sınırlı. Diğer gövdeler için
 yorumlayıcının eşzamanlı yolu sürüyor. Paylaşımlı durum açık.
+
+### Full 129 • I64 görev parametreleri ve sonuçları
+
+Win64 yorumlayıcı iş parçacıkları ve Node JS/WASM için homojen I64
+yuvaları. WASM köprüsünde alt/üst sözcükler, Node'da BigInt taşınır.
+check.py --wide 12/12 geçti. Altı motorda 9007199254741009 ile
+-9007199254741013 tam döndü ve çalışan I64 döngüsü iptal edildi.
+Node'da gerçek iş parçacıklarının aldığı argümanlar ayrıca doğrulandı.
+Karma türler ve üçten çok parametre bu yolun dışında. Açık bulgu olarak
+SPAWN eksik argümanını web hedefleri, I64 yerine metni altı hedef kabul etti.

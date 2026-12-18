@@ -4,5 +4,5 @@ const fs = require('node:fs');
 if (!isMainThread && workerData?.uxbLane) {
     fs.writeFileSync('worker-' + threadId + '.json', JSON.stringify({
         threadId, lane: workerData.uxbLane, args: workerData.args
-    }), {flag: 'wx'});
+    }, (_, v) => typeof v === 'bigint' ? String(v) : v), {flag: 'wx'});
 }
