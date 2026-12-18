@@ -14199,3 +14199,11 @@ dış işlevden RETURN ve sonuçsuz dal denetlendi. İlk uygulama yalın
 değişken ataması ve açık tipli DIM ile sınırlı. Adlandırılmış PIPE,
 iç DO üzerinden erken çıkış, FINALLY ve tüm denetim yolları açık.
 Derleme 84 ana paketi 1.152 yürütme ve 3.126 ret ile 4.278/4.278 geçti.
+
+### R2 matrisi — 84
+
+Altı motorun her birinde 366 madde örnekli, 14 kaldırılmış öğe
+beklenen ret ile doğrulandı. Eksik kanıt denetimi 380 satırda geçti.
+110 satır açık. 84 BREAK VALUE ve 453 VALUE döngü örnekleri eklendi.
+86 için ayrı PIPE sınır testinde FINALLY 6/6 geçti. İç DO döngüsünde
+VALUE arkasındaki deyimler çalıştı ve sonucu değiştirdi (0/6).

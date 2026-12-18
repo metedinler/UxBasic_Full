@@ -537,3 +537,5 @@ REJECTIONS.update({
     "pipe_unclosed": ("DIM n AS I32\nn = PIPE 1\nVALUE INPUT", "anonymous PIPE requires END PIPE"),
     "pipe_type": ('DIM n AS I32\nn = PIPE "abc"\nVALUE INPUT\nEND PIPE', "assignment cannot convert TYPE_STRING to TYPE_I32"),
 })
+SYNTAX["PIPE"] = ("pipe_block", "pipe_once", "pipe_text", "pipe_nested", "pipe_outer_return",
+                  "pipe_fallthrough", "pipe_no_value", "pipe_unclosed", "pipe_type")
