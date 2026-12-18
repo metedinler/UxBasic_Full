@@ -14217,3 +14217,15 @@ kolunu atlama ve FINALLY gövdesinin bir kez çalışması dahil sekiz
 anonim PIPE örneği 48/48, dört olumsuz örnek 24/24 geçti. Adresler
 114/114, web sınırları 54/54 geçti. Adlandırılmış PIPE, tüm sonuç ve
 temizleme yolları henüz doğrulanmadı.
+
+### R2 249 / D-078 — MATCH, açık değer kümeleri (Full 89)
+
+Windows x64 çıktısı Wine, JS ve WASM Node üzerinde çalıştırıldı.
+Tek değerlendirme, ilk eşleşme, kapalı aralık, metin ve yalnız eşleşen
+dalda Boolean WHEN çalıştırma örnekleri 18/18 geçti. Eksik ELSE, sayısal
+WHEN, CASE olmadan ELSE, eksik END MATCH ve ELSE sonrası CASE için
+beklenen tanılar 30/30 geçti. SQR 6/6, adres 114/114 geçti.
+Some/Ok/Err bağlaması ve kapalı kümelerde tüm durumları kapsama açık.
+87 ana koşusu 4350/4350 geçti. WSTRING 17/18 ve 89 sanal adres
+ek koşusu 11/24 kaldı. Bulut süreç sınırına ulaşıldı. Bu sonuçlar
+yeniden incelenmeden R2 matrisi ilerletilmedi.

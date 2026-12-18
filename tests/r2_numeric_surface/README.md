@@ -454,3 +454,7 @@ yollarını kapsamaz.
 `pipe_loop` ve `pipe_multiloop` iç döngülerden sonra çalışan bir
 deyimin sonucu ezmediğini sınar. `pipe_finally` ise erken sonuçtan sonra
 FINALLY gövdesinin bir kez çalıştığını doğrular.
+
+R2 249 için match_once, match_text ve match_guard açık değer kümelerinde
+sıralı CASE, dahilî sınırlar, tek değerlendirme ve koşullu WHEN çağrısını
+sınar. flow_cases.py beş geçersiz örneğin beklenen tanılarını içerir.

@@ -540,3 +540,13 @@ REJECTIONS.update({
 SYNTAX["PIPE"] = ("pipe_block", "pipe_once", "pipe_text", "pipe_nested", "pipe_outer_return",
                   "pipe_loop", "pipe_finally", "pipe_multiloop",
                   "pipe_fallthrough", "pipe_no_value", "pipe_unclosed", "pipe_type")
+
+REJECTIONS.update({
+    "match_missing": ("MATCH 1\nCASE 1 THEN PRINT 2\nEND MATCH", "MATCH requires ELSE for an open domain"),
+    "match_guard_number": ("MATCH 1\nCASE 1 WHEN 2 THEN PRINT 3\nELSE PRINT 4\nEND MATCH", "MATCH WHEN requires BOOLEAN"),
+    "match_empty": ("MATCH 1\nELSE PRINT 3\nEND MATCH", "MATCH requires a CASE before ELSE"),
+    "match_unclosed": ("MATCH 1\nCASE 1 THEN PRINT 2\nELSE PRINT 4", "missing END MATCH"),
+    "match_unreachable": ("MATCH 1\nCASE 1 THEN PRINT 2\nELSE PRINT 4\nCASE 5 THEN PRINT 3\nEND MATCH", "MATCH ELSE must be last"),
+})
+SYNTAX["MATCH"] = ("match_once", "match_text", "match_guard", "match_missing", "match_guard_number",
+                   "match_empty", "match_unclosed", "match_unreachable")

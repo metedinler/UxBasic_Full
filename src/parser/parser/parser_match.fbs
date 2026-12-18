@@ -1,0 +1,103 @@
+' D-078: open scalar domains use a single captured expression and ordered
+' branches. The ternary makes the WHEN expression lazy on a pattern miss.
+Private Function MatchBinaryNode(ByRef ps As ParseState, ByRef tk As Token, ByVal opText As String, ByVal lhs As Integer, ByVal rhs As Integer) As Integer
+    Dim node As Integer = MakeNodeFromToken(ps, "BINARY", "", opText, tk)
+    ASTSetLeft ps.ast, node, lhs
+    ASTSetRight ps.ast, node, rhs
+    Return node
+End Function
+
+Private Function ParseMatchStatement(ByRef ps As ParseState, ByRef tk As Token) As Integer
+    Dim src As Integer = ParseExpression(ps)
+    If src < 0 Then ps.lastError = "MATCH requires an expression": Return -1
+    Dim storage As String = "_UXB_MATCH_INPUT_" & LTrim(Str(src))
+    For t As Integer = 0 To ps.lx.tokens.count - 1
+        If UCase(ps.lx.tokens.items(t).lexeme) = storage Then
+            storage &= "_"
+            t = -1
+        End If
+    Next
+    Dim wrapper As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+    Dim always As Integer = MakeSyntheticNumber(ps, "1")
+    ASTAddChild ps.ast, wrapper, always
+    Dim decl As Integer = MakeNodeFromToken(ps, "DIM_STMT", "", "", tk)
+    Dim slot As Integer = MakeNodeFromToken(ps, "DIM_DECL", storage, "", tk)
+    ps.ast.nodes(slot).role = "MATCH_INPUT"
+    Dim typ As Integer = MakeNodeFromToken(ps, "TYPE_REF", "MATCH_INPUT", "", tk)
+    Dim init As Integer = MakeNodeFromToken(ps, "INIT_EXPR", "", "", tk)
+    ASTSetLeft ps.ast, init, src
+    ASTAddChild ps.ast, slot, typ
+    ASTAddChild ps.ast, slot, init
+    ASTAddChild ps.ast, decl, slot
+    ASTAddChild ps.ast, wrapper, decl
+    Dim matchChain As Integer = -1
+    Dim fallback As Integer = 0
+    SkipSeparators ps
+    Do While CurToken(ps).tokKind <> TOK_EOF
+        If IsKw(ps, "END") AndAlso UCase(TokenListAt(ps.lx.tokens, ps.cursorIndex + 1).lexeme) = "MATCH" Then
+            If fallback = 0 Then ps.lastError = "MATCH requires ELSE for an open domain": Return -1
+            AdvanceTok ps
+            AdvanceTok ps
+            Return wrapper
+        End If
+        If fallback Then ps.lastError = "MATCH ELSE must be last": Return -1
+        Dim branch As Integer
+        Dim branchToken As Token = CurToken(ps)
+        Dim isCase As Integer = MatchKeyword(ps, "CASE")
+        If MatchKeyword(ps, "ELSE") Then
+            If matchChain < 0 Then ps.lastError = "MATCH requires a CASE before ELSE": Return -1
+            fallback = 1
+            branch = MakeNodeFromToken(ps, "ELSE_PART", "", "", branchToken)
+            ASTAddChild ps.ast, matchChain, branch
+            MatchKeyword ps, "THEN"
+        Else
+            If isCase = 0 Then ps.lastError = "MATCH requires CASE or ELSE": Return -1
+            Dim pattern As Integer = ParseExpression(ps)
+            If pattern < 0 Then ps.lastError = "MATCH CASE requires a pattern": Return -1
+            Dim probe As Integer = MakeNodeFromToken(ps, "IDENT", storage, "", branchToken)
+            Dim predicate As Integer
+            If MatchKeyword(ps, "TO") Then
+                Dim upper As Integer = ParseExpression(ps)
+                If upper < 0 Then ps.lastError = "MATCH range requires an upper bound": Return -1
+                Dim probe2 As Integer = MakeNodeFromToken(ps, "IDENT", storage, "", branchToken)
+                Dim ge As Integer = MatchBinaryNode(ps, branchToken, ">=", probe, pattern)
+                Dim le As Integer = MatchBinaryNode(ps, branchToken, "<=", probe2, upper)
+                predicate = MatchBinaryNode(ps, branchToken, "AND", ge, le)
+            Else
+                predicate = MatchBinaryNode(ps, branchToken, "=", probe, pattern)
+            End If
+            If UCase(CurToken(ps).lexeme) = "WHEN" Then
+                AdvanceTok ps
+                Dim guardExpr As Integer = ParseExpression(ps)
+                If guardExpr < 0 Then ps.lastError = "MATCH WHEN requires a condition": Return -1
+                Dim guarded As Integer = MakeNodeFromToken(ps, "TERNARY_EXPR", "", "?:", branchToken)
+                ps.ast.nodes(guarded).role = "MATCH_GUARD"
+                Dim noMatch As Integer = MakeSyntheticNumber(ps, "0")
+                ASTSetLeft ps.ast, guarded, predicate
+                ASTSetRight ps.ast, guarded, noMatch
+                ASTAddChild ps.ast, guarded, guardExpr
+                predicate = guarded
+            End If
+            If MatchKeyword(ps, "THEN") = 0 Then ps.lastError = "MATCH CASE requires THEN": Return -1
+            If matchChain < 0 Then
+                matchChain = MakeNodeFromToken(ps, "IF_STMT", "", "", branchToken)
+                ASTAddChild ps.ast, wrapper, matchChain
+                branch = matchChain
+            Else
+                branch = MakeNodeFromToken(ps, "ELSEIF_PART", "", "", branchToken)
+                ASTAddChild ps.ast, matchChain, branch
+            End If
+            ASTAddChild ps.ast, branch, predicate
+        End If
+        SkipSeparators ps
+        Do While CurToken(ps).tokKind <> TOK_EOF
+            If IsKw(ps, "CASE") OrElse IsKw(ps, "ELSE") OrElse IsKw(ps, "END") Then Exit Do
+            Dim stmt As Integer = ParseSimpleStatement(ps)
+            If stmt < 0 Then Return -1
+            ASTAddChild ps.ast, branch, stmt
+            SkipSeparators ps
+        Loop
+    Loop
+    ps.lastError = "missing END MATCH"
+    Return -1
+End Function
