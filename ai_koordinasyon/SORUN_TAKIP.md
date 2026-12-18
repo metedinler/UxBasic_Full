@@ -14333,3 +14333,11 @@ S.Left örneğinde I8 toplamının I16 dönüşü için açık I16(a + b)
 kullanıldı. Bilinmeyen gölgeleme adı, DECLARE ve tanım uyuşmazlığı ve
 bilinmeyen BUILTIN çağrısı 18/18 reddedildi. USING ile karmaşık
 aşırı yüklerin birleşimi ve tüm imza sıralamaları henüz doğrulanmadı.
+
+### R2 Full 98 — d9d8c369
+
+225 program 1350/1350, 549 beklenen ret 3294/3294, toplam 4644/4644.
+Dosya türleri 212, çıktılar 12+42, WSTRING 18+7, VAL 66, DECLARE 36,
+EVENT 216 ve DATA 54 geçti. OPERATOR satırı artık 14 olumlu ve 4
+olumsuz örneğe bağlı. 374 örnekli, 14 kaldırılmış, 102 eşlenmemiş.
+Bu sayılar altı motorun her biri içindir. SHADOW daha sonra eklendi.
