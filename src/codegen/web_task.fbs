@@ -1,0 +1,133 @@
+#ifndef UXB_WEB_TASK_FBS
+#define UXB_WEB_TASK_FBS
+Const UXB_WEB_TASK_SPAWN = 1030
+Const UXB_WEB_TASK_JOIN = 1031
+Const UXB_WEB_GROUP_CREATE = 1032
+Const UXB_WEB_GROUP_ADD = 1033
+Const UXB_WEB_GROUP_JOIN = 1034
+
+Private Function UXBWebTaskService(ByRef target As String) As Integer
+    Select Case target
+    Case "TASK_SPAWN": Return UXB_WEB_TASK_SPAWN
+    Case "TASK_JOIN", "TASK_RESULT", "TASK_WAIT": Return UXB_WEB_TASK_JOIN
+    Case "TASK_GROUP_CREATE": Return UXB_WEB_GROUP_CREATE
+    Case "TASK_GROUP_ADD": Return UXB_WEB_GROUP_ADD
+    Case "TASK_GROUP_JOIN": Return UXB_WEB_GROUP_JOIN
+    End Select
+    Return 0
+End Function
+
+
+' A Node worker owns an isolated module instance. Refuse lanes that need
+' shared state or host callbacks until their transport is available.
+Private Function UXBWebTaskLocal(ByRef fn As MIRFunction, ByVal raw As String) As Integer
+    Dim key As String = UCase(Trim(raw))
+    If key = "" OrElse Left(key, 2) = "__" OrElse key = "TASKIN" OrElse key = "TASKOUT" Then Return 1
+    For i As Integer = 0 To fn.paramVarCount - 1
+        If UCase(fn.paramVars(i)) = key Then Return 1
+    Next
+    For i As Integer = 0 To fn.localVarCount - 1
+        If UCase(fn.localVars(i)) = key Then Return 1
+    Next
+    Return 0
+End Function
+
+Private Function UXBWebTaskIsolated(ByRef fn As MIRFunction) As Integer
+    If Left(UCase(fn.name), Len("__SLOTLANE_THREAD_")) <> "__SLOTLANE_THREAD_" Then Return 0
+    If fn.paramVarCount > 3 OrElse UXBMIRTypeId(fn.returnType) <> UXB_TID_I32 Then Return 0
+    For i As Integer = 0 To fn.paramVarCount - 1
+        If UXBMIRTypeId(fn.paramVarTypes(i)) <> UXB_TID_I32 Then Return 0
+        If i <= UBound(fn.paramByRef) AndAlso fn.paramByRef(i) <> 0 Then Return 0
+    Next
+    For b As Integer = 0 To fn.blockCount - 1
+        For i As Integer = 0 To fn.blocks(b).instructionCount - 1
+            Dim ins As MIRIRInstruction Ptr = @fn.blocks(b).instructions(i)
+            If UXBWebTaskLocal(fn, ins->result) = 0 Then Return 0
+            Select Case ins->opcodeId
+            Case UXB_OPID_LOAD_CONST
+                Continue For
+            Case UXB_OPID_STORE_VAR, UXB_OPID_LOAD_VAR, UXB_OPID_RET, UXB_OPID_ADD, UXB_OPID_SUB, UXB_OPID_MUL, UXB_OPID_NEG
+                For a As Integer = 0 To ins->operandCount - 1
+                    If UXBWebTaskLocal(fn, ins->operands(a)) = 0 Then Return 0
+                Next
+            Case Else
+                Return 0
+            End Select
+        Next
+    Next
+    Return 1
+End Function
+
+Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
+    Dim s As String
+    s &= "const __uxbLanes=new Map();" & Chr(10)
+    For i As Integer = 0 To m.functionCount - 1
+        If UXBWebTaskIsolated(m.functions(i)) Then
+            s &= "__uxbLanes.set('" & m.functions(i).name & "'," & Str(m.functions(i).paramVarCount) & ");" & Chr(10)
+        End If
+    Next
+    s &= "const __uxbTasks=new Map();" & Chr(10)
+    s &= "let __uxbNextTask=1;" & Chr(10)
+    s &= "function __uxbThreads(){" & Chr(10)
+    s &= "  if(typeof require!=='function' || typeof process==='undefined' || !process.versions?.node) return null;" & Chr(10)
+    s &= "  return require('worker_threads');" & Chr(10)
+    s &= "}" & Chr(10)
+    s &= "function __uxbTaskSpawn(lane,args,filename){" & Chr(10)
+    s &= "  const wt=__uxbThreads();" & Chr(10)
+    s &= "  if(!wt || !filename) throw Error('UXB_TASK_WORKER_UNAVAILABLE');" & Chr(10)
+    s &= "  if(!__uxbLanes.has(lane)) throw Error('UXB_TASK_LANE_UNSUPPORTED');" & Chr(10)
+    s &= "  args=args.slice(0,__uxbLanes.get(lane)).map(Number);" & Chr(10)
+    s &= "  if(args.some(v=>v!==(v|0))) throw Error('UXB_TASK_ARGUMENT_RANGE');" & Chr(10)
+    s &= "  const state=new Int32Array(new SharedArrayBuffer(12));" & Chr(10)
+    s &= "  const worker=new wt.Worker(filename,{workerData:{uxbLane:lane,args,state}});" & Chr(10)
+    s &= "  const id=__uxbNextTask++;" & Chr(10)
+    s &= "  const fail=()=>{if(Atomics.compareExchange(state,0,0,-1)===0) Atomics.notify(state,0);};" & Chr(10)
+    s &= "  worker.once('error',fail);" & Chr(10)
+    s &= "  worker.once('exit',fail);" & Chr(10)
+    s &= "  __uxbTasks.set(id,{state,worker});" & Chr(10)
+    s &= "  return id;" & Chr(10)
+    s &= "}" & Chr(10)
+    s &= "function __uxbTaskJoin(id){" & Chr(10)
+    s &= "  const task=__uxbTasks.get(Number(id));" & Chr(10)
+    s &= "  if(!task) throw Error('UXB_TASK_INVALID_HANDLE');" & Chr(10)
+    s &= "  const s=task.state;" & Chr(10)
+    s &= "  while(!Atomics.load(s,0)){" & Chr(10)
+    s &= "    Atomics.wait(s,0,0,1000);" & Chr(10)
+    s &= "    if(task.worker.threadId===-1 && !Atomics.load(s,0)) throw Error('UXB_TASK_WORKER_EXIT');" & Chr(10)
+    s &= "  }" & Chr(10)
+    s &= "  if(Atomics.load(s,0)<0) throw Error('UXB_TASK_WORKER_FAILED');" & Chr(10)
+    s &= "  return Atomics.load(s,1);" & Chr(10)
+    s &= "}" & Chr(10)
+    s &= "const __uxbGroups=new Map();" & Chr(10)
+    s &= "function __uxbTaskOp(id,a,b){" & Chr(10)
+    s &= "  if(id===" & Str(UXB_WEB_TASK_JOIN) & ") return __uxbTaskJoin(a);" & Chr(10)
+    s &= "  if(id===" & Str(UXB_WEB_GROUP_CREATE) & "){const h=__uxbNextTask++; __uxbGroups.set(h,new Set()); return h;}" & Chr(10)
+    s &= "  const group=__uxbGroups.get(Number(a));" & Chr(10)
+    s &= "  if(!group) throw Error('UXB_TASKGROUP_INVALID_HANDLE');" & Chr(10)
+    s &= "  if(id===" & Str(UXB_WEB_GROUP_ADD) & "){" & Chr(10)
+    s &= "    if(!__uxbTasks.has(Number(b))) throw Error('UXB_TASK_INVALID_HANDLE');" & Chr(10)
+    s &= "    group.add(Number(b)); return 0;" & Chr(10)
+    s &= "  }" & Chr(10)
+    s &= "  let first; for(const h of group){try{__uxbTaskJoin(h);}catch(e){first??=e;}}" & Chr(10)
+    s &= "  if(first) throw first; return 0;" & Chr(10)
+    s &= "}" & Chr(10)
+    s &= "function __uxbTaskEntry(table){" & Chr(10)
+    s &= "  if(!__uxbLanes.size) return false; const wt=__uxbThreads(), data=wt?.workerData;" & Chr(10)
+    s &= "  if(!__uxbLanes.has(data?.uxbLane) || !(data.state instanceof Int32Array)) return false;" & Chr(10)
+    s &= "  const {uxbLane,args,state}=data;" & Chr(10)
+    s &= "  const finish=(ok,v)=>{" & Chr(10)
+    s &= "    Atomics.store(state,1,v);" & Chr(10)
+    s &= "    Atomics.store(state,2,wt.threadId);" & Chr(10)
+    s &= "    Atomics.store(state,0,ok);" & Chr(10)
+    s &= "    Atomics.notify(state,0);" & Chr(10)
+    s &= "  };" & Chr(10)
+    s &= "  Promise.resolve().then(()=>table[uxbLane](...args)).then(v=>{" & Chr(10)
+    s &= "    if(typeof v==='bigint') v=Number(v);" & Chr(10)
+    s &= "    if(!Number.isInteger(v) || v!==(v|0)) throw Error('UXB_TASK_RESULT_RANGE');" & Chr(10)
+    s &= "    finish(1,v);" & Chr(10)
+    s &= "  }).catch(()=>finish(-1,0));" & Chr(10)
+    s &= "  return true;" & Chr(10)
+    s &= "}" & Chr(10)
+    Return s
+End Function
+#endif

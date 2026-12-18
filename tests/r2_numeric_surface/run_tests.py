@@ -86,6 +86,11 @@ def main():
             expected = folder / "expected" / (stem + ".txt")
             (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
         positives.append(stem)
+    workers = fixture_root.parent / "r2_task_workers"
+    for stem in ("task_join", "task_shadow", "task_zero", "task_two", "task_group"):
+        positives.append(stem)
+        for rel in (Path(stem + ".uxb"), Path("expected", stem + ".txt")):
+            (positive / rel).write_bytes((workers / rel).read_bytes())
     for stem in ("channel", "binary_seek", "random_records"):
         family = "file_services" if stem == "channel" else "wasm_file_provider"
         folder = fixture_root.parent / family

@@ -706,3 +706,25 @@ REJECTIONS.update({
     "internal_unknown": ("DIM x AS TYPE_UNKNOWN", "unknown type: TYPE_UNKNOWN"),
     "internal_error": ("DIM x AS TYPE_ERROR", "unknown type: TYPE_ERROR"),
 })
+
+SYNTAX["ATOMIC"] = ("atomic_methods", "atomic_bool_add", "atomic_string")
+SYNTAX["MUTEX"] = ("mutex_local", "lock_distinct", "mutex_relock")
+SYNTAX["LOCK"] = ("continue_lock", "lock_exit_paths", "lock_goto_exit", "lock_distinct",
+                  "lock_repeat", "lock_local", "lock_undeclared")
+# File roles are compile-time checks. Only JS and WASM create these artifacts.
+for ext in ("js", "wat", "wasm"):
+    SYNTAX["." + ext.upper()] = ("sample_bas", "sample_uxb", "reject_program." + ext)
+
+REJECTIONS["removed_PARALLEL"] = ("PRINT PARALLEL(1)", "forbidden keyword form: PARALLEL")
+REJECTIONS["parallel_lower"] = ("parallel Worker()", "forbidden keyword form: parallel")
+REJECTIONS.update({
+    "spawn_function": ("FUNCTION Twice(x AS I32) AS I32\nRETURN x * 2\nEND FUNCTION\nDIM t AS TASK = SPAWN Twice(1)", "SPAWN: hedef THREAD veya PARALEL"),
+    "thread_empty": ("THREAD Bad(x AS I32) AS I32\nRETURN\nEND THREAD", "RETURN bir deger dondurmeli"),
+    "task_wrong": ("THREAD Namer(x AS I32) AS STRING\nRETURN STR(x)\nEND THREAD\nDIM t AS TASK OF I32 = SPAWN Namer(1)", "bekleniyor, kaynak TASK OF"),
+    "join_extra": ("THREAD W(x AS I32) AS I32\nRETURN x\nEND THREAD\nDIM t AS TASK OF I32 = SPAWN W(1)\nPRINT t.JOIN(2)", "UXB_TASK_ARITY: TASK.JOIN"),
+})
+REJECTIONS.update({
+    "group_add_empty": ("DIM g AS TASKGROUP\ng.ADD()", "UXB_TASK_ARITY: TASKGROUP.ADD"),
+    "group_join_extra": ("DIM g AS TASKGROUP\ng.JOIN(1)", "UXB_TASK_ARITY: TASKGROUP.JOIN"),
+})
+REJECTIONS["group_add_int"] = ("DIM g AS TASKGROUP\ng.ADD(7)", "UXB_TASK_ARGUMENT")

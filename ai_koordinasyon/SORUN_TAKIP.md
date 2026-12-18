@@ -14470,3 +14470,23 @@ LIBTYPE için RATIONAL ve geçersiz manifest örnekleri eklendi. 490 satırın
 380'inde olumlu ve olumsuz örnek, 14'ünde kaldırılmış yüzey için ret var.
 96 satır eşlenmedi. Her motorda eksik ve bozulan kayıtlarla sınıflandırma
 denetlendi. ELF64 ve KAPSAM-174 beklemede. Wine ve Node kullanıldı.
+
+### H-008 / H-011 / H-015 Win64 ve Node işçileri (123)
+
+THREAD ve PARALEL parametrelerine kendi kapsamları verildi. Aynı isimli
+TASK tutamacı artık I32.JOIN olarak çözülmüyor. TASK ve TASKGROUP yöntem
+aritesi ile ADD girdisinin TASK olması tip çözümlemesinde denetleniyor.
+7 negatif programda altı motorun çıkış kodu ve tam tanısı eşleşti (42/42).
+
+JS ve WASM Node çalıştırıcılarında yalıtılmış I32 işlevleri worker_threads
+ile çalışıyor. tests/r2_task_workers/check.py 30/30 geçti. İki görevde
+ayrı işçi numaraları ve başlangıç argümanları doğrulandı. Ters sırayla
+JOIN, yinelenen JOIN, WAIT, RESULT ve TASKGROUP.ADD/JOIN sınandı.
+Bu ilk dilim en fazla üç I32 değer parametresi, I32 dönüş ve yerel
+aritmetik ile sınırlı. Tarayıcı, paylaşımlı durum, iptal, hata aktarımı
+ve genel görev gövdeleri açık. Donanım düzeyinde eşzamanlılık ölçülmedi.
+
+111 ek kanıt arşivinde 13.744 dosya doğrulandı. 116 ana pakette
+4.992/4.992 geçti. 119 labels.uxb JS zaman aşımı ilk kayıtta korundu,
+ayrı altı motor tekrarında 6/6 geçti. Eski PARALLEL yazımı iki harf
+biçiminde altı motorda reddedildi (12/12).
