@@ -14181,3 +14181,10 @@ indirgeniyor. İç döngüde yalın BREAK dış döngünün sonucunu değiştirm
 30/30 geçti. Normal BREAK kontrolleri 30/30, adresler 114/114 geçti.
 Genel ifade konumları ve VALUE için diğer bloklar henüz açık.
 Derleme 82 ana paketinde 1.122 yürütme ve 3.096 ret 4.218/4.218 geçti.
+
+### R2 matrisi — 82
+
+BREAK dahil 364 örnekli madde ve 14 kaldırılmış öğe için altı motorda
+378 satırın kanıt denetimi geçti. 112 satır açık. R2-84 ile R2-453
+döngü örnekleri sonraki pakete eklendi. Derleme 84 üzerinde dal seçimi
+ve iç içe sonuç kapsamı örnekleri 12/12 geçti. PIPE kapsamı ayrıdır.

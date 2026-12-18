@@ -435,3 +435,8 @@ Erken çıkış sonucu 3'tür. Doğal bitişte ve sıfır yinelemede ELSE
 sonucu kullanılır. WHILE, WEND ile kapanır. DO EACH, LOOP ile kapanır.
 Sonuçsuz BREAK veya EXIT, eksik ELSE, eksik sonuç ve yanlış sonuç
 türü reddedilir. Bu testler genel ifade konumlarını kapsamaz.
+
+`value_nested` içteki VALUE sonucunun dış döngü hedefini değiştirmediğini
+sınar. `value_paths` ise yalnız seçilen dalda sonuç ifadesinin bir kez
+değerlendirildiğini çıktı üzerinden denetler. R2-453 için bu örneklerin
+kapsamı sonuç üreten döngülerdir.

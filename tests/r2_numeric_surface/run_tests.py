@@ -51,7 +51,8 @@ def main():
                       "sizeonce", "sizeroutine", "sizetry", "offset", "offset_memory",
                       "offset_auto", "offset_chain", "offset_branch", "offset_routine",
                       "offset_recursive", "offset_local_memory", "break_loop", "break_nested",
-                      "break_else", "break_inner", "break_each", "value_while", "value_each", "value_inner"))
+                      "break_else", "break_inner", "break_each", "value_while", "value_each", "value_inner",
+                      "value_paths", "value_nested"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

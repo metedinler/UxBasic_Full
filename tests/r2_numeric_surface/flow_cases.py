@@ -526,3 +526,6 @@ REJECTIONS.update({
     "value_empty": ("DIM n AS I32\nn = WHILE 0\nELSE\nVALUE\nWEND", "value loop requires a result expression"),
     "value_nontext": ('DIM n AS I32\nn = WHILE 0\nELSE\nVALUE "text"\nWEND', "assignment cannot convert TYPE_STRING to TYPE_I32"),
 })
+SYNTAX["BREAK VALUE"] = ("value_while", "value_each", "value_inner", "value_no_else",
+                         "value_no_result", "value_exit", "break_value", "value_empty", "value_nontext")
+SYNTAX["VALUE"] = ("value_paths", "value_nested", "value_empty", "value_nontext")
