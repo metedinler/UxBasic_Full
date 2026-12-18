@@ -14341,3 +14341,11 @@ Dosya türleri 212, çıktılar 12+42, WSTRING 18+7, VAL 66, DECLARE 36,
 EVENT 216 ve DATA 54 geçti. OPERATOR satırı artık 14 olumlu ve 4
 olumsuz örneğe bağlı. 374 örnekli, 14 kaldırılmış, 102 eşlenmemiş.
 Bu sayılar altı motorun her biri içindir. SHADOW daha sonra eklendi.
+
+### S-705 — Parametre sayısı (Full 101)
+
+Tek parametreli Left gölgelemesi iki parametreli yerleşik Left
+çağrısını artık yakalamıyor. Dört olumlu program 24/24 ve üç hatalı
+program 18/18 geçti. Aynı sayıda farklı türde parametrelerin tüm
+aşırı yük birleşimleri açık. Rutin imzası, DECLARE ve erişilemeyen
+kod denetimlerinde AST türü doğrudan sayısal kimliğinden okunuyor.

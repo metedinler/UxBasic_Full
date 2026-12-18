@@ -646,3 +646,5 @@ REJECTIONS.update({
                         "DECLARE and FUNCTION must agree on OF SHADOW"),
     "shadow_unknown": ("PRINT BUILTIN.DoesNotExist(1)", "unknown qualified builtin"),
 })
+SYNTAX["SHADOW"] = ("shadow_global", "shadow_ns", "shadow_len", "shadow_arity",
+                    "shadow_invalid", "shadow_conflict", "shadow_unknown")
