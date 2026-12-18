@@ -53,7 +53,7 @@ def main():
                       "offset_recursive", "offset_local_memory", "break_loop", "break_nested",
                       "break_else", "break_inner", "break_each", "value_while", "value_each", "value_inner",
                       "value_paths", "value_nested", "pipe_block", "pipe_once", "pipe_text",
-                      "pipe_nested", "pipe_outer_return"))
+                      "pipe_nested", "pipe_outer_return", "pipe_loop", "pipe_finally", "pipe_multiloop"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

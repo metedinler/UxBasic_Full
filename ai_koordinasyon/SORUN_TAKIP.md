@@ -14207,3 +14207,13 @@ beklenen ret ile doğrulandı. Eksik kanıt denetimi 380 satırda geçti.
 110 satır açık. 84 BREAK VALUE ve 453 VALUE döngü örnekleri eklendi.
 86 için ayrı PIPE sınır testinde FINALLY 6/6 geçti. İç DO döngüsünde
 VALUE arkasındaki deyimler çalıştı ve sonucu değiştirdi (0/6).
+
+### R2-312 — iç döngülerden erken PIPE sonucu, derleme 87
+
+VALUE iç DO gövdesinde yalnız ilk döngüden çıkıyordu. Erken sonuç
+işareti artık çevreleyen döngülere de taşınıyor. İç DO örneği 0/6'dan
+6/6'ya geçti. Birden fazla VALUE içeren FOR/DO, doğal bitişin ELSE
+kolunu atlama ve FINALLY gövdesinin bir kez çalışması dahil sekiz
+anonim PIPE örneği 48/48, dört olumsuz örnek 24/24 geçti. Adresler
+114/114, web sınırları 54/54 geçti. Adlandırılmış PIPE, tüm sonuç ve
+temizleme yolları henüz doğrulanmadı.

@@ -450,3 +450,7 @@ değerini tekrar kullanır. VALUE etkin dalın sonucunu kaydeder ve o bloktan
 Bir normal yol sonuçsuz kalırsa `UXB_VALUE_PATH_MISSING` beklenir.
 Bu örnekler adlandırılmış PIPE, eşzamanlılık veya bütün temizleme
 yollarını kapsamaz.
+
+`pipe_loop` ve `pipe_multiloop` iç döngülerden sonra çalışan bir
+deyimin sonucu ezmediğini sınar. `pipe_finally` ise erken sonuçtan sonra
+FINALLY gövdesinin bir kez çalıştığını doğrular.
