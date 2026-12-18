@@ -2,7 +2,7 @@
 
 Each compiler invocation gets a fresh directory. No rejected feature, missing
 artifact or stale output is counted as a successful positive-language probe.
-Outputs are kept as evidence; the runner deletes no workspace files.
+Outputs are retained unless --compact is requested for a fresh output tree.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 import time
+import sys
+import signal
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINES = ('AST', 'MIR', 'MIR-x64', 'AST-x64', 'JS', 'WASM')
@@ -30,6 +32,7 @@ def run(args, cwd, timeout):
     start = time.monotonic()
     p = subprocess.Popen([str(a) for a in args], cwd=cwd, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         start_new_session=(os.name == "posix"),
                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     timed_out = False
     try:
@@ -40,7 +43,10 @@ def run(args, cwd, timeout):
             subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'], capture_output=True,
                            creationflags=subprocess.CREATE_NO_WINDOW, check=False)
         else:
-            p.kill()
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         # A Wine debugger or another descendant may still hold the output pipes.
         # Keep the timeout bounded even when the original process has exited.
         try:
@@ -53,6 +59,61 @@ def run(args, cwd, timeout):
     return {'args': [str(a) for a in args], 'exitCode': p.returncode, 'timedOut': timed_out,
             'seconds': round(time.monotonic() - start, 3),
             'stdout': stdout.decode('utf8', 'surrogateescape'), 'stderr': stderr.decode('utf8', 'replace')}
+
+
+def resource_sample(out):
+    # tmpfs is charged to the memory cgroup. Keep it separate from process RSS.
+    sample = {'unixTime': time.time(), 'freeBytes': shutil.disk_usage(out).free}
+    if sys.platform == 'linux':
+        root = Path('/sys/fs/cgroup')
+        for name in ('pids.current', 'memory.current'):
+            try:
+                sample[name] = int((root / name).read_text())
+            except (OSError, ValueError):
+                pass
+        try:
+            for entry in (root / 'memory.stat').read_text().splitlines():
+                name, size = entry.split()
+                if name in ('anon', 'file', 'shmem', 'kernel'):
+                    sample[name] = int(size)
+        except (OSError, ValueError):
+            pass
+    return sample
+
+
+def supervised_main():
+    if sys.platform != 'linux':
+        return main()
+    # Adopt orphaned Wine grandchildren in a separate supervisor. Only this
+    # process calls waitpid(-1), so it cannot steal Popen's children.
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), 'cannot enable child subreaper')
+    runner = os.fork()
+    if runner == 0:
+        return main()
+    status = None
+    adopted = 0
+    deadline = None
+    while True:
+        try:
+            pid, code = os.waitpid(-1, 0 if deadline is None else os.WNOHANG)
+            if pid == 0:
+                if time.monotonic() >= deadline:
+                    print('Child processes still alive 30s after runner exit', file=sys.stderr)
+                    return status or 1
+                time.sleep(0.1)
+                continue
+        except ChildProcessError:
+            break
+        if pid == runner:
+            status = os.waitstatus_to_exitcode(code)
+            deadline = time.monotonic() + 30
+        else:
+            adopted += 1
+    print(f'Collected {adopted} adopted child processes', file=sys.stderr)
+    return status if status is not None and status >= 0 else 1
 
 def main():
     parser = argparse.ArgumentParser()
@@ -69,10 +130,14 @@ def main():
                         help='JSON mapping of negative case stems to required runtime diagnostics')
     parser.add_argument('--response-artifacts', action='store_true',
                         help='Run isolated .bas and .uxb fixtures via .uxcli and export frontend and MIR files')
+    parser.add_argument('--compact', action='store_true',
+                        help='Remove successful per-engine outputs after checking them. '
+                             'Do not use for follow-up artifact checks.')
     parser.add_argument('--only', nargs='*')
     opts = parser.parse_args()
     compiler, suite, out = opts.compiler.resolve(), opts.suite.resolve(), opts.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
+    initial_resources = resource_sample(out)
     node = shutil.which('node')
     w2w = ROOT / 'tools/wabt/bin/wat2wasm.exe'
     if os.name != 'nt':
@@ -248,6 +313,8 @@ def main():
                     'expected': expected, 'actual': actual, 'passed': passed, 'stages': stages}
             if native_runtime is not None:
                 case['nativeRuntime'] = native_runtime
+            if opts.compact and passed:
+                shutil.rmtree(folder)
             cases.append(case)
         return cases
 
@@ -268,7 +335,13 @@ def main():
                 print(f"{label} {Path(case['source']).stem}/{case['engine']}", flush=True)
                 if not case['passed']:
                     print(f"  wanted={case['expected']!r} actual={case['actual'][:1800]!r}", flush=True)
+            latest = resource_sample(out)
+            resources = report.setdefault('resources', {'start': initial_resources, 'samples': []})
+            resources['samples'].append(dict(latest, cases=len(report['cases'])))
+            report['compact'] = opts.compact
             (out / 'results.json').write_text(json.dumps(report, ensure_ascii=True, indent=2), encoding='utf8')
+    if opts.compact and runtime_cache is not None:
+        shutil.rmtree(runtime_cache)
     print(f"Total {len(report['cases'])}; PASS {report['passed']}; FAIL {report['failed']}", flush=True)
     observed = {Path(c["source"]).stem for c in report["cases"]}
     missing = (set(opts.only or []) | set(errors)) - observed
@@ -277,4 +350,4 @@ def main():
     return int(report['failed'] != 0 or not report['cases'] or bool(missing))
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(supervised_main())
