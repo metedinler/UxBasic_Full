@@ -14429,3 +14429,16 @@ Worker süreçleri arasında dışlama kanıtı değildir.
 95ed9661 ek paket sonuçlarının arşivinde 13.533 kayıt doğrulandı.
 Adres 114/114, işaretçi 60/60 ve yerel adres 16/16, genişlik 42/42
 ve 6/6, SQR 6/6 ve 24/24, işleç 66/66, çağrı argümanı 12/12 geçti.
+
+### R2 / DECLARE çağrı kuralı ve I-031 iç tip denetimi (Win64, 118)
+
+DECLARE artık yinelenen veya çelişen CDECL ve STDCALL niteleyicilerini
+UXB_DECLARE_CALLCONV ile reddediyor. İleri bildirim ve çağrı 12/12,
+dışa aktarılan AST op alanları 12/12, geçersiz bildirimler 24/24 geçti.
+Kapsam derleme zamanı sözdizimi. Harici DLL çağrısı sınanmadı.
+
+MIR doğrulaması metin değerleri yerine sonuç ve operand tip kimlikleriyle
+bildirilen tipleri denetliyor. Win64 mir_type_guard.bas testinde uzatılmış
+operand alanları, geçersiz kapasite ve üç iç tip sınandı. Altı motorda
+literal metin 6/6, TYPE_ERROR ve TYPE_UNKNOWN tip bildirimi reddi 12/12.
+Bu sonuçlar CATCH içindeki hata türünün davranışını kapsamıyor.

@@ -695,3 +695,14 @@ REJECTIONS.update({
 })
 SYNTAX["LIBTYPE"] = ("lib_fraction", "lib_div", "lib_mul", "lib_sub", "lib_implicit",
                      "lib_nested", "lib_compare", "lib_order", "lib_missing", "lib_literal", "lib_extension")
+
+REJECTIONS.update({
+    "cdecl_duplicate": ("DECLARE FUNCTION F CDECL cdecl() AS I32", "UXB_DECLARE_CALLCONV"),
+    "stdcall_duplicate": ("DECLARE SUB F stdcall STDCALL()", "UXB_DECLARE_CALLCONV"),
+    "cdecl_conflict": ('DECLARE FUNCTION F CDECL LIB "example.dll" STDCALL() AS I32', "UXB_DECLARE_CALLCONV"),
+    "stdcall_conflict": ("DECLARE SUB F STDCALL CDECL()", "UXB_DECLARE_CALLCONV"),
+})
+REJECTIONS.update({
+    "internal_unknown": ("DIM x AS TYPE_UNKNOWN", "unknown type: TYPE_UNKNOWN"),
+    "internal_error": ("DIM x AS TYPE_ERROR", "unknown type: TYPE_ERROR"),
+})

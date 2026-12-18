@@ -64,7 +64,8 @@ def main():
                       "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
                       "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime",
                       "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested", "lib_order",
-                      "lib_wide", "mutex_local", "lock_distinct"))
+                      "lib_wide", "mutex_local", "lock_distinct",
+                      "declare_cdecl", "declare_stdcall", "internal_type_literals"))
     runtime_errors = fixture_root / "runtime_errors.json"
     failures = json.loads(runtime_errors.read_text(encoding="utf-8"))
     if set(failures).intersection(positives):
