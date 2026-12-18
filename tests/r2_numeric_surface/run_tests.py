@@ -24,6 +24,8 @@ def file_oracle(stem, engine):
         return "records.bin", bytes.fromhex("e8030000d007")
     # Cross-compiled PE programs run under Wine. Node uses its host newline.
     newline = os.linesep if engine in ("JS", "WASM", "ELF64") else "\r\n"
+    if stem == "file_float":
+        return "uxb_roundtrip.txt", f"39.5{newline}FILE{newline}".encode("ascii")
     if stem == "fh_okuma_geri":
         return "fh_rw.txt", f"bir{newline}iki{newline}".encode("ascii")
     return "uxb_roundtrip.txt", f"39{newline}FILE{newline}".encode("ascii")
@@ -57,7 +59,8 @@ def main():
                       "match_once", "match_text", "match_guard", "field_modes", "field_scope",
                       "friend_call", "restricted_inside", "inside_module", "inside_namespace",
                       *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
-                      "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state"))
+                      "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
+                      "file_alias", "file_many", "file_number", "file_float"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -135,7 +138,8 @@ def main():
             stem = Path(case["source"]).stem
             engine = case["engine"]
             ok = case["passed"]
-            if stem in ("channel", "binary_seek", "random_records", "fh_okuma_geri"):
+            if stem in ("channel", "binary_seek", "random_records", "fh_okuma_geri",
+                        "file_alias", "file_many", "file_number", "file_float"):
                 name, expected = file_oracle(stem, engine)
                 target = parity / stem / engine / name
                 actual = target.read_bytes() if target.is_file() else None

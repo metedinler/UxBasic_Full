@@ -7888,12 +7888,13 @@ Politika belgelerinin atıf yaptığı üç Python aracı kaynak ağacında yokt
 **Düzeltme:** yok. Kabul ölçütü: kayıttaki program AST, MIR, x64 ve JS'te (WASM destekliyorsa onda da) hedef davranışı verir; bu program yeni bir model testi olarak eklenir. Testi geçecek biçimde değiştirmek ya da beklentiyi gevşetmek çözüm sayılmaz.
 
 ## S-494 — [G-DOSYA-6] `INPUTF [#]kanal, hedef[, …]` deyimi (dil yüzeyi analizi, 2026-07-02: deyim kaydında vardır, sözcük tablosunda … (AST, MIR, x64, JS)
-**Bulundu:** 2026-10-13 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `ACIK` · **Tür:** EKSİK (öncelik 5/6) · **Etkilenen:** AST, MIR, x64, JS · **Kılavuz kaydı:** G-DOSYA-6 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
+**Bulundu:** 2026-10-13 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `KISMEN-YAPILDI-DOGRULANDI` · **Tür:** EKSİK (öncelik 5/6) · **Etkilenen:** AST, MIR, x64, JS · **Kılavuz kaydı:** G-DOSYA-6 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`
 `INPUTF [#]kanal, hedef[, …]` deyimi (dil yüzeyi analizi, 2026-07-02: deyim kaydında vardır, sözcük tablosunda yoktur) çalışmaz: `INPUTF #1, x` bir işlev çağrısı sanılır ve "UXB_CALL_PAREN_REQUIRED: CALL: missing ( after inputf" ile ayrıştırmada reddedilir (20261013 ikilisi; 20261007 ikilisi aynı satırı "PARSER_STMT_FAIL … statement parse failed" ile reddeder). Aynı dosyayı `INPUT #1, s` ile okumak dört motorda çalışır
 **Geçici çözüm (kılavuzda önerilen, sorunu ÇÖZMEZ):** Dosyadan okumak için `INPUT #n, değişken` kullanın (metin okuyup `VAL` ile çevirin, G-DOSYA-1)
 **Hedef:** Tasarım belgelerindeki özellik uygulanır (kılavuzda ◇ HEDEF olarak anılır); uygulanana dek açık ret.
-**Kök neden:** araştırılmadı; gözlem kılavuz yazımı sırasında yapıldı. En küçük yeniden üretim, Kılavuz V2'nin ilgili bölümündeki örnek ve Ek G satırıdır (`docs/tasarim/uXBasic_Hedeflenen_Sistem_ve_Kullanma_Kilavuzu_V2_TR.md`).
-**Düzeltme:** yok. Kabul ölçütü: kayıttaki program AST, MIR, x64 ve JS'te (WASM destekliyorsa onda da) hedef davranışı verir; bu program yeni bir model testi olarak eklenir. Testi geçecek biçimde değiştirmek ya da beklentiyi gevşetmek çözüm sayılmaz.
+**Kök neden** — INPUTF sözcük tablosuna, MIR ve AST-x64 deyim seçimine bağlı değildi. AST-x64 sayısal okumada satır sonunu bırakıyordu. MIR-x64 VAL sonucunu hedef türe çevirmiyordu.
+**Düzeltme** — Kanalı bir kez değerlendirip satırları sırayla oku. R2 file_alias, file_many, file_number ve file_float ile Win64/Wine ve Node üzerinde 24/24 olumlu, 24/24 olumsuz kontrol ve 24 dosya bayt denetimi geçti. Uzun satırlar ve sınır değerleri açık.
+
 
 ## S-495 — [G-HEDEF-28] Tasarım (`docs/FP_EXTENSION_ROADMAP_AFTER_STAGE4.md`): `F80` korunur ve harici bir kayan nokta çalışma zamanıyla … (MIR, x64, JS, WASM)
 **Bulundu:** 2026-10-13 (Claude, Kılavuz V2 örnek doğrulaması ve yoklama koşuları) · **Durum:** `ACIK` · **Tür:** EKSİK (öncelik 5/6) · **Etkilenen:** MIR, x64, JS, WASM · **Kılavuz kaydı:** G-HEDEF-28 · Denenen derleyici: `bin\uxb_kilavuz_20261007.exe`

@@ -661,3 +661,12 @@ REJECTIONS["getkey_extra"] = ("PRINT GETKEY(1)", "GETKEY expects exactly 0 argum
 SYNTAX["INKEY"] = ("nonblocking", "key_state", "key_queue", "inkey_missing", "inkey_extra",
                    "inkey_flags", "inkey_literal", "inkey_string", "inkey_constant")
 SYNTAX["GETKEY"] = ("key_queue", "getkey_extra")
+
+REJECTIONS.update({
+    "inputf_comma": ("DIM s AS STRING\nINPUTF #1 s", "INPUT#: missing comma after file handle"),
+    "inputf_handle": ("DIM s AS STRING\nINPUTF #, s", "INPUT#: file handle expected"),
+    "inputf_missing": ("INPUTF 1,", "INPUT#: target expression expected"),
+    "inputf_literal": ("INPUTF 1, 9", "INPUT#: targets must be IDENT"),
+})
+SYNTAX["INPUTF"] = ("file_alias", "file_many", "file_number", "file_float",
+                    "inputf_comma", "inputf_handle", "inputf_missing", "inputf_literal")
