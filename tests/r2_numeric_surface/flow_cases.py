@@ -670,3 +670,11 @@ REJECTIONS.update({
 })
 SYNTAX["INPUTF"] = ("file_alias", "file_many", "file_number", "file_float",
                     "inputf_comma", "inputf_handle", "inputf_missing", "inputf_literal")
+
+REJECTIONS.update({
+    "wide_number": ("DIM n AS I32 = 4\nPRINT WSTRPTR(n)", "WSTRPTR requires a WSTRING argument"),
+    "wide_narrow": ('DIM n AS STRING = "a"\nPRINT WSTRPTR(n)', "WSTRPTR requires a WSTRING argument"),
+    "wide_zero": ("PRINT WSTRPTR()", "WSTRPTR expects"),
+    "wide_extra": ("DIM n AS WSTRING\nPRINT WSTRPTR(n,n)", "WSTRPTR expects"),
+})
+SYNTAX["WSTRPTR"] = ("wide", "wide_empty", "wide_narrow", "wide_number", "wide_zero", "wide_extra")

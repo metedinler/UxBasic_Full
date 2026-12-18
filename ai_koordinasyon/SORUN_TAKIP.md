@@ -14361,3 +14361,15 @@ ile dört Windows yolunda ve Node sağlayıcısıyla iki web yolunda
 birleşik sıra 6/6 geçti. Fiziksel klavye ve özel tuşlar sınanmadı.
 Önceki 101 koşusunda 1374 pozitiften üç WASM dönüşümü ve iki JS
 çalıştırması başarısız oldu. Bu koşuyla kapsam artırılmadı.
+
+### S-076 — WSTRPTR, UTF-16
+
+WSTRPTR artık sayısal 764 kimliğiyle WSTRING kabul ediyor. AST ve
+MIR yorumlayıcıları ile iki Windows x64 yolu sonu sıfırla biten
+UTF-16 birimlerini sabit bellekte tutuyor. JS ve WASM bu birimleri
+kendi adres alanında UTF-16LE olarak okuyor. wide ve wide_empty
+programlarının altı motorda 12/12 çıktısı ve dört hatalı çağrının
+24/24 tanısı doğrulandı. A, ü ve 🙂 sırasıyla 65, 252, 55357 ve 56898
+birimlerini verdi. Boş dizgenin ilk birimi sıfır. Bu kayıt yalnızca
+okumayı kapsıyor. Yeniden atama sonrası adres ömrü, yazma,
+LPTR ve CODEPTR eşliği açık. Yeni Win64 çalışma zamanı DLL'i gerekir.

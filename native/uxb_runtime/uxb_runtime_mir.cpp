@@ -932,7 +932,7 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_randomize(int64_t seed) {
 
 enum class LengthMode { Grapheme, Scalar, Ascii, Utf16 };
 
-static int64_t unicode_length(const char* value, LengthMode mode) {
+static int64_t unicode_length(const char* value, LengthMode mode, std::u16string* wide = nullptr) {
     const auto text = text_or_empty(value);
     const auto* p = reinterpret_cast<const unsigned char*>(text.data());
     const auto* end = p + text.size();
@@ -949,6 +949,14 @@ static int64_t unicode_length(const char* value, LengthMode mode) {
         }
         if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
             (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) return __uxb_rt_runtime_error_exit("UXB_LEN_UTF8: invalid UTF-8");
+        if (wide) {
+            if (cp <= 0xffff) {
+                wide->push_back(static_cast<char16_t>(cp));
+            } else {
+                wide->push_back(static_cast<char16_t>(0xd800 + ((cp - 0x10000) >> 10)));
+                wide->push_back(static_cast<char16_t>(0xdc00 + (cp & 1023)));
+            }
+        }
         if (mode == LengthMode::Ascii && cp > 127)
             return __uxb_rt_runtime_error_exit("UXB_LEN_ASCII: LEN invalid selector or text encoding: ASCII");
         if (mode != LengthMode::Grapheme) {
@@ -965,6 +973,25 @@ static int64_t unicode_length(const char* value, LengthMode mode) {
         state = transition >> 1;
     }
     return count;
+}
+
+UXB_RT_API const void* UXB_RT_CDECL __uxb_rt_wstrptr(const char* value) {
+    // Node storage keeps references stable across rehashes. Never mutate a pinned string.
+    static std::mutex lock;
+    static std::unordered_map<std::string, std::u16string> pins;
+    std::lock_guard<std::mutex> guard(lock);
+    auto key = text_or_empty(value);
+    auto entry = pins.find(key);
+    if (entry == pins.end()) {
+        if (pins.size() >= 8192) {
+            __uxb_rt_runtime_error_exit("WSTRPTR: pin limit exceeded");
+            return nullptr;
+        }
+        std::u16string units;
+        unicode_length(value, LengthMode::Utf16, &units);
+        entry = pins.emplace(std::move(key), std::move(units)).first;
+    }
+    return entry->second.c_str();
 }
 
 UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_graphemes(const char* value) {
