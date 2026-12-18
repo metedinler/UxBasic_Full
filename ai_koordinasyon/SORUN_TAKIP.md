@@ -14691,3 +14691,23 @@ testi geçti. Sayısal IR 218 AST ve 762 MIR, SQR 6/6 ve 24/24.
 Ek 13 örnek ilk koşuda 72/78. lib_div için gereken RATIONAL manifesti
 test dizinine eklenmemişti. run_tests.py düzeniyle ayrı tekrar 78/78.
 139 hedefli regresyondur. 490 satırın genel tablo kanıtı 137'ye aittir.
+
+### Full 139 • Genel koşu ve kesinti
+
+bdf89c2d, Win64 PE32+, Wine ve Node, UXB_TASK_WORKERS=2.
+İlk yürütme 1.687/1.698. Sekiz WASM üretiminde wat2wasm rc=6,
+üç JS görevinde EAGAIN görüldü. Sekiz WAT dosyası tek başına
+derlendi. İlk tekrar 48/48 yürütme sonrasında seçilmeyen iki hata
+örneğini de bekledi. Hata listesi olmadan SELF_DEADLOCK sınanamadı.
+Seçime uygun hata listesiyle ayrı tekrar 48/48 geçti. Kaynak ve
+derleyici sağlama toplamları ile beklenen çıktılar doğrulandı.
+Bu 48 sonuçla birleşik yürütme 1.698/1.698, negatif 3.618/3.618.
+5.316/5.316 tek koşu sonucu değildir. Süreç sınırı nedeniyle
+geçici hataların nedeni ayrıca incelenmeli.
+
+Dosya türleri 212/212, üretilen dosyalar 12 yürütme ve 60 ret,
+DECLARE 36/36, EVENT 216/216 geçti. Klavye testi kesilince GETKEY
+ve INKEY için Full 139 kanıtı eksik kaldı. R2_20261217.tsv son tam
+sınıflandırma olan 137'yi koruyor. Buluttaki full139-evidence.zip
+içinde 15.035 dosya doğrulandı. GitHub Win64 CI çalışması 50237162976
+başarısız. Adım listesi boş ve günlük isteği 404 döndü.
