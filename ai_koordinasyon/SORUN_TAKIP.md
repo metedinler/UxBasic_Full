@@ -14462,3 +14462,11 @@ win64 seçimi denetlendi. NASM nesnesi C sınama programına bağlandı,
 Wine altında 9/9 sonuç 42, iki ret 2/2. Üretilen BAT çalıştırılmadı.
 IMPORT_NATIVE için JS ve WASM desteği açık. Dört yerel yolun bildirimi
 kabul etmesi, altı motorda dış işlev çağrısı eşliği sayılmadı.
+
+### R2 / 99b076b5 Win64 altı motor (111)
+
+4.896/4.896 geçti. 246 program × 6 çalıştırma ve 3.420 negatif kontrol.
+LIBTYPE için RATIONAL ve geçersiz manifest örnekleri eklendi. 490 satırın
+380'inde olumlu ve olumsuz örnek, 14'ünde kaldırılmış yüzey için ret var.
+96 satır eşlenmedi. Her motorda eksik ve bozulan kayıtlarla sınıflandırma
+denetlendi. ELF64 ve KAPSAM-174 beklemede. Wine ve Node kullanıldı.
