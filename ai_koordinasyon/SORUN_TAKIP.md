@@ -14450,3 +14450,15 @@ Bu sonuçlar CATCH içindeki hata türünün davranışını kapsamıyor.
 JS ve WASM üreticilerinin çıktıları çalıştırıldı. WAT, WASM üretiminde
 kullanıldı. Bu dosyalar için silme ve içerik değiştirme denemelerinin
 altısı da kanıt denetiminde yakalandı. Yorumlayıcılar JS/WASM üretmiyor.
+
+### F-027 / ffi IMPORT göreli kaynak kökü (Win64, 119)
+
+Dosya adıyla çağrılan ffi, aynı klasördeki plus.nasm için hatalı biçimde
+“escapes source/project roots” tanısı veriyordu. Giriş yolu artık kök
+hesabından önce mutlak hale geliyor. Kök ve uzantı denetimleri korunuyor.
+tests/r2_file_types/check_asm_import.py ile .asm, .nasm ve .s için çıplak
+dosya adı, alt klasör ve mutlak yol sınandı. Manifestteki kaynak yolu ve
+win64 seçimi denetlendi. NASM nesnesi C sınama programına bağlandı,
+Wine altında 9/9 sonuç 42, iki ret 2/2. Üretilen BAT çalıştırılmadı.
+IMPORT_NATIVE için JS ve WASM desteği açık. Dört yerel yolun bildirimi
+kabul etmesi, altı motorda dış işlev çağrısı eşliği sayılmadı.
