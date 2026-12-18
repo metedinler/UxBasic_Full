@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import importlib.util, json, sys
-from flow_cases import CHECK_PROGRAMS, PRESENCE_PROGRAMS, POINTER_PROGRAMS, FLOW, RETIRED, TYPES, REJECTIONS
+from flow_cases import OPERATOR_PROGRAMS, CHECK_PROGRAMS, PRESENCE_PROGRAMS, POINTER_PROGRAMS, FLOW, RETIRED, TYPES, REJECTIONS
 from operator_cases import OPERATORS, operator_id
 from oop_cases import fixtures as oop_fixtures
 
@@ -56,7 +56,7 @@ def main():
                       "pipe_nested", "pipe_outer_return", "pipe_loop", "pipe_finally", "pipe_multiloop",
                       "match_once", "match_text", "match_guard", "field_modes", "field_scope",
                       "friend_call", "restricted_inside", "inside_module", "inside_namespace",
-                      "operator_add", "operator_sub", "operator_mul"))
+                      *OPERATOR_PROGRAMS, "arg_div", "arg_fraction"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

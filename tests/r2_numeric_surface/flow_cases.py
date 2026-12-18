@@ -628,3 +628,12 @@ REJECTIONS["operator_missing_end"] = (
     "CLASS Vek\nPUBLIC\nOPERATOR +(other AS Vek) AS Vek\nRETURN other\nEND CLASS",
     "OPERATOR: missing END OPERATOR",
 )
+
+OPERATOR_PROGRAMS = (
+    "operator_add", "operator_sub", "operator_mul", "operator_compare",
+    "operator_div", "operator_idiv", "operator_mod", "operator_and", "operator_or",
+    "operator_xor", "operator_shl", "operator_shr", "operator_rol", "operator_ror",
+)
+SYNTAX["OPERATOR"] = (*OPERATOR_PROGRAMS, "operator_conflict", "magic_conflict",
+                      "operator_duplicate", "operator_missing_end")
+SYNTAX["MAGIC"] += ("operator_conflict", "magic_conflict")

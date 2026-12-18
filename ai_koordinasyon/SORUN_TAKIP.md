@@ -14297,3 +14297,14 @@ FRIEND, RESTRICTED, READONLY, IMMUTABLE ve MUTABLE örnekleri eklendi.
 PRIVATE ve PROTECTED satırları alan erişimi kanıtlarını da gerektiriyor.
 Altı motorun her birinde 373 örnekli, 14 kaldırılmış, 103 eşlenmemiş.
 Bu sınıflandırma 94'ten sonraki OPERATOR düzeltmesini içermiyor.
+
+### MIR-x64 — Kayan noktalı argümanın tamsayı parametresine aktarımı
+
+96'da / işleciyle üretilen 4.0 kurucuya 0 olarak gidiyordu (65/66).
+Beş parametreli Mixed ve Both çağrılarında da aynı aktarım hatası
+görüldü (10/12). 97'de tamsayı parametresine aktarılırken kayan noktalı
+değer sıfıra doğru kesiliyor. XMM4 kullanılarak önceki parametreler
+korunuyor. Yazmaç, yığın ve iki işaretli kesir testi 12/12 geçti.
+Bölme, tamsayı bölmesi, MOD, mantık, kaydırma, döndürme ve altı
+karşılaştırma örnekleri toplam 66/66 geçti. Aralık dışı değerler ve
+U64 üst yarısı ayrıca sınanmalı.
