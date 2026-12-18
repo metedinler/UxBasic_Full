@@ -14490,3 +14490,14 @@ ve genel görev gövdeleri açık. Donanım düzeyinde eşzamanlılık ölçülm
 4.992/4.992 geçti. 119 labels.uxb JS zaman aşımı ilk kayıtta korundu,
 ayrı altı motor tekrarında 6/6 geçti. Eski PARALLEL yazımı iki harf
 biçiminde altı motorda reddedildi (12/12).
+
+### H-016 / Node görev durumu ve PARALEL (124)
+
+tests/r2_task_workers/check.py COMPILER OUT --task-model ile
+spawn_paralel_order, task_group_join ve task_status_wait_cancel örnekleri
+18/18 geçti. JS ve WASM için üç farklı PARALEL işçisinin girdileri ve
+başlatma sırasıyla okunan 9, 16, 25 sonuçları doğrulandı. Tamamlanmış
+göreve iki kez CANCEL gönderilince durum DONE, sonuç 40 kaldı.
+Bu paket çalışan döngünün iptalini kanıtlamaz. I32 iptal döngüsünde AST
+ve MIR yorumlayıcıları SPAWN gövdesinde bekledi. Yerel işçi başlatma
+hatası ile Node EAGAIN görülen ek denemeler geçer kabul edilmedi.

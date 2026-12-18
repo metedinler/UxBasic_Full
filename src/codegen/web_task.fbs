@@ -5,11 +5,19 @@ Const UXB_WEB_TASK_JOIN = 1031
 Const UXB_WEB_GROUP_CREATE = 1032
 Const UXB_WEB_GROUP_ADD = 1033
 Const UXB_WEB_GROUP_JOIN = 1034
+Const UXB_WEB_TASK_STATUS = 1035
+Const UXB_WEB_TASK_CANCEL = 1036
+Const UXB_WEB_TASK_WAIT = 1037
+Const UXB_WEB_TASK_ERROR = 1038
 
 Private Function UXBWebTaskService(ByRef target As String) As Integer
     Select Case target
     Case "TASK_SPAWN": Return UXB_WEB_TASK_SPAWN
-    Case "TASK_JOIN", "TASK_RESULT", "TASK_WAIT": Return UXB_WEB_TASK_JOIN
+    Case "TASK_JOIN", "TASK_RESULT": Return UXB_WEB_TASK_JOIN
+    Case "TASK_WAIT": Return UXB_WEB_TASK_WAIT
+    Case "TASK_STATUS": Return UXB_WEB_TASK_STATUS
+    Case "TASK_CANCEL": Return UXB_WEB_TASK_CANCEL
+    Case "TASK_ERROR": Return UXB_WEB_TASK_ERROR
     Case "TASK_GROUP_CREATE": Return UXB_WEB_GROUP_CREATE
     Case "TASK_GROUP_ADD": Return UXB_WEB_GROUP_ADD
     Case "TASK_GROUP_JOIN": Return UXB_WEB_GROUP_JOIN
@@ -33,8 +41,14 @@ Private Function UXBWebTaskLocal(ByRef fn As MIRFunction, ByVal raw As String) A
 End Function
 
 Private Function UXBWebTaskIsolated(ByRef fn As MIRFunction) As Integer
-    If Left(UCase(fn.name), Len("__SLOTLANE_THREAD_")) <> "__SLOTLANE_THREAD_" Then Return 0
-    If fn.paramVarCount > 3 OrElse UXBMIRTypeId(fn.returnType) <> UXB_TID_I32 Then Return 0
+    If Left(UCase(fn.name), Len("__SLOTLANE_THREAD_")) <> "__SLOTLANE_THREAD_" AndAlso _
+       Left(UCase(fn.name), Len("__SLOTLANE_PARALEL_")) <> "__SLOTLANE_PARALEL_" Then Return 0
+    If fn.paramVarCount > 3 Then Return 0
+    Select Case UXBMIRTypeId(fn.returnType)
+    Case UXB_TID_I32, UXB_TID_VOID
+    Case Else
+        Return 0
+    End Select
     For i As Integer = 0 To fn.paramVarCount - 1
         If UXBMIRTypeId(fn.paramVarTypes(i)) <> UXB_TID_I32 Then Return 0
         If i <= UBound(fn.paramByRef) AndAlso fn.paramByRef(i) <> 0 Then Return 0
@@ -83,24 +97,39 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  const id=__uxbNextTask++;" & Chr(10)
     s &= "  const fail=()=>{if(Atomics.compareExchange(state,0,0,-1)===0) Atomics.notify(state,0);};" & Chr(10)
     s &= "  worker.once('error',fail);" & Chr(10)
-    s &= "  worker.once('exit',fail);" & Chr(10)
+    s &= "  worker.once('exit',()=>{fail(); const t=__uxbTasks.get(id); if(t)t.worker=null;});" & Chr(10)
     s &= "  __uxbTasks.set(id,{state,worker});" & Chr(10)
     s &= "  return id;" & Chr(10)
     s &= "}" & Chr(10)
-    s &= "function __uxbTaskJoin(id){" & Chr(10)
+    s &= "function __uxbTaskJoin(id,waitOnly=false){" & Chr(10)
     s &= "  const task=__uxbTasks.get(Number(id));" & Chr(10)
     s &= "  if(!task) throw Error('UXB_TASK_INVALID_HANDLE');" & Chr(10)
     s &= "  const s=task.state;" & Chr(10)
+    s &= "  const start=Date.now();" & Chr(10)
     s &= "  while(!Atomics.load(s,0)){" & Chr(10)
     s &= "    Atomics.wait(s,0,0,1000);" & Chr(10)
-    s &= "    if(task.worker.threadId===-1 && !Atomics.load(s,0)) throw Error('UXB_TASK_WORKER_EXIT');" & Chr(10)
+    s &= "    if((!task.worker||task.worker.threadId===-1||(!Atomics.load(s,2)&&Date.now()-start>30000)) && Atomics.compareExchange(s,0,0,-1)===0) task.worker?.terminate();" & Chr(10)
     s &= "  }" & Chr(10)
+    s &= "  if(waitOnly) return 0;" & Chr(10)
+    s &= "  if(Atomics.load(s,0)===-2) throw Error('CANCELLED');" & Chr(10)
     s &= "  if(Atomics.load(s,0)<0) throw Error('UXB_TASK_WORKER_FAILED');" & Chr(10)
     s &= "  return Atomics.load(s,1);" & Chr(10)
     s &= "}" & Chr(10)
     s &= "const __uxbGroups=new Map();" & Chr(10)
     s &= "function __uxbTaskOp(id,a,b){" & Chr(10)
     s &= "  if(id===" & Str(UXB_WEB_TASK_JOIN) & ") return __uxbTaskJoin(a);" & Chr(10)
+    s &= "  if(id===" & Str(UXB_WEB_TASK_WAIT) & ") return __uxbTaskJoin(a,true);" & Chr(10)
+    s &= "  const task=__uxbTasks.get(Number(a));" & Chr(10)
+    s &= "  if(id===" & Str(UXB_WEB_TASK_STATUS) & "||id===" & Str(UXB_WEB_TASK_ERROR) & "){" & Chr(10)
+    s &= "    const n=task?Atomics.load(task.state,0):0;" & Chr(10)
+    s &= "    if(id===" & Str(UXB_WEB_TASK_ERROR) & ") return n===-2?'CANCELLED':n===-1?'UXB_TASK_WORKER_FAILED':'';" & Chr(10)
+    s &= "    return n===1?'DONE':n===-2?'CANCELLED':n===-1?'ERROR':task&&Atomics.load(task.state,2)?'RUNNING':'PENDING';" & Chr(10)
+    s &= "  }" & Chr(10)
+    s &= "  if(id===" & Str(UXB_WEB_TASK_CANCEL) & "){" & Chr(10)
+    s &= "    if(!task) throw Error('UXB_TASK_INVALID_HANDLE');" & Chr(10)
+    s &= "    if(Atomics.compareExchange(task.state,0,0,-2)===0){Atomics.notify(task.state,0); task.worker?.terminate();}" & Chr(10)
+    s &= "    return 0;" & Chr(10)
+    s &= "  }" & Chr(10)
     s &= "  if(id===" & Str(UXB_WEB_GROUP_CREATE) & "){const h=__uxbNextTask++; __uxbGroups.set(h,new Set()); return h;}" & Chr(10)
     s &= "  const group=__uxbGroups.get(Number(a));" & Chr(10)
     s &= "  if(!group) throw Error('UXB_TASKGROUP_INVALID_HANDLE');" & Chr(10)
@@ -115,10 +144,10 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  if(!__uxbLanes.size) return false; const wt=__uxbThreads(), data=wt?.workerData;" & Chr(10)
     s &= "  if(!__uxbLanes.has(data?.uxbLane) || !(data.state instanceof Int32Array)) return false;" & Chr(10)
     s &= "  const {uxbLane,args,state}=data;" & Chr(10)
+    s &= "  Atomics.store(state,2,wt.threadId);" & Chr(10)
     s &= "  const finish=(ok,v)=>{" & Chr(10)
     s &= "    Atomics.store(state,1,v);" & Chr(10)
-    s &= "    Atomics.store(state,2,wt.threadId);" & Chr(10)
-    s &= "    Atomics.store(state,0,ok);" & Chr(10)
+    s &= "    Atomics.compareExchange(state,0,0,ok);" & Chr(10)
     s &= "    Atomics.notify(state,0);" & Chr(10)
     s &= "  };" & Chr(10)
     s &= "  Promise.resolve().then(()=>table[uxbLane](...args)).then(v=>{" & Chr(10)

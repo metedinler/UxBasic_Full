@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 suite = Path(__file__).resolve().parent
-compiler, output = [Path(arg).resolve() for arg in sys.argv[1:]]
+compiler, output = [Path(arg).resolve() for arg in sys.argv[1:3]]
 engines = ["AST", "MIR", "AST-x64", "MIR-x64", "JS", "WASM"]
 expected = {
     "task_group": [("WORKER", [4]), ("WORKER", [6])],
@@ -15,10 +15,20 @@ expected = {
     "task_two": [("SUM", [20, -25]), ("SUM", [39, 3])],
     "task_shadow": [("SUM", [20, -25]), ("SUM", [39, 3])],
 }
+fixtures = suite
+if sys.argv[3:] == ["--task-model"]:
+    fixtures = suite.parent / "task_model"
+    expected = {
+        "spawn_paralel_order": [("SQUARE", [3]), ("SQUARE", [4]), ("SQUARE", [5])],
+        "task_group_join": [("WORKER", [1]), ("WORKER", [2]), ("WORKER", [3])],
+        "task_status_wait_cancel": [("WORKER", [4])],
+    }
+elif sys.argv[3:]:
+    raise SystemExit("Expected COMPILER OUT [--task-model]")
 env = os.environ.copy()
 env["NODE_OPTIONS"] = env.get("NODE_OPTIONS", "") + f' --require="{(suite / "trace.cjs").as_posix()}"'
 subprocess.run([sys.executable, suite.parent / "support/run_six_engine_parity.py",
-                "--compiler", compiler, "--suite", suite, "--out", output,
+                "--compiler", compiler, "--suite", fixtures, "--out", output, "--only", *expected,
                 "--exact-lines", "--response-artifacts", "--engines", *engines],
                env=env, check=True)
 report = json.loads((output / "results.json").read_text(encoding="utf-8"))
@@ -32,6 +42,7 @@ for stem, calls in expected.items():
         if len(ids) != len(calls) or min(ids) <= 0:
             raise ValueError(f"Missing distinct worker threads in {folder}")
         actual = sorted((r["lane"], r["args"]) for r in rows)
-        if actual != [("__SLOTLANE_THREAD_" + fn, args) for fn, args in calls]:
+        kind = "PARALEL" if stem == "spawn_paralel_order" else "THREAD"
+        if actual != [("__SLOTLANE_" + kind + "_" + fn, args) for fn, args in calls]:
             raise ValueError(f"Worker input mismatch in {folder}: {actual}")
         print("PASS workers", stem, engine, sorted(ids))
