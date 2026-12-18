@@ -14308,3 +14308,19 @@ korunuyor. Yazmaç, yığın ve iki işaretli kesir testi 12/12 geçti.
 Bölme, tamsayı bölmesi, MOD, mantık, kaydırma, döndürme ve altı
 karşılaştırma örnekleri toplam 66/66 geçti. Aralık dışı değerler ve
 U64 üst yarısı ayrıca sınanmalı.
+
+### SQR tek ad — Full 98
+
+Önceki iç MIR_SQRT kararı değişti. Kaynak ve AST için tek ad SQR,
+MIR işlem kimliği MIR_SQR (500). SQR (649) artık doğrudan 500'e
+eşleniyor. 501 ve 650 ayrılmış boş kimlikler, başka işlem için
+kullanılmadı. JS Math.sqrt, WASM f64.sqrt ve platform matematik
+kitaplığındaki sqrt hedef uygulamalardır, dilde çağrılabilir takma
+adlar değildir.
+
+Windows x64 numeric_ir.exe, 218 AST ve 761 etkin MIR kimliğini
+doğruladı. Her iki eski numara ve ad için ret, işlenen kimliklerinin
+JS/WASM/x64 eşlemesi ve sınıf işleci tablosu denetlendi. SQR yürütme
+6/6 ve dört farklı yazımda belirteç/çağrı denetimleri 24/24 geçti.
+Olumlu denetim AST çağrı adını ve MIR üreten profillerde MIR_CALL
+hedefini de okuyor. SQRT ve sQrT için TIP-P6 tanısı zorunlu.

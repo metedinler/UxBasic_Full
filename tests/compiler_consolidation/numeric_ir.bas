@@ -4,6 +4,7 @@
 #include once "src/parser/ast.fbs"
 #include once "src/mir/mir_memory_width.bi"
 #include once "src/parser/ast_node_kind_id.fbs"
+#include once "src/mir/class_operator_id.fbs"
 Private Sub CheckKindKeys(ByVal spelling As String)
     Dim node As ASTNode
     node.kind = spelling
@@ -61,17 +62,22 @@ If UXBAstFirstChildById(pool,rootIdx,UXB_AST_KIND_UNKNOWN) <> AST_NULL Then End 
 #include once "src/mir/mir_instruction_record.fbs"
 Dim raw As MIRIRInstruction, canonical As UXBMIRInstructionRecord
 Dim activeOpcodes As Integer
+raw.SetOpcodeId(501)
+If raw.opcodeId <> UXB_OPID_INVALID OrElse raw.opcode <> "" Then End 134
+If UXBOpcodeNameFromId(501) <> "" OrElse UXBOpcodeRegistered(501) Then End 135
+If UXBExactOpcodeId("MIR_SQRT") <> 0 OrElse UXBOpcodeIdFromName(" mir_sqrt ") <> 0 Then End 136
+If UXBOpcodeIdFromName(" mir_sqr ") <> UXB_OPID_MIR_SQR Then End 137
 raw.SetOpcodeId(650)
 If raw.opcodeId <> UXB_OPID_INVALID OrElse raw.opcode <> "" Then End 122
 If UXBOpcodeNameFromId(650) <> "" OrElse UXBOpcodeRegistered(650) Then End 115
 If UXBExactOpcodeId("SQRT") <> 0 OrElse UXBOpcodeIdFromName(" sqrt ") <> 0 Then End 116
 If UXBExactOpcodeId("") <> 0 OrElse UXBOpcodeIdFromName("sqr") <> UXB_OPID_SQR Then End 117
-If UXBOpcodeAliasId(UXB_OPID_SQR) <> UXB_OPID_MIR_SQRT Then End 118
-If UXBJSOpcodeId(UXB_OPID_MIR_SQRT) <> UXB_OPID_SQR Then End 119
-If UXBWasmOpcodeId(UXB_OPID_MIR_SQRT) <> UXB_OPID_SQR Then End 120
-If UXBX64OpcodeId(UXB_OPID_MIR_SQRT) <> UXB_OPID_SQR Then End 121
+If UXBOpcodeAliasId(UXB_OPID_SQR) <> UXB_OPID_MIR_SQR Then End 118
+If UXBJSOpcodeId(UXB_OPID_MIR_SQR) <> UXB_OPID_SQR Then End 119
+If UXBWasmOpcodeId(UXB_OPID_MIR_SQR) <> UXB_OPID_SQR Then End 120
+If UXBX64OpcodeId(UXB_OPID_MIR_SQR) <> UXB_OPID_SQR Then End 121
 For i As Integer = 1 To UXB_OPID_MAX
-    If i = UXB_RETIRED_OPCODE_650 Then Continue For
+    If i = UXB_RETIRED_OPCODE_501 OrElse i = UXB_RETIRED_OPCODE_650 Then Continue For
     Dim spelling As String = UXBOpcodeNameFromId(i)
     If Len(spelling) = 0 OrElse UXBOpcodeIdFromName(spelling) <> i Then End 10
     activeOpcodes += 1
@@ -140,7 +146,7 @@ Print "AST"; UXB_AST_KIND_COUNT - 1; " MIR"; activeOpcodes
 
 ' Exact keys must never normalize an operator or promote a legacy spelling.
 For i As Integer = 1 To UXB_OPID_MAX
-    If i = UXB_RETIRED_OPCODE_650 Then Continue For
+    If i = UXB_RETIRED_OPCODE_501 OrElse i = UXB_RETIRED_OPCODE_650 Then Continue For
     Dim opName As String = UXBOpcodeNameFromId(i)
     CheckOpKeys opName
     CheckOpKeys LCase(opName)
@@ -183,7 +189,7 @@ Dim unknownOp As String = "UNREGISTERED_16_DEC"
 If UXBMIRGroupId(unknownOp) <> UXB_GROUP_INVALID Then End 46
 If UXBMIRInterpDecisionId(unknownOp) <> MIR_EXEC_MISSING Then End 47
 For i As Integer = 1 To UXB_OPID_MAX
-    If i = UXB_RETIRED_OPCODE_650 Then Continue For
+    If i = UXB_RETIRED_OPCODE_501 OrElse i = UXB_RETIRED_OPCODE_650 Then Continue For
     Dim spelling As String = UXBOpcodeNameFromId(i)
     Dim ruleName As String = UXBMIRStep4VerifyRuleForOpcode(spelling)
     If UXBMIRStep4HasVerifyRule(spelling) <> IIf(ruleName <> "", 1, 0) Then End 48
@@ -268,5 +274,20 @@ If MIRPeekWidth(UXB_OPID_PEEKQ) <> 8 Then End 118
 If MIRStmtMemoryWidth(UXB_AST_KIND_POKEQ_STMT) <> 8 Then End 119
 If MIRStmtMemoryWidth(UXB_AST_KIND_MEMCOPYQ_STMT) <> 8 Then End 119
 If MIRStmtMemoryWidth(UXB_AST_KIND_MEMFILLQ_STMT) <> 8 Then End 119
+
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_2B) <> "OP_ADD" Then End 120
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_2D) <> "OP_SUB" Then End 121
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_2A) <> "OP_MUL" Then End 122
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_2F) <> "OP_DIV" Then End 123
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_5C) <> "OP_IDIV" Then End 124
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_25) <> "OP_MOD" Then End 125
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_26) <> "OP_BAND" Then End 126
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_7C) <> "OP_BOR" Then End 127
+If UXBClassOperatorSuffix(UXB_OPID_SHL) <> "OP_SHL" Then End 128
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_3E3E) <> "OP_SHR" Then End 129
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_3D) <> "OP_EQ" Then End 130
+If UXBClassOperatorSuffix(UXB_OPID_SYMBOL_3C3E) <> "OP_NE" Then End 131
+If UXBClassOperatorSuffix(UXB_OPID_INVALID) <> "" Then End 132
+If UXBClassOperatorSuffix(UXB_OPID_SQR) <> "" Then End 133
 
 Print "PASS numeric IR"
