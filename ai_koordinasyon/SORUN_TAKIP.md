@@ -14107,3 +14107,18 @@ dışa aktarma 12 çalıştırma ve 42 ret, DECLARE 36, EVENT ve SLOT 216
 denetim geçti. Eksik veya başarısız kanıt simülasyonunda 374 satırın
 sınıflandırması denetlendi. CASTPTR eşlemesi sonraki çalıştırma için
 eklendi. Linux ve KAPSAM-174 bekliyor.
+
+### R2-93 CASTPTR ve R2-367 SETSTRINGSIZE
+
+Derleme 75 ana paket 1.026 yürütme ve 3.030 beklenen ret ile
+4.056/4.056 geçti. R2-93 eklendi. Altı motorda 361 örnekli madde ve
+14 kaldırılmış öğe doğrulandı. 115 madde açık. DATA 54/54 geçti.
+
+SETSTRINGSIZE sabit değerde geçerken fonksiyon çağrısı beş motorda
+atlanıyordu. Derleme 77 ortak anlam katmanında ifadeyi bir defa
+değerlendiriyor ve pozitif değeri modül ayarına yazıyor. Başlangıç
+255. Çalışma zamanında geçersiz değerde ASSERT kullanıldı. Ayarın
+metin uzunluğunu sınırladığı varsayılmadı. Dört program 24/24,
+dört olumsuz örnek 24/24, AST/MIR denetimleri 5/5 geçti. Adresler
+114/114, sınırlar 54/54 ve adres IR/ret 28/28 geçti. Derleme 77
+ana paketi ve matris sınıflandırması bekleniyor.

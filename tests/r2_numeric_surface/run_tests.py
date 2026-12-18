@@ -47,7 +47,8 @@ def main():
                  "choice_expr", "pipe_expr", "pipe_order", *OPERATORS]
     positives.extend(POINTER_PROGRAMS)
     positives.extend(("case_is", "rawdist", "object", "virtual_b", "virtual_w", "virtual_d", "virtual_q", "virtual_plain",
-                      "virtual_string", "virtual_saved", "virtual_block", "block_names", "strptr", "castptr"))
+                      "virtual_string", "virtual_saved", "virtual_block", "block_names", "strptr", "castptr",
+                      "sizeonce", "sizeroutine", "sizetry"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

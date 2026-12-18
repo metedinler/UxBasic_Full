@@ -491,3 +491,12 @@ REJECTIONS.update({
 })
 SYNTAX["CASTPTR"] = ("castptr", "castptr_number", "castptr_unknown", "castptr_missing",
                      "castptr_extra", "castptr_float", "castptr_text", "castptr_variable")
+
+REJECTIONS.update({
+    "stringsize_zero": ("SETSTRINGSIZE 0", "SETSTRINGSIZE: size must be positive"),
+    "stringsize_text": ('SETSTRINGSIZE "x"', "SETSTRINGSIZE: size expression must be numeric"),
+    "stringsize_missing": ("SETSTRINGSIZE", "SETSTRINGSIZE: size expression expected"),
+    "stringsize_variable": ("DIM t AS STRING\nSETSTRINGSIZE t", "assignment cannot convert TYPE_STRING to TYPE_I32"),
+})
+SYNTAX["SETSTRINGSIZE"] = ("sizeonce", "sizeroutine", "sizetry", "stringsize_zero",
+                           "stringsize_text", "stringsize_missing", "stringsize_variable")

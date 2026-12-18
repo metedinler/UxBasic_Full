@@ -373,3 +373,19 @@ sonucu gereği bu işlem işaretçi aritmetiğinin adımını değiştirmez.
 `castptr.uxb` adres kimliğini, çift yönlü erişimi, yeniden dönüşümü ve
 sıfır adresini sınar. Tür yerine sayı, değişken veya tanımsız ad, eksik
 ve fazla argüman, kayan noktalı ve metin adresleri reddedilir.
+
+### SETSTRINGSIZE
+
+Boyut ifadesi komut çalıştırıldığında bir defa değerlendirilir. Modül
+ayarının başlangıç değeri 255'tir. Sıfır sabiti reddedilir. Çalışma
+anında pozitif olmayan bir değer ASSERT hatası üretir. Doğrulama
+başarılı olduğunda yeni değer kaydedilir. Bu ayar metinleri kesmez.
+
+```powershell
+python tests/r2_numeric_surface/check_string_size.py build/r2/six_engines
+```
+
+Betik `sizeonce` örneğinin AST ve MIR çıktısındaki çağrı sayısını,
+ilklendirme ve saklama işlemlerini ve sıfırla karşılaştırmayı denetler.
+`sizeroutine` kullanıcı değişkeni ile ad çakışmasını, `sizetry` hatanın
+yakalanmasını sınar.
