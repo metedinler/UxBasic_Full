@@ -19,8 +19,9 @@ Private Function SemNormalizeVirtualOffsets(ByRef ps As ParseState, ByRef errTex
         End If
         Dim storage As String = bindings(i)
         If Len(storage) = 0 Then
-            If ps.ast.nodes(i).parent <> ps.rootNode Then
-                errText = "SETNEWOFFSET: virtual binding requires an unconditional module statement"
+            Dim owner As Integer = SemStaticRoutineOwner(ps, i)
+            If ps.ast.nodes(i).parent <> ps.rootNode AndAlso (owner < 0 OrElse ps.ast.nodes(i).parent <> owner) Then
+                errText = "SETNEWOFFSET: virtual binding requires an unconditional first binding"
                 Return 0
             End If
             Dim targetName As String = UCase(ps.ast.nodes(target).value)
@@ -31,26 +32,48 @@ Private Function SemNormalizeVirtualOffsets(ByRef ps As ParseState, ByRef errTex
                     j = -1
                 End If
             Next j
-            Dim globalDim As Integer = SemStaticNode(ps, i, "DIM_STMT")
+            Dim storageDim As Integer = SemStaticNode(ps, i, "DIM_STMT")
             Dim slot As Integer = SemStaticNode(ps, i, "DIM_DECL", storage)
             Dim slotType As Integer = SemStaticNode(ps, i, "TYPE_REF", "I32")
             ASTAddChild ps.ast, slot, slotType
-            ASTAddChild ps.ast, globalDim, slot
-            SemStaticPrependGlobal ps, globalDim
+            ASTAddChild ps.ast, storageDim, slot
+            If owner < 0 Then
+                SemStaticPrependGlobal ps, storageDim
+            Else
+                ' Insert a local before this statement, after parameters.
+                ' Every recursive activation needs its own captured offset.
+                Dim previous As Integer = -1
+                Dim current As Integer = ps.ast.nodes(owner).firstChild
+                Do While current >= 0 AndAlso current <> i
+                    previous = current
+                    current = ps.ast.nodes(current).nextSibling
+                Loop
+                If current < 0 Then
+                    errText = "SETNEWOFFSET: binding missing from routine body"
+                    Return 0
+                End If
+                ps.ast.nodes(storageDim).parent = owner
+                ps.ast.nodes(storageDim).nextSibling = i
+                If previous < 0 Then
+                    ps.ast.nodes(owner).firstChild = storageDim
+                Else
+                    ps.ast.nodes(previous).nextSibling = storageDim
+                End If
+            End If
 
             ' Share the slot across later rebindings, including the RHS of
             ' SETNEWOFFSET x, VARPTR(x) + n and conditional updates.
             For j As Integer = i + 1 To originalCount - 1
                 If ps.ast.nodes(j).kindId = UXB_AST_KIND_SETNEWOFFSET_STMT Then
                     Dim nextTarget As Integer = SemChildAt(ps, j, 0)
-                    If nextTarget >= 0 AndAlso UCase(ps.ast.nodes(nextTarget).value) = targetName AndAlso SemStaticRoutineOwner(ps, j) < 0 Then bindings(j) = storage
+                    If nextTarget >= 0 AndAlso UCase(ps.ast.nodes(nextTarget).value) = targetName AndAlso SemStaticRoutineOwner(ps, j) = owner Then bindings(j) = storage
                     Continue For
                 End If
                 If ps.ast.nodes(j).kindId <> UXB_AST_KIND_CALL_EXPR Then Continue For
                 If UXBExactOpcodeId(UCase(ps.ast.nodes(j).value)) <> UXB_OPID_VARPTR Then Continue For
                 Dim arg As Integer = SemChildAt(ps, j, 0)
                 If arg < 0 OrElse ps.ast.nodes(arg).kindId <> UXB_AST_KIND_IDENTIFIER Then Continue For
-                If UCase(ps.ast.nodes(arg).value) <> targetName OrElse SemStaticRoutineOwner(ps, j) >= 0 Then Continue For
+                If UCase(ps.ast.nodes(arg).value) <> targetName OrElse SemStaticRoutineOwner(ps, j) <> owner Then Continue For
                 Dim parentNode As Integer = ps.ast.nodes(j).parent
                 Do While parentNode >= 0 AndAlso parentNode <> i
                     parentNode = ps.ast.nodes(parentNode).parent

@@ -14141,3 +14141,12 @@ SETSTRINGSIZE dahil 362 madde için örnekler geçti. 14 kaldırılmış öğe
 reddedildi. 114 açık madde kaldı. Eksik ve başarısız kanıt kontrolleri
 altı motorun her birinde 376 satırı doğruladı. SETNEWOFFSET (365)
 sonraki matrise eklendi.
+
+### R2-365 — rutin içi sanal adresler, derleme 80
+
+79 üzerinde rutin ve özyineleme örnekleri 0/12 idi. İlk bağlama artık
+rutin gövdesinde de yapılabiliyor. Geçici ofset her çağrıya özgü yerel
+bir değişkende tutuluyor. Aynı isimli modül değişkeni, özyinelemeli
+çağrılar ve iki ayrı sanal adrese yazma dahil sekiz program altı motorda
+48/48 geçti. Dört olumsuz örnek 24/24 beklenen tanıyı verdi. Koşullu
+ilk bağlama ve farklı rutinler arasında sanal ofset paylaşımı açık.

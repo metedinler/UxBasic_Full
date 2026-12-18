@@ -392,11 +392,14 @@ yakalanmasını sınar.
 
 ### SETNEWOFFSET
 
-İlk bağlama modül düzeyinde koşulsuz yapılır. Bu işlem değişkene
-sanal ofset değerini yazar. Sonraki modül ifadelerinde aynı değişkenin
+İlk bağlama modül veya rutin gövdesinde koşulsuz yapılır. Bu işlem değişkene
+sanal ofset değerini yazar. Aynı kapsamdaki sonraki ifadelerde aynı değişkenin
 `VARPTR(x)` ve `@x` adresleri bu ofseti kullanır. Değişkene yeni değer
 atamak ofseti değiştirmez. Döngü veya koşul içinde yeniden bağlama,
 önceki ofsetten hareket etme, iki bağımsız değişken ve adres ifadesini
 tek defa değerlendirme ayrı test edilir. `offset_memory` açık VIRTUAL
 kipini, `offset_auto` adres tipine göre seçilen kipi kullanır. İlk
-bağlamanın rutin veya koşul içinde yapıldığı biçimler henüz desteklenmez.
+bağlamanın koşul içinde yapılması henüz desteklenmez. Rutinlerde
+ofset her çağrıya özeldir. `offset_recursive` üç çağrının her birinden
+dönerken saklanan ofseti, `offset_routine` aynı adlı modül değişkeninin
+korunmasını, `offset_local_memory` iki ayrı adrese yazmayı denetler.
