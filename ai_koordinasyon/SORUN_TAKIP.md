@@ -14247,3 +14247,10 @@ sınıfta THIS üzerinden PROTECTED okuma 6/6 geçti. Dışarıdan iki alana
 okuma ve yazma, türetilmiş sınıftan PRIVATE okuma ve ayrı taban nesnesi
 üzerinden PROTECTED okuma 36/36 beklenen tanıyı verdi. Hesaplanmış
 alıcılar, FRIEND ve RESTRICTED kapsamı için henüz tam kanıt yok.
+
+### G-NESNE-19 — RESTRICTED ve FRIEND (Full 92)
+
+Adı açıkça verilen işlevin alan ve metoda erişimi, aynı sınıftan
+RESTRICTED çağrısı 12/12 geçti. Dışarıdan alan okuma, dış metot çağrısı,
+yalnız ad öneki benzeyen işlev ve PUBLIC altında FRIEND için olumsuz
+kontroller 24/24 geçti. Modül ve ad alanı sınırları ayrıca izleniyor.

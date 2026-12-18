@@ -576,3 +576,17 @@ for access in ("PRIVATE", "PROTECTED"):
         "DIM other AS Box1 = NEW Box1()\nRETURN " + body + "\nEND METHOD\nEND CLASS",
         diag,
     )
+
+_friend_class = ("CLASS Safe1\nRESTRICTED\nFRIEND Trusted\ndata1 AS I32\n"
+                 "METHOD Secret() AS I32\n RETURN 4\nEND METHOD\nEND CLASS\n")
+REJECTIONS.update({
+    "restricted_outside": (_friend_class + "DIM s AS Safe1 = NEW Safe1()\nPRINT s.Secret()",
+                           "RESTRICTED method SAFE1.SECRET cannot be called from outside its module"),
+    "restricted_read": (_friend_class + "DIM s AS Safe1 = NEW Safe1()\nPRINT s.data1",
+                        "RESTRICTED field access denied SAFE1.DATA1"),
+    "friend_prefix": (_friend_class + "FUNCTION Trusted_Other() AS I32\nDIM s AS Safe1 = NEW Safe1()\n"
+                      "RETURN s.Secret()\nEND FUNCTION\nPRINT Trusted_Other()",
+                      "RESTRICTED method SAFE1.SECRET cannot be called from outside its module"),
+    "friend_public": ("CLASS Safe1\nPUBLIC\nFRIEND Trusted\nEND CLASS",
+                      "PUBLIC access cannot declare friend list"),
+})

@@ -1786,6 +1786,55 @@ Private Function SemClassDerivesFrom(ByRef ps As ParseState, ByRef derivedNameRa
     Return 0
 End Function
 
+Private Function SemEnclosingModule(ByRef ps As ParseState, ByVal idx As Integer) As String
+    Dim qualified As String
+    Do While idx >= 0 AndAlso idx < ps.ast.count
+        Select Case ps.ast.nodes(idx).kindId
+        Case UXB_AST_KIND_NAMESPACE_STMT, UXB_AST_KIND_MODULE_STMT
+            If qualified <> "" Then qualified = "." & qualified
+            qualified = UCase(Trim(ps.ast.nodes(idx).value)) & qualified
+        End Select
+        idx = ps.ast.nodes(idx).parent
+    Loop
+    Return qualified
+End Function
+
+' A FRIEND list applies only to its access section. A routine name prefix
+' does not grant access to other routines with similar names.
+Private Function SemClassGrantsAccess(ByRef ps As ParseState, ByVal classIdx As Integer, ByVal useIdx As Integer, ByRef visibility As String) As Integer
+    If classIdx < 0 Then Return 0
+    Dim callerModule As String = SemEnclosingModule(ps, useIdx)
+    Dim ownerModule As String = SemEnclosingModule(ps, classIdx)
+    If visibility = "RESTRICTED" AndAlso callerModule <> "" AndAlso callerModule = ownerModule Then Return 1
+    Dim callerName As String
+    Dim parentIdx As Integer = useIdx
+    Do While parentIdx >= 0 AndAlso parentIdx < ps.ast.count
+        Select Case ps.ast.nodes(parentIdx).kindId
+        Case UXB_AST_KIND_SUB_STMT, UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_CLASS_STMT
+            callerName = UCase(Trim(ps.ast.nodes(parentIdx).value))
+            Exit Do
+        End Select
+        parentIdx = ps.ast.nodes(parentIdx).parent
+    Loop
+    If callerName = "" And callerModule = "" Then Return 0
+    Dim qualified As String = callerName
+    If callerModule <> "" AndAlso InStr(callerName, ".") = 0 Then qualified = callerModule & "." & callerName
+    Dim ch As Integer = ps.ast.nodes(classIdx).firstChild
+    Do While ch >= 0
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_CLASS_FRIEND_STMT AndAlso UCase(ps.ast.nodes(ch).value) = visibility Then
+            Dim item As Integer = ps.ast.nodes(ch).firstChild
+            Do While item >= 0
+                Dim target As String = UCase(Trim(ps.ast.nodes(item).value))
+                If target <> "" AndAlso (target = qualified OrElse target = callerModule) Then Return 1
+                If callerModule = ownerModule AndAlso callerName <> "" AndAlso target = callerName Then Return 1
+                item = ps.ast.nodes(item).nextSibling
+            Loop
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Return 0
+End Function
+
 ' Validate each FIELD_EXPR, including intermediate fields in a nested path.
 Private Function SemValidateFieldAccess(ByRef ps As ParseState, ByVal idx As Integer, ByRef errText As String) As Integer
     Dim receiver As String, ignored As String
@@ -1810,7 +1859,8 @@ Private Function SemValidateFieldAccess(ByRef ps As ParseState, ByVal idx As Int
     Loop
     If flagNode < 0 Then Return 1
     Dim visibility As String = UCase(Trim(ps.ast.nodes(flagNode).value))
-    If visibility <> "PRIVATE" And visibility <> "PROTECTED" Then Return 1
+    If visibility <> "PRIVATE" And visibility <> "PROTECTED" And visibility <> "RESTRICTED" Then Return 1
+    If SemClassGrantsAccess(ps, SemFindClassNode(ps, ownerName), idx, visibility) Then Return 1
     For c As Integer = 0 To ps.ast.count - 1
         If ps.ast.nodes(c).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
         If SemNodeInSubtree(ps, c, idx, 64) = 0 Then Continue For
@@ -1891,7 +1941,8 @@ Private Function SemValidateExplicitMethodAccess(ByRef ps As ParseState, ByRef e
             End If
             ac = ps.ast.nodes(ac).nextSibling
         Loop
-        If accessText <> "PRIVATE" And accessText <> "PROTECTED" Then Continue For
+        If accessText <> "PRIVATE" And accessText <> "PROTECTED" And accessText <> "RESTRICTED" Then Continue For
+        If SemClassGrantsAccess(ps, SemFindClassNode(ps, declClass), i, accessText) Then Continue For
 
         ' where is the call? inside the declaring class (or, for PROTECTED, a derived one)
         Dim allowed As Integer
@@ -1906,7 +1957,7 @@ Private Function SemValidateExplicitMethodAccess(ByRef ps As ParseState, ByRef e
             If accessText = "PROTECTED" And SemClassDerivesFrom(ps, insideClass, declClass) <> 0 Then allowed = 1: Exit For
         Next c
         If allowed = 0 Then
-            errText = "semantic: " & accessText & " method " & declClass & "." & methodName & " cannot be called from outside " & IIf(accessText = "PRIVATE", "its class", "its class hierarchy")
+            errText = "semantic: " & accessText & " method " & declClass & "." & methodName & " cannot be called from outside " & IIf(accessText = "PRIVATE", "its class", IIf(accessText = "RESTRICTED", "its module", "its class hierarchy"))
             Return 0
         End If
     Next i
