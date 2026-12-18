@@ -14609,3 +14609,16 @@ Açık sınırlar: 133 geniş paketi 136 için tam regresyon sayılmaz.
 Web'de sonlu ondalık girdi, dört işlem, işaret değiştirme, karşılaştırma
 ve yazdırma örneklendi. İşaretli sıfır, tüm dönüşümler, tampon sınırları
 ve uzun döngülerde WASM nesnelerinin geri kazanımı doğrulanmadı.
+
+### Full 133 • R2 kanıt matrisi
+
+c2c46a9d derlemesi için check_coverage.py 414 satırı altı motorda
+doğruladı. 399 SAMPLE_PASS, 15 REMOVED_PASS ve 76 UNMAPPED. Hiçbir
+örnek tüm kullanım biçimlerini kanıtlamaz. SQR 381, SQRT 382 kaldırılmış.
+136 büyük sayı çalışması henüz bu matrise eklenmedi.
+
+Dosya türleri 212/212, dışa aktarma 12/12 ve 60/60 ret. İlk DECLARE
+çalıştırması 22/24, EVENT 128/144, klavye 2/6. Ayrı tekrarlarda DECLARE
+36/36, EVENT 144 yürütme + 72 tanı, klavye 6/6. EVENT tekrarı aynı
+parite çalıştırıcısını Python sürecinde doğrudan çağırdı. İlk kayıtlar
+korundu. Wine ortamında süreç sınırı eşzamanlı çalışmaları etkiliyor.
