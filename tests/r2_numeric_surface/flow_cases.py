@@ -518,3 +518,11 @@ REJECTIONS.update({
 })
 SYNTAX["BREAK"] = ("break_loop", "break_nested", "break_else", "break_inner", "break_each",
                     "break_outside", "break_value", "break_qualified")
+
+REJECTIONS.update({
+    "value_no_else": ("DIM n AS I32\nn = WHILE 0\nBREAK VALUE 2\nWEND", "value loop requires ELSE VALUE"),
+    "value_no_result": ("DIM n AS I32\nn = WHILE 1\nBREAK\nELSE\nVALUE 0\nWEND", "value loop requires VALUE"),
+    "value_exit": ("DIM n AS I32\nn = WHILE 1\nEXIT WHILE\nELSE\nVALUE 0\nWEND", "value loop requires BREAK VALUE"),
+    "value_empty": ("DIM n AS I32\nn = WHILE 0\nELSE\nVALUE\nWEND", "value loop requires a result expression"),
+    "value_nontext": ('DIM n AS I32\nn = WHILE 0\nELSE\nVALUE "text"\nWEND', "assignment cannot convert TYPE_STRING to TYPE_I32"),
+})

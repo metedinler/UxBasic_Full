@@ -413,3 +413,25 @@ atlanır. İç döngünün kesilmesi dış döngünün doğal bitişini etkileme
 ve DO EACH davranışını denetler. Deyim döngüsünde `BREAK VALUE`,
 `BREAK FOR` ve döngü dışındaki `BREAK` ayrı testlerle sınanır.
 Sonuç üreten döngüler R2-84 kapsamında ayrıca ele alınır.
+
+### BREAK VALUE
+
+`value_while` bir DIM başlangıç değeri ve önceden tanımlı değişkene
+atama kullanır. `value_each` bir metni ve boş kaynağı, `value_inner`
+en yakın normal döngüden çıkmayı sınar. Örneğin
+
+```basic
+DIM i AS I32 = 0
+DIM hit AS I32 = WHILE i < 5
+    i += 1
+    IF i = 3 THEN BREAK VALUE i
+ELSE
+    VALUE -1
+WEND
+PRINT hit
+```
+
+Erken çıkış sonucu 3'tür. Doğal bitişte ve sıfır yinelemede ELSE
+sonucu kullanılır. WHILE, WEND ile kapanır. DO EACH, LOOP ile kapanır.
+Sonuçsuz BREAK veya EXIT, eksik ELSE, eksik sonuç ve yanlış sonuç
+türü reddedilir. Bu testler genel ifade konumlarını kapsamaz.

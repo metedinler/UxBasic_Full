@@ -14170,3 +14170,14 @@ DO EACH, DO ve WHILE dahil beş program 30/30, üç hatalı kullanım 18/18
 geçti. Adres denetimleri 114/114 ve web sınırları 54/54 geçti.
 R2-84 değer döngüsü ve BREAK VALUE desteği henüz açık. Deyim
 döngüsündeki BREAK VALUE reddi tek başına R2-84 kanıtı değildir.
+
+### R2-84 — BREAK VALUE, Full Windows x64 84
+
+Tasarım C-033 ve C-034 kapsamında WHILE/WEND ve DO EACH/LOOP
+sonucu yalın değişken atamasında ve açık tipli DIM başlangıcında
+destekleniyor. Erken sonuç ve doğal bitiş ayrı atama yollarına
+indirgeniyor. İç döngüde yalın BREAK dış döngünün sonucunu değiştirmiyor.
+Önceki iki program 0/12 idi. Yeni üç program 18/18, beş hatalı kullanım
+30/30 geçti. Normal BREAK kontrolleri 30/30, adresler 114/114 geçti.
+Genel ifade konumları ve VALUE için diğer bloklar henüz açık.
+Derleme 82 ana paketinde 1.122 yürütme ve 3.096 ret 4.218/4.218 geçti.
