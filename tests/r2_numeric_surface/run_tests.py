@@ -60,7 +60,7 @@ def main():
                       "friend_call", "restricted_inside", "inside_module", "inside_namespace",
                       *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
                       "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
-                      "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty"))
+                      "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

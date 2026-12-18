@@ -14373,3 +14373,8 @@ programlarının altı motorda 12/12 çıktısı ve dört hatalı çağrının
 birimlerini verdi. Boş dizgenin ilk birimi sıfır. Bu kayıt yalnızca
 okumayı kapsıyor. Yeniden atama sonrası adres ömrü, yazma,
 LPTR ve CODEPTR eşliği açık. Yeni Win64 çalışma zamanı DLL'i gerekir.
+
+S-076 ek doğrulama — wide_lifetime ilk koşuda 4/6 geçti. JS ve WASM
+metin değiştiğinde eski tamponu kaybediyordu. UTF-16 tamponları artık
+içeriğe göre saklanıyor. A → B → A dizisinde eski ve yeni adreslerden
+65 ve 66 okundu, tekrar A için ilk adres alındı. Altı motorda 6/6 geçti.
