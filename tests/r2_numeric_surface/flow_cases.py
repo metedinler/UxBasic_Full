@@ -748,3 +748,14 @@ REJECTIONS.update({
 })
 SYNTAX["PARALEL"] = ("spawn_paralel_order", "paralel_empty")
 SYNTAX["CANCEL"] = ("task_status_wait_cancel", "cancel_extra")
+
+REJECTIONS.update({
+    "missing_module": ("IMPORT absentmodule133", "LEX_INCLUDE_FAILED"),
+    "import_dll": ('IMPORT(DLL, "foo.dll")', "IMPORT: unsupported language"),
+    "spawn_missing": ("THREAD Plus(x AS I64) AS I64\nRETURN x+1\nEND THREAD\nDIM t AS TASK = SPAWN Plus()", "UXB_TASK_ARITY: SPAWN"),
+    "spawn_text": ('THREAD Plus(x AS I64) AS I64\nRETURN x+1\nEND THREAD\nDIM t AS TASK = SPAWN Plus("bad")', "UXB_TASK_ARGUMENT: SPAWN"),
+})
+SYNTAX["IMPORT"] = ("module_header", "missing_module", "import_dll")
+SYNTAX["SPAWN"] += ("eleven", "eleven_wide", "spawn_missing", "spawn_text")
+SYNTAX["TASK OF T"] += ("task_wide", "eleven_wide")
+SYNTAX["CANCEL"] += ("spin_wide",)

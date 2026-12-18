@@ -14575,3 +14575,14 @@ Tek başına tekrar 30/30. Diğer paketler 12/12, 12/12, 18/18, 6/6.
 Negatifler 36/36, iki işçide kapanış 100/100. AUTO sorunu açık.
 Ortam kesintisinde 125 negatifleri 1420 kayıt, 130 pozitifleri 450/450
 ile yarım kaldı, iki koşunun geçici dosyaları arşivlendi.
+
+### Full 133 • IMPORT modul
+
+Kılavuzdaki yalın modül adı için modul.uxbh genel başlığı seçildi.
+Mevcut kaynak araması, tek yükleme, döngü ve başlık yan etki denetimi
+kullanılıyor. IMPORT(C/CPP/ASM, ...) FFI ayrıştırıcısında kalıyor.
+tests/r2_import ile iç içe bildirimler ve yinelenen yükleme 6/6,
+check_negative.py ile eksik ve döngüsel modül, yan etki, iki geçersiz DLL
+biçimi 30/30 geçti. İşlev gövdesi başlığa konulduğunda altı hedef de
+UXB_HEADER_SIDE_EFFECT_NOT_ALLOWED verdi. Paket sürüm çözümlemesi ve
+modül ad alanları bu testin kapsamına girmiyor.

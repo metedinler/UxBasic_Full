@@ -86,7 +86,12 @@ def main():
             expected = folder / "expected" / (stem + ".txt")
             (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
         positives.append(stem)
+    for header in ("publicmath.uxbh", "nestedmath.uxbh"):
+        (positive / header).write_bytes((fixture_root.parent / "r2_import" / header).read_bytes())
     for family, names in (
+            ("r2_import", ("module_header",)),
+            ("r2_task_workers/wide", ("task_wide", "spin_wide")),
+            ("r2_task_workers/many", ("eleven", "eleven_wide")),
             ("r2_task_workers", ("task_join", "task_shadow", "task_zero", "task_two", "task_group")),
             ("task_model", ("spawn_paralel_order", "task_group_join", "task_status_wait_cancel"))):
         for stem in names:
