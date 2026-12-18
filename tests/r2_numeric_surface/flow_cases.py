@@ -678,3 +678,9 @@ REJECTIONS.update({
     "wide_extra": ("DIM n AS WSTRING\nPRINT WSTRPTR(n,n)", "WSTRPTR expects"),
 })
 SYNTAX["WSTRPTR"] = ("wide", "wide_empty", "wide_narrow", "wide_number", "wide_zero", "wide_extra")
+
+REJECTIONS.update({
+    "lib_missing": ('LIBTYPE "no_such_manifest.library_type.json"', "library type manifest not found"),
+    "lib_extension": ('LIBTYPE "sample.txt"', "LIBTYPE: unsafe or unsupported manifest path"),
+    "lib_literal": ("LIBTYPE 123", "LIBTYPE: manifest path string expected"),
+})

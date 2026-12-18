@@ -14378,3 +14378,13 @@ S-076 ek doğrulama — wide_lifetime ilk koşuda 4/6 geçti. JS ve WASM
 metin değiştiğinde eski tamponu kaybediyordu. UTF-16 tamponları artık
 içeriğe göre saklanıyor. A → B → A dizisinde eski ve yeni adreslerden
 65 ve 66 okundu, tekrar A için ilk adres alındı. Altı motorda 6/6 geçti.
+
+### S-112 — LIBTYPE ve RATIONAL
+
+Paket bildirimindeki FROM_I64 ve FROM_PAIR eksikliği MIR çağrısını
+engelliyordu. AST-x64 kesirlerin kimlikleri üzerinde işlem yapıyordu.
+Artık aynı ikili işlem sözleşmesini ve yerel kesir sağlayıcısını
+kullanıyor. LIBTYPE ile yüklenen pakette yedi olumlu program 42/42,
+eksik dosya, yanlış uzantı ve yol türü 18/18 geçti. Örtük tamsayı
+dönüşümü için mevcut rational_libtype_package_search çıktısı 13/1
+esas alındı. Genel kütüphane türü desteği açık.

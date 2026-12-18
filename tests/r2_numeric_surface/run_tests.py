@@ -39,6 +39,8 @@ def main():
     positive.mkdir()
     (positive / "expected").mkdir()
     fixture_root = Path(__file__).parent
+    manifest = ROOT / "manifests/library_types/uxmath/rational.library_type.json"
+    (positive / manifest.name).write_bytes(manifest.read_bytes())
     positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "void_call", "space", "tipn", "grapheme", "list", "dict", "set",
                  "typed_list", "typed_set", "typed_dict", "conditional", "steps", "labels", "inline",
                  "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested",
@@ -60,7 +62,8 @@ def main():
                       "friend_call", "restricted_inside", "inside_module", "inside_namespace",
                       *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
                       "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
-                      "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime"))
+                      "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime",
+                      "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
