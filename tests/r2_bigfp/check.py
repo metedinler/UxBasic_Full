@@ -8,6 +8,9 @@ root = Path(__file__).resolve().parents[1]
 compiler, out = (Path(arg).resolve() for arg in sys.argv[1:])
 suite = out / 'inputs'
 (suite / 'expected').mkdir(parents=True)
+numeric = root / 'r2_numeric_surface'
+for rel in ('bigi_ops.uxb', 'expected/bigi_ops.txt'):
+    (suite / rel).write_bytes((numeric / rel).read_bytes())
 errors = {}
 for family in ('big_dispatch', 'big_precision', 'ball_interval'):
     source = root / family

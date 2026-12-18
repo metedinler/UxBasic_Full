@@ -14633,3 +14633,15 @@ Adres paketi ilk 111/114, ayrı tekrarda 114/114. Web bellek sınırı ilk
 İşaretçi örnekleri 60/60, dört Windows motoru 16/16. Genişlik paketleri
 42/42 ve 6/6. Kanıt arşivi full133-workers-evidence.zip içinde 14.482
 dosya doğrulandı. Ayrı tekrarlar ilk kayıtların yerine yazılmadı.
+
+### Full 137 • BIGINIT sonuç türü
+
+136 genel koşusunda bigi_ops JS döngüsü
+"unsupported BIGFP kind" hatasıyla durdu. Bu koşu
+tamamlanmadan kesildi. MIR artık BIGINIT sonucunu sabit bir varsayılan
+yerine kaynak tür çıkarımıyla belirliyor. Geçici __t51 TYPE_BIGINT,
+üretilen JS BigInt toplaması kullanıyor. bigi_ops eklenen büyük sayı
+paketi 72/72 geçti. ANY için NONE kopyalama ve sorgu, UNSAFE iç içe
+sanal bellek erişimi 136'da 12/12. 137'de altı yeni negatif örnek
+36/36. Dinamik ANY kutulaması halen açık. Seri testler tek işçi
+seçiliyken fazladan yürütücü iş parçacığı açmıyor.

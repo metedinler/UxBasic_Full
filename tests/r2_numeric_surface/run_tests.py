@@ -65,7 +65,7 @@ def main():
                       "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime",
                       "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested", "lib_order",
                       "lib_wide", "mutex_local", "lock_distinct",
-                      "declare_cdecl", "declare_stdcall", "internal_type_literals"))
+                      "declare_cdecl", "declare_stdcall", "internal_type_literals", "any_none", "unsafe_nested"))
     runtime_errors = fixture_root / "runtime_errors.json"
     failures = json.loads(runtime_errors.read_text(encoding="utf-8"))
     if set(failures).intersection(positives):
@@ -114,7 +114,10 @@ def main():
     (positive / "aliases.uxb").write_bytes((alias_root / "aliases.uxb").read_bytes())
     (positive / "expected/aliases.txt").write_bytes((alias_root / "aliases.expected.txt").read_bytes())
     for family, stems in (("tip_p5_check_20261121", CHECK_PROGRAMS),
-                          ("tip_p6_ad_20261122", PRESENCE_PROGRAMS)):
+                          ("tip_p6_ad_20261122", PRESENCE_PROGRAMS),
+                          ("big_dispatch", ("bigf", "bigd", "ball")),
+                          ("big_precision", ("bigf128", "bigf384", "bigd28", "ball128", "mixed")),
+                          ("ball_interval", ("divide",))):
         check_root = fixture_root.parent / family
         oracles = json.loads((check_root / "cases.json").read_text(encoding="utf-8"))
         for stem in stems:
@@ -263,15 +266,22 @@ def main():
             results.append((stem + "/" + engine, ok))
         return results
 
-    with ThreadPoolExecutor(max_workers=int(os.environ.get("UXB_TEST_JOBS", "1"))) as pool:
-        # Each case has its own output directory. Keep the single-worker default serial.
-        positive_job = pool.submit(run_positive)
-        negative_jobs = pool.map(run_negative, negatives)
-        checks = positive_job.result()
+    jobs = int(os.environ.get("UXB_TEST_JOBS", "1"))
+    if jobs == 1:
+        checks = run_positive()
         if checks is None:
             return 1
-        for results in negative_jobs:
-            checks.extend(results)
+        for pair in negatives:
+            checks.extend(run_negative(pair))
+    else:
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            positive_job = pool.submit(run_positive)
+            negative_jobs = pool.map(run_negative, negatives)
+            checks = positive_job.result()
+            if checks is None:
+                return 1
+            for results in negative_jobs:
+                checks.extend(results)
     passed = sum(ok for _, ok in checks); failed = len(checks) - passed
     print(f"{len(engines)}-engine numeric checks: {len(checks)} PASS: {passed} FAIL: {failed}")
     (out / "results.json").write_text(json.dumps({"compiler": str(compiler), "passed": passed, "failed": failed,

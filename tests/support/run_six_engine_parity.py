@@ -6,6 +6,7 @@ Outputs are kept as evidence; the runner deletes no workspace files.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -256,8 +257,10 @@ def main():
                if not opts.only or s.stem in opts.only]
     if len({s.stem for s in sources}) != len(sources):
         raise ValueError('Source stems must be unique across extensions')
-    with ThreadPoolExecutor(max_workers=int(os.environ.get("UXB_PARITY_JOBS", "1"))) as pool:
-        for cases in pool.map(execute_source, sources):
+    jobs = int(os.environ.get("UXB_PARITY_JOBS", "1"))
+    with (nullcontext() if jobs == 1 else ThreadPoolExecutor(max_workers=jobs)) as pool:
+        ordered_map = map if pool is None else pool.map
+        for cases in ordered_map(execute_source, sources):
             for case in cases:
                 report['cases'].append(case)
                 report['passed' if case['passed'] else 'failed'] += 1

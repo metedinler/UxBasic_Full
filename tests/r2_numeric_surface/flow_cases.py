@@ -759,3 +759,23 @@ SYNTAX["IMPORT"] = ("module_header", "missing_module", "import_dll")
 SYNTAX["SPAWN"] += ("eleven", "eleven_wide", "spawn_missing", "spawn_text")
 SYNTAX["TASK OF T"] += ("task_wide", "eleven_wide")
 SYNTAX["CANCEL"] += ("spin_wide",)
+
+REJECTIONS.update({
+    "unsafe_unclosed": ("UNSAFE\nPRINT 1", "missing END UNSAFE"),
+    "any_box": ("DIM value AS ANY\nvalue = 42", "assignment requires explicit cast TYPE_I32 to TYPE_ANY"),
+    "any_unbox": ("DIM value AS ANY\nDIM typed AS I32\ntyped = value", "assignment requires explicit cast TYPE_ANY to TYPE_I32"),
+})
+SYNTAX["UNSAFE"] = ("unsafe_nested", "unsafe_unclosed")
+SYNTAX["ANY"] = ("any_none", "any_box", "any_unbox")
+for fp_kind, examples in (
+    ("BIGF", ("bigf", "bigf128", "bigf384", "mixed")),
+    ("BIGD", ("bigd", "bigd28")),
+    ("BALL", ("ball", "ball128", "divide")),
+):
+    rejection = fp_kind.lower() + "_integer_division"
+    REJECTIONS[rejection] = (
+        f'DIM a AS {fp_kind}\nDIM b AS {fp_kind}\na = BIGINIT({fp_kind}, "12")\n'
+        f'b = BIGINIT({fp_kind}, "3")\nPRINT a \\ b',
+        "integer operands required",
+    )
+    SYNTAX[fp_kind] = (*examples, rejection)
