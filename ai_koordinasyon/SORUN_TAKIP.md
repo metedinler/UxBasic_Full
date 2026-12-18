@@ -14622,3 +14622,14 @@ Dosya türleri 212/212, dışa aktarma 12/12 ve 60/60 ret. İlk DECLARE
 36/36, EVENT 144 yürütme + 72 tanı, klavye 6/6. EVENT tekrarı aynı
 parite çalıştırıcısını Python sürecinde doğrudan çağırdı. İlk kayıtlar
 korundu. Wine ortamında süreç sınırı eşzamanlı çalışmaları etkiliyor.
+
+### Full 133 • Ek testler ve sayısal kimlikler
+
+Win64 numeric_ir.bas çıktısı AST 218, MIR 762, PASS numeric IR.
+SQR yürütme 6/6, iki harf biçiminde SQR kabulü, SQRT reddi ve çağrı
+hedefleri 24/24. DATA 54/54, işleçler 66/66, çağrı argümanları 12/12.
+Adres paketi ilk 111/114, ayrı tekrarda 114/114. Web bellek sınırı ilk
+52/54, ayrı tekrarda 54/54. S-061 sanal 24/24, adres 6/6, ret 3/3.
+İşaretçi örnekleri 60/60, dört Windows motoru 16/16. Genişlik paketleri
+42/42 ve 6/6. Kanıt arşivi full133-workers-evidence.zip içinde 14.482
+dosya doğrulandı. Ayrı tekrarlar ilk kayıtların yerine yazılmadı.
