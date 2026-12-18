@@ -403,3 +403,13 @@ bağlamanın koşul içinde yapılması henüz desteklenmez. Rutinlerde
 ofset her çağrıya özeldir. `offset_recursive` üç çağrının her birinden
 dönerken saklanan ofseti, `offset_routine` aynı adlı modül değişkeninin
 korunmasını, `offset_local_memory` iki ayrı adrese yazmayı denetler.
+
+### BREAK ve döngü ELSE kolu
+
+`BREAK` en yakın döngüden çıkar. `ELSE` kolu kapanıştan önce yazılır.
+Sıfır yinelemede ve doğal bitişte çalışır. `BREAK` ile erken çıkışta
+atlanır. İç döngünün kesilmesi dış döngünün doğal bitişini etkilemez.
+`CONTINUE` erken çıkış sayılmaz. Beş program FOR, WHILE, DO, FOR EACH
+ve DO EACH davranışını denetler. Deyim döngüsünde `BREAK VALUE`,
+`BREAK FOR` ve döngü dışındaki `BREAK` ayrı testlerle sınanır.
+Sonuç üreten döngüler R2-84 kapsamında ayrıca ele alınır.

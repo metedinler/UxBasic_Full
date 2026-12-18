@@ -1,0 +1,89 @@
+' C-006: only natural completion reaches a loop's ELSE body. Lower the
+' flag, loop and conditional as ordinary nodes so every engine shares it.
+Private Function LoopElseStore(ByRef ps As ParseState, ByRef tk As Token, ByRef flagName As String, ByVal n As String) As Integer
+    Dim stmt As Integer = MakeNodeFromToken(ps, "ASSIGN_STMT", "", "=", tk)
+    Dim lhs As Integer = MakeNodeFromToken(ps, "IDENT", flagName, "", tk)
+    Dim rhs As Integer = MakeSyntheticNumber(ps, n)
+    ASTSetLeft ps.ast, stmt, lhs
+    ASTSetRight ps.ast, stmt, rhs
+    Return stmt
+End Function
+
+Private Function LoopElseTarget(ByRef ps As ParseState, ByVal idx As Integer) As Integer
+    Dim mode As String = UCase(ps.ast.nodes(idx).op)
+    Dim ancestor As Integer = ps.ast.nodes(idx).parent
+    Do While ancestor >= 0
+        Dim loopKind As String = ""
+        Select Case ps.ast.nodes(ancestor).kindId
+        Case UXB_AST_KIND_FOR_STMT, UXB_AST_KIND_FOR_EACH_STMT
+            loopKind = "FOR"
+        Case UXB_AST_KIND_DO_EACH_STMT
+            loopKind = "DO"
+        Case UXB_AST_KIND_DO_STMT
+            loopKind = IIf(ps.ast.nodes(ancestor).op = "WHILE_WEND", "WHILE", "DO")
+        Case UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_SUB_STMT
+            Return -1
+        End Select
+        If loopKind <> "" AndAlso (mode = "" OrElse mode = loopKind) Then Return ancestor
+        ancestor = ps.ast.nodes(ancestor).parent
+    Loop
+    Return -1
+End Function
+
+Private Function ParseLoopElse(ByRef ps As ParseState, ByVal loopNode As Integer, ByRef closer As String) As Integer
+    If IsKw(ps, "ELSE") = 0 Then Return loopNode
+    Dim tk As Token = CurToken(ps)
+    AdvanceTok ps
+    Dim flagName As String = "_UXB_LOOP_DONE_" & LTrim(Str(loopNode))
+    For t As Integer = 0 To ps.lx.tokens.count - 1
+        If UCase(ps.lx.tokens.items(t).lexeme) = flagName Then
+            flagName &= "_"
+            t = -1
+        End If
+    Next
+    Dim wrapper As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+    Dim always As Integer = MakeSyntheticNumber(ps, "1")
+    ASTAddChild ps.ast, wrapper, always
+    Dim decl As Integer = MakeNodeFromToken(ps, "DIM_STMT", "", "", tk)
+    Dim slot As Integer = MakeNodeFromToken(ps, "DIM_DECL", flagName, "", tk)
+    Dim slotType As Integer = MakeNodeFromToken(ps, "TYPE_REF", "I32", "", tk)
+    ASTAddChild ps.ast, slot, slotType
+    ASTAddChild ps.ast, decl, slot
+    ASTAddChild ps.ast, wrapper, decl
+    Dim init As Integer = LoopElseStore(ps, tk, flagName, "1")
+    ASTAddChild ps.ast, wrapper, init
+    ASTAddChild ps.ast, wrapper, loopNode
+    For i As Integer = loopNode + 1 To wrapper - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_EXIT_STMT Then Continue For
+        If LoopElseTarget(ps, i) <> loopNode Then Continue For
+        Dim owner As Integer = ps.ast.nodes(i).parent
+        Dim prev As Integer = -1
+        Dim child As Integer = ps.ast.nodes(owner).firstChild
+        Do While child >= 0 AndAlso child <> i
+            prev = child
+            child = ps.ast.nodes(child).nextSibling
+        Loop
+        If child < 0 Then ps.lastError = "loop ELSE: missing exit statement": Return -1
+        Dim early As Integer = LoopElseStore(ps, tk, flagName, "0")
+        ps.ast.nodes(early).parent = owner
+        ps.ast.nodes(early).nextSibling = i
+        If prev < 0 Then
+            ps.ast.nodes(owner).firstChild = early
+        Else
+            ps.ast.nodes(prev).nextSibling = early
+        End If
+    Next
+    Dim tailNode As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+    Dim condition As Integer = MakeNodeFromToken(ps, "IDENT", flagName, "", tk)
+    ASTAddChild ps.ast, tailNode, condition
+    SkipSeparators ps
+    Do While CurToken(ps).tokKind <> TOK_EOF
+        If IsKw(ps, closer) Then Exit Do
+        Dim stmt As Integer = ParseSimpleStatement(ps)
+        If stmt < 0 Then Return -1
+        ASTAddChild ps.ast, tailNode, stmt
+        SkipSeparators ps
+    Loop
+    ASTAddChild ps.ast, wrapper, tailNode
+    Return wrapper
+End Function

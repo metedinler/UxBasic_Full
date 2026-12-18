@@ -14159,3 +14159,14 @@ matrise girdi. 1.074 yürütme ve 3.078 beklenen ret 4.152/4.152 geçti.
 Eksik kanıt denetimi 377 satırı doğruladı. Derleme 80 rutin örnekleri
 sonraki matrise eklendi. Derleme 80 için adresler 114/114, web sınırları
 54/54, adres IR ve tanıları 28/28, SQR 6/6 ve 24/24 geçti.
+
+### R2-83 — BREAK ve doğal bitiş, Full 82
+
+Önceki derlemede iki örnek altı motorun tamamında ayrıştırma hatası
+verdi. BREAK en yakın döngü için EXIT_STMT üretiyor. C-006 kapsamında
+kapanıştan önceki ELSE kolu doğal bitişte ve sıfır yinelemede çalışıyor.
+BREAK erken çıkışında atlanıyor. İç içe döngüler, CONTINUE, FOR EACH,
+DO EACH, DO ve WHILE dahil beş program 30/30, üç hatalı kullanım 18/18
+geçti. Adres denetimleri 114/114 ve web sınırları 54/54 geçti.
+R2-84 değer döngüsü ve BREAK VALUE desteği henüz açık. Deyim
+döngüsündeki BREAK VALUE reddi tek başına R2-84 kanıtı değildir.

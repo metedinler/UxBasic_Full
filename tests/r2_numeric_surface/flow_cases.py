@@ -510,3 +510,11 @@ REJECTIONS.update({
 SYNTAX["SETNEWOFFSET"] = ("offset", "offset_memory", "offset_auto", "offset_chain", "offset_branch",
                           "offset_routine", "offset_recursive", "offset_local_memory",
                           "offset_literal", "offset_text", "offset_missing", "offset_float")
+
+REJECTIONS.update({
+    "break_outside": ("BREAK", "BREAK used outside matching loop"),
+    "break_value": ("DO\nBREAK VALUE 3\nLOOP UNTIL 1", "BREAK: expected statement end"),
+    "break_qualified": ("FOR i = 1 TO 2\nBREAK FOR\nNEXT", "BREAK: expected statement end"),
+})
+SYNTAX["BREAK"] = ("break_loop", "break_nested", "break_else", "break_inner", "break_each",
+                    "break_outside", "break_value", "break_qualified")
