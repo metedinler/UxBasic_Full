@@ -14512,3 +14512,16 @@ R2 sınıflandırması 386 örnek, 14 kaldırılmış yüzey, 90 eşlenmemiş.
 LOCK, MUTEX, ATOMIC tek örnekli kullanımda sınandı. JS, WAT ve WASM
 dosyaları ilgili üreticide oluşturulup altı kaynak girişinde reddedildi.
 Bu üç satır derleme zamanı dosya rolleridir. Linux/ELF64 beklemede.
+
+### H-011 / çalışan Node görevinin iptali (125)
+
+İşçi kodunda sayısal koşul ve döngü dalları destekleniyor.
+tests/r2_task_workers/check.py --node-cancellation işçi durumunun
+RUNNING olmasını bekledi. Ardından CANCEL, WAIT, STATUS ve ERRORTEXT
+sırasıyla denendi. JS ve WASM 2/2 geçti. Normal 30/30, görev modeli
+18/18, fazla CANCEL argümanı ve değersiz PARALEL dönüşü 12/12 geçti.
+Bu sonuçlar yalıtılmış işçiye aittir. FINALLY ve paylaşımlı bellek açık.
+116 ek paketlerinde DATA tekrarı 54/54, kanıt arşivi 13.969 kayıt.
+119'da labels/JS zaman aşımı ve sadd_variable/WASM wat2wasm rc=6
+sonrası iki programın bağımsız tekrarı 12/12. 119 negatif paketi
+tamamlanmadan durduruldu, ilk kayıtlar arşivlendi.

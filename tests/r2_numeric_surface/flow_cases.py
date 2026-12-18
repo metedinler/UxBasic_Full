@@ -728,3 +728,23 @@ REJECTIONS.update({
     "group_join_extra": ("DIM g AS TASKGROUP\ng.JOIN(1)", "UXB_TASK_ARITY: TASKGROUP.JOIN"),
 })
 REJECTIONS["group_add_int"] = ("DIM g AS TASKGROUP\ng.ADD(7)", "UXB_TASK_ARGUMENT")
+
+SYNTAX["CDECL"] = ("declare_cdecl", "cdecl_duplicate", "cdecl_conflict")
+SYNTAX["STDCALL"] = ("declare_stdcall", "stdcall_duplicate", "stdcall_conflict")
+SYNTAX["TYPE_UNKNOWN"] = ("internal_type_literals", "internal_unknown")
+OTHER_RETIRED["PARALLEL"] = REJECTIONS["removed_PARALLEL"]
+
+SYNTAX["THREAD"] = ("task_zero", "task_two", "task_shadow", "thread_empty")
+SYNTAX["SPAWN"] = ("task_join", "task_zero", "task_two", "spawn_function")
+SYNTAX["TASK"] = ("task_join", "task_two", "task_wrong")
+SYNTAX["TASK OF T"] = ("task_join", "task_shadow", "task_wrong")
+SYNTAX["JOIN"] = ("task_join", "task_two", "task_shadow", "join_extra")
+SYNTAX["TASKGROUP"] = ("task_group", "group_add_empty", "group_join_extra")
+SYNTAX["TASKGROUP.ADD"] = ("task_group", "group_add_empty", "group_add_int")
+
+REJECTIONS.update({
+    "cancel_extra": ("DIM t AS TASK\nt.CANCEL(1)", "UXB_TASK_ARITY: TASK.CANCEL"),
+    "paralel_empty": ("PARALEL Bad(x AS I32) AS I32\nRETURN\nEND PARALEL", "RETURN bir deger dondurmeli"),
+})
+SYNTAX["PARALEL"] = ("spawn_paralel_order", "paralel_empty")
+SYNTAX["CANCEL"] = ("task_status_wait_cancel", "cancel_extra")
