@@ -14150,3 +14150,12 @@ bir değişkende tutuluyor. Aynı isimli modül değişkeni, özyinelemeli
 çağrılar ve iki ayrı sanal adrese yazma dahil sekiz program altı motorda
 48/48 geçti. Dört olumsuz örnek 24/24 beklenen tanıyı verdi. Koşullu
 ilk bağlama ve farklı rutinler arasında sanal ofset paylaşımı açık.
+
+### R2 matrisi — 79
+
+Altı motorun her birinde 363 örnekli madde ve 14 kaldırılmış öğe
+doğrulandı. 113 satır açık. SETNEWOFFSET için beş program ve dört ret
+matrise girdi. 1.074 yürütme ve 3.078 beklenen ret 4.152/4.152 geçti.
+Eksik kanıt denetimi 377 satırı doğruladı. Derleme 80 rutin örnekleri
+sonraki matrise eklendi. Derleme 80 için adresler 114/114, web sınırları
+54/54, adres IR ve tanıları 28/28, SQR 6/6 ve 24/24 geçti.
