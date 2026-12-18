@@ -14288,3 +14288,12 @@ bildirim ve eksik END OPERATOR için 24/24 beklenen tanı alındı.
 Ayrıştırıcı, AST, MIR ve x64 artık aynı sayısal işleç tablosunu okuyor.
 Web GOSUB/GOTO, akış, MAGIC ve tek argümanlı işlevler 24/24 geçti.
 Kalan işleçlerin tamamı için eşdeğerlik henüz sınanmadı.
+
+### R2 Full 94 — 8830702e
+
+4524/4524 (1254 olumlu, 3270 olumsuz), WSTRING 18+7, dosya türleri
+212, çıktı üretimi 12+42, VAL 66, DECLARE 36, EVENT 216 ve DATA 54 geçti.
+FRIEND, RESTRICTED, READONLY, IMMUTABLE ve MUTABLE örnekleri eklendi.
+PRIVATE ve PROTECTED satırları alan erişimi kanıtlarını da gerektiriyor.
+Altı motorun her birinde 373 örnekli, 14 kaldırılmış, 103 eşlenmemiş.
+Bu sınıflandırma 94'ten sonraki OPERATOR düzeltmesini içermiyor.
