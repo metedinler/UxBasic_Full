@@ -176,18 +176,30 @@ static void native_pair_release(const char *kind, NativePair *pair) {
     if (pair->own_b && pair->b) __uxb_rt_big_free(kind, pair->b);
 }
 
-const char *__uxb_rt_big_native_binop(const char *kind, int op, const char *a, const char *b, int precision) {
+static const char *native_binop(const char *kind, int op, const char *a, const char *b, int precision, int *status) {
+    if (status) *status = UXB_BIG_OK;
     NativePair pair = {0};
     const char *text = NULL;
     kind = native_kind(kind);
     if (native_pair(&pair, kind, a, b, precision)) {
         void *r = __uxb_rt_biginit(kind, "0", pair.precision);
         if (r && big_apply(kind, op, pair.a, pair.b, r))
+        {
+            if (status && kind_is(kind, "BALL")) *status = __uxb_rt_big_status(kind, r);
             text = native_publish(kind, r, pair.precision);
+        }
         else if (r) __uxb_rt_big_free(kind, r);
     }
     native_pair_release(kind, &pair);
     return text;
+}
+
+const char *__uxb_rt_big_native_binop(const char *kind, int op, const char *a, const char *b, int precision) {
+    return native_binop(kind, op, a, b, precision, NULL);
+}
+
+const char *__uxb_rt_big_native_binop_checked(const char *kind, int op, const char *a, const char *b, int *status) {
+    return native_binop(kind, op, a, b, 0, status);
 }
 
 int __uxb_rt_big_native_cmp(const char *kind, const char *a, const char *b, int precision) {

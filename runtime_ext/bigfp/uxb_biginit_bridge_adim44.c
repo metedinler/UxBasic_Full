@@ -125,7 +125,7 @@ static int big_apply(const char *kind, int op, void *ha, void *hb, void *hr) {
         if (kind_is(kind, "BIGF")) fn = op == 1 ? uxb_bigf_add : op == 2 ? uxb_bigf_sub : op == 3 ? uxb_bigf_mul : op == 4 ? uxb_bigf_div : NULL;
         else if (kind_is(kind, "BIGD")) fn = op == 1 ? uxb_bigd_add : op == 2 ? uxb_bigd_sub : op == 3 ? uxb_bigd_mul : op == 4 ? uxb_bigd_div : NULL;
         else if (kind_is(kind, "BALL")) fn = op == 1 ? uxb_ball_add : op == 2 ? uxb_ball_sub : op == 3 ? uxb_ball_mul : op == 4 ? uxb_ball_div : NULL;
-        if (op == 4) {
+        if (op == 4 && !kind_is(kind, "BALL")) {
             // hr is still zero. Check the parsed divisor, including signed zero.
             int (*cmp)(void*, void*) = kind_is(kind, "BIGF") ? uxb_bigf_cmp :
                 kind_is(kind, "BIGD") ? uxb_bigd_cmp : uxb_ball_cmp_mid;

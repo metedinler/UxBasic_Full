@@ -14586,3 +14586,26 @@ check_negative.py ile eksik ve döngüsel modül, yan etki, iki geçersiz DLL
 biçimi 30/30 geçti. İşlev gövdesi başlığa konulduğunda altı hedef de
 UXB_HEADER_SIDE_EFFECT_NOT_ALLOWED verdi. Paket sürüm çözümlemesi ve
 modül ad alanları bu testin kapsamına girmiyor.
+
+### Full 133 ve 136 • Büyük sayıların altı motorda eşliği
+
+133 ana paketinde 272 program × 6 motor ve 3.582 olumsuz denetim,
+toplam 5.214/5.214 geçti. İlk 133 denemesinde wat2wasm hatası ardından
+ayrı koşu başlatıldı. Bu koşunun negatif aşaması kesildi. 1.510 kayıt
+komut ve tanılarıyla yeniden denetlendi, kalanlar çalıştırıldı. Win64
+için Wine ve UXB_TASK_WORKERS=2, JS/WASM için Node kullanıldı.
+
+136 ile BIGD, BIGF ve BALL için JS BigInt tabanlı ortak aritmetik
+eklendi. Kesirler her işlemde hedef bit hassasiyetine yuvarlanır, BALL
+uçları dışarı yuvarlanır. MIR bölme sonucunun geniş türü korunur. Win64
+BALL bölmesi için güncel uxb_bigfp.dll ve bağlantı kitaplığı gerekir.
+Eski binop imzası korunuyor. tests/r2_bigfp/check.py 66/66 geçti
+(54 pozitif ve sıfıra değen veya sıfırı içeren bölenler için 12 hata).
+check_negative.py 18/18, tests/api.c Win64 PASS. Önceki ayrı native
+tekrarda 42/44, iki bağlayıcı işlem başlatamadı. 66 testin tamamı
+sonrasında tek pakette geçti.
+
+Açık sınırlar: 133 geniş paketi 136 için tam regresyon sayılmaz.
+Web'de sonlu ondalık girdi, dört işlem, işaret değiştirme, karşılaştırma
+ve yazdırma örneklendi. İşaretli sıfır, tüm dönüşümler, tampon sınırları
+ve uzun döngülerde WASM nesnelerinin geri kazanımı doğrulanmadı.

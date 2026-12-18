@@ -21,6 +21,15 @@ typedef struct {
     p##_copy,{p##_add,p##_sub,p##_mul,p##_div},cmp}
 
 static void check_native(void) {
+    int status = -1;
+    assert(!__uxb_rt_big_native_binop_checked("BALL", 4, "1", "1 +/- 1", &status));
+    assert(status == UXB_BALL_ZERO_DIVISOR);
+    assert(!__uxb_rt_big_native_binop_checked("BALL", 4, "1", "0", &status));
+    assert(status == UXB_BALL_ZERO_DIVISOR);
+    const char *point = __uxb_rt_big_native_binop_checked("BALL", 4, "4", "2", &status);
+    assert(point && !strcmp(point, "2 +/- 0") && status == UXB_BIG_OK);
+    assert(!__uxb_rt_big_native_binop_checked("BALL", 4, "bad", "2", &status));
+    assert(status != UXB_BALL_ZERO_DIVISOR);
     const char *a = __uxb_rt_big_native_init("BIGF", "1", 128);
     const char *b = __uxb_rt_big_native_init("BIGF", "3", 128);
     const char *q = __uxb_rt_big_native_binop("BIGF", 4, a, b, 0);
