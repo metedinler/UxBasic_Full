@@ -14501,3 +14501,14 @@ göreve iki kez CANCEL gönderilince durum DONE, sonuç 40 kaldı.
 Bu paket çalışan döngünün iptalini kanıtlamaz. I32 iptal döngüsünde AST
 ve MIR yorumlayıcıları SPAWN gövdesinde bekledi. Yerel işçi başlatma
 hatası ile Node EAGAIN görülen ek denemeler geçer kabul edilmedi.
+
+### 2e07e862 / R2 Win64 altı motor 116
+
+4.992 kontrolün tamamı geçti. 1.518 olumlu yürütme, 18 beklenen
+çalışma zamanı hatası ve 3.456 derleme reddi. Kaynak sınırına takılan
+EVENT ilk çıktıları ayrı tutuldu. Yeniden yürütülen EVENT 216/216.
+Klavye 6/6, dosya 212/212, dışa aktarma 12/12 ve ret 60/60 geçti.
+R2 sınıflandırması 386 örnek, 14 kaldırılmış yüzey, 90 eşlenmemiş.
+LOCK, MUTEX, ATOMIC tek örnekli kullanımda sınandı. JS, WAT ve WASM
+dosyaları ilgili üreticide oluşturulup altı kaynak girişinde reddedildi.
+Bu üç satır derleme zamanı dosya rolleridir. Linux/ELF64 beklemede.
