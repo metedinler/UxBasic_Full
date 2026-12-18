@@ -611,3 +611,20 @@ for container in ("MODULE", "NAMESPACE"):
     )
 SYNTAX["RESTRICTED"] += ("inside_module", "inside_namespace",
                          "restricted_cross_module", "restricted_cross_namespace")
+
+for key, first, second in (
+    ("operator_conflict", "OPERATOR +", "MAGIC ADD"),
+    ("magic_conflict", "MAGIC ADD", "OPERATOR +"),
+    ("operator_duplicate", "OPERATOR +", "OPERATOR +"),
+):
+    REJECTIONS[key] = (
+        "CLASS Vek\nPUBLIC\n"
+        + "".join(f"{x}(other AS Vek) AS Vek\nRETURN other\nEND {x.split()[0]}\n"
+                  for x in (first, second))
+        + "END CLASS",
+        "duplicate member name: MAGIC_ADD",
+    )
+REJECTIONS["operator_missing_end"] = (
+    "CLASS Vek\nPUBLIC\nOPERATOR +(other AS Vek) AS Vek\nRETURN other\nEND CLASS",
+    "OPERATOR: missing END OPERATOR",
+)

@@ -458,3 +458,13 @@ FINALLY gövdesinin bir kez çalıştığını doğrular.
 R2 249 için match_once, match_text ve match_guard açık değer kümelerinde
 sıralı CASE, dahilî sınırlar, tek değerlendirme ve koşullu WHEN çağrısını
 sınar. flow_cases.py beş geçersiz örneğin beklenen tanılarını içerir.
+
+Sınıf erişimi için field_modes ve field_scope ile doğrudan alanlar,
+friend_call ile adı verilen işlev, restricted_inside ile aynı sınıf,
+inside_module ve inside_namespace ile kapsayıcılar denenir. Olumsuz
+örnekler ad öneklerine ve farklı modüllere erişim verilmediğini sınar.
+
+G-NESNE-15 için operator_add, operator_sub ve operator_mul, sınıf
+döndüren OPERATOR gövdelerini gerçek değerlerle çağırır. Aynı işleç
+MAGIC ile iki farklı sırada yeniden bildirilirse, iki kez OPERATOR
+olarak yazılırsa veya gövde kapanmazsa derleme reddedilmelidir.

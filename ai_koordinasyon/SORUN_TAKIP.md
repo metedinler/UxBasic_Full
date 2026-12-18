@@ -14278,3 +14278,13 @@ aynı izin işlevini kullanıyor. Aynı modül ve ad alanı 12/12, farklı
 modül ve ad alanı için beklenen ret 12/12 geçti. Önceki alan ve FRIEND
 örnekleri 24/24, bunların retleri 78/78 geçti. Aynı adlı sınıfların
 farklı modüllerde birlikte kullanımı henüz doğrulanmadı.
+
+### G-NESNE-15 — OPERATOR ve MAGIC (Full 96)
+
+94'te sınıf döndüren +, - ve * için 18/18 çağrı sayısal operand
+beklendiği gerekçesiyle reddedildi. 96'da aynı programlar 18/18
+beklenen sonucu verdi. OPERATOR ve MAGIC çakışması iki sırada, tekrar
+bildirim ve eksik END OPERATOR için 24/24 beklenen tanı alındı.
+Ayrıştırıcı, AST, MIR ve x64 artık aynı sayısal işleç tablosunu okuyor.
+Web GOSUB/GOTO, akış, MAGIC ve tek argümanlı işlevler 24/24 geçti.
+Kalan işleçlerin tamamı için eşdeğerlik henüz sınanmadı.
