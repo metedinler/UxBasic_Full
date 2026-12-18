@@ -637,3 +637,12 @@ OPERATOR_PROGRAMS = (
 SYNTAX["OPERATOR"] = (*OPERATOR_PROGRAMS, "operator_conflict", "magic_conflict",
                       "operator_duplicate", "operator_missing_end")
 SYNTAX["MAGIC"] += ("operator_conflict", "magic_conflict")
+
+REJECTIONS.update({
+    "shadow_invalid": ("FUNCTION Foo1(x AS I32) AS I32 OF SHADOW\n RETURN x\nEND FUNCTION",
+                       "OF SHADOW requires a builtin function"),
+    "shadow_conflict": ("NAMESPACE S\nDECLARE FUNCTION Left(x AS I32) AS I32 OF SHADOW\n"
+                        "FUNCTION Left(x AS I32) AS I32\n RETURN x\nEND FUNCTION\nEND NAMESPACE",
+                        "DECLARE and FUNCTION must agree on OF SHADOW"),
+    "shadow_unknown": ("PRINT BUILTIN.DoesNotExist(1)", "unknown qualified builtin"),
+})

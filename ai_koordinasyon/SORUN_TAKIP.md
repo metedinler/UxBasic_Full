@@ -14324,3 +14324,12 @@ JS/WASM/x64 eşlemesi ve sınıf işleci tablosu denetlendi. SQR yürütme
 6/6 ve dört farklı yazımda belirteç/çağrı denetimleri 24/24 geçti.
 Olumlu denetim AST çağrı adını ve MIR üreten profillerde MIR_CALL
 hedefini de okuyor. SQRT ve sQrT için TIP-P6 tanısı zorunlu.
+
+### S-705 — OF SHADOW ve BUILTIN (Full 100)
+
+Açık OF SHADOW işlevleri, yerleşik tür kayıt tablosuna göre
+adlandırılıyor. GLOBAL Left, Len ve S.Left örnekleri 18/18 geçti.
+S.Left örneğinde I8 toplamının I16 dönüşü için açık I16(a + b)
+kullanıldı. Bilinmeyen gölgeleme adı, DECLARE ve tanım uyuşmazlığı ve
+bilinmeyen BUILTIN çağrısı 18/18 reddedildi. USING ile karmaşık
+aşırı yüklerin birleşimi ve tüm imza sıralamaları henüz doğrulanmadı.

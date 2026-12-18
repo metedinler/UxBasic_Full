@@ -56,7 +56,8 @@ def main():
                       "pipe_nested", "pipe_outer_return", "pipe_loop", "pipe_finally", "pipe_multiloop",
                       "match_once", "match_text", "match_guard", "field_modes", "field_scope",
                       "friend_call", "restricted_inside", "inside_module", "inside_namespace",
-                      *OPERATOR_PROGRAMS, "arg_div", "arg_fraction"))
+                      *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
+                      "shadow_global", "shadow_len", "shadow_ns"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
