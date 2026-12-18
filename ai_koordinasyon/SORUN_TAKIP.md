@@ -14645,3 +14645,31 @@ paketi 72/72 geçti. ANY için NONE kopyalama ve sorgu, UNSAFE iç içe
 sanal bellek erişimi 136'da 12/12. 137'de altı yeni negatif örnek
 36/36. Dinamik ANY kutulaması halen açık. Seri testler tek işçi
 seçiliyken fazladan yürütücü iş parçacığı açmıyor.
+
+### Full 137 • 490 madde ve altı motor
+
+91d9885f, Win64 PE32+ ve winrt136 ile Wine üzerinde çalıştırıldı.
+JS ve WASM Node üzerinde yürütüldü. UXB_TASK_WORKERS=2 kullanıldı.
+AUTO kapanış sorunu açık. Fiziksel Windows, tarayıcı ve Linux ELF64
+bu sayılara dahil değil.
+
+283 program × 6 motor ilk koşuda 1.697/1.698 geçti. VAL için WASM
+üretiminde wat2wasm rc=6 döndü. Aynı kaynak ve derleyiciyle VAL
+tekrarı 6/6 geçti. İlk rapor korundu. Altı VAL kaydının yerine bu
+tekrar alındığında 1.698 yürütme ve 3.618 negatif kontrolün birleşik
+sonucu 5.316/5.316. İlk hatanın kök nedeni henüz doğrulanmadı.
+
+R2_20261217.tsv içinde her motorda 404 SAMPLE_PASS, 15 REMOVED_PASS
+ve 71 UNMAPPED var. Önceki tabloya göre ANY, BALL, BIGD, BIGF ve
+UNSAFE için örnek ve negatif kontrol bağlandı. Bu sayılar yalnızca
+sınanan örnekleri kapsar. 419 satırda eksik veya başarısız kanıtın
+başarı sayılmadığı altı motor için ayrıca denetlendi.
+Dosya türleri 212/212, üretilen dosyaların yürütmesi 12/12, ret 60/60.
+DECLARE 36/36, EVENT 216/216, DATA 54/54.
+
+SQR yürütme 6/6, SQR ve sQr çağrısı ile SQRT ve sQrT reddi 24/24.
+Sayısal IR testi geçti. Adres 114/114, web sınırları 54/54,
+işaretçi 60/60 ve Windows'a özgü 16/16. S-061 sanal 24/24,
+adres 6/6, ret 3/3. Genişlik örnekleri 42/42 ve 6/6.
+Buluttaki full137-bigfp-evidence.zip dosyasında 15.322 kayıt
+doğrulandı. İlk koşu ve VAL tekrarı ayrı dizinlerde saklandı.
