@@ -34,8 +34,14 @@ elif sys.argv[3:] == ["--wide"]:
         "spin_wide": [("SPIN", ["1"])],
         "task_wide": [("SUM", ["-9007199254740993", "-20"]), ("SUM", ["9007199254740993", "16"])],
     }
+elif sys.argv[3:] == ["--many"]:
+    fixtures = suite / "many"
+    expected = {
+        "eleven": [("WEIGHTED", list(range(1, 12)))],
+        "eleven_wide": [("WEIGHTED", [str(i) for i in range(1, 11)] + ["-9007199254740993"])],
+    }
 elif sys.argv[3:]:
-    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide]")
+    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many]")
 env = os.environ.copy()
 env["NODE_OPTIONS"] = env.get("NODE_OPTIONS", "") + f' --require="{(suite / "trace.cjs").as_posix()}"'
 subprocess.run([sys.executable, suite.parent / "support/run_six_engine_parity.py",

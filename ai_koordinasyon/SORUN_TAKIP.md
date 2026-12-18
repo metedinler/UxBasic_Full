@@ -14562,3 +14562,16 @@ check_shutdown.py mevcut Win64 çıktılarında kapanışı ve çıktıyı izler
 Mevcut çalışma zamanı ve UXB_TASK_WORKERS=2 ile Full 130 yeniden
 derleme testleri 30/30, 18/18, 12/12 ve 6/6 geçti. Aynı ayarla
 check_shutdown.py 100/100 geçti. AUTO modundaki aralıklı hata açık.
+
+### Full 131 • On bir görev argümanı
+
+MIR çağrısında beş üstveri ve on bir kullanıcı argümanı var. Win64
+yorumlayıcıları ve Node işçileri homojen I32/I64 işlemlerinde bu sınıra
+kadar destek veriyor. WASM için i64 parametreli görev aktarımı ve i64
+JOIN eklendi. check.py --many ile 506 ve -99079191802150538 hem JOIN
+hem RESULT üzerinden doğrulandı. İlk normal koşu 26/30, task_join için
+iki bağlayıcıda işlem kaynağı hatası, JS zaman aşımı ve wat2wasm rc=6.
+Tek başına tekrar 30/30. Diğer paketler 12/12, 12/12, 18/18, 6/6.
+Negatifler 36/36, iki işçide kapanış 100/100. AUTO sorunu açık.
+Ortam kesintisinde 125 negatifleri 1420 kayıt, 130 pozitifleri 450/450
+ile yarım kaldı, iki koşunun geçici dosyaları arşivlendi.
