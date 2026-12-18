@@ -14404,3 +14404,14 @@ iki argümanda -5/4294967297 bekliyor. JS dönüşümünde BigInt, WASM
 örnek önce 4/6, düzeltme sonrasında 6/6 geçti. Toplam dokuz olumlu
 program 54/54, lib_zero ve lib_divzero çalışma zamanı hataları 12/12,
 hatalı bildirimler 18/18 geçti. Taşma sınırlarının tamamı açık.
+
+### R2 — 95ed9661 bulut Win64 doğrulaması
+
+Ana paket 4.824/4.824 geçti. 237 olumlu program altı motorda
+1.422 çalıştırma, 567 hatalı örnek 3.402 tanı üretti. Altı sütunda
+379 örnekli madde, 14 kaldırma ve 97 eşleşmemiş madde var.
+SHADOW, INKEY, GETKEY, INPUTF ve WSTRPTR için yeni kanıt eklendi.
+Klavye 6/6, dosya türleri 212/212, dışa aktarma 12/12 ve 42/42 ret,
+DECLARE 36/36, EVENT 216/216, DATA 54/54 ve kapsam sınıflandırması geçti.
+Win64 programları Wine, JS ve WASM Node ile çalıştı. KAPSAM-174 ile
+Linux bekliyor. Örnekli satırlar tüm birleşimlerin kanıtı sayılmaz.
