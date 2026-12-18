@@ -12,6 +12,7 @@ import run_six_engine_parity as six
 ROUTES = {"AST": ["run", "-e", "ast"], "MIR": ["run", "-e", "mir"],
           "AST-x64": ["asm", "-x", "ast"], "MIR-x64": ["asm", "-x", "mir"],
           "JS": ["jsw"], "WASM": ["wat"]}
+WEB = {"program.js": "JS", "program.wat": "WASM", "program.wasm": "WASM"}
 VALUES = {"bas": "42", "uxb": "73"}
 
 
@@ -68,12 +69,21 @@ def main(compiler, out):
         for name in (source.name, "compile.uxcli", "tokens.json", "pre.txt", "sample.ast.json", "sample.mir.json"):
             path = folder / name
             hashes[path.relative_to(out).as_posix()] = six.digest(path)
+        for name, producer in WEB.items():
+            if producer != case["engine"]:
+                continue
+            path = folder / name
+            raw = path.read_bytes()
+            if (not raw or (name.endswith(".wat") and not raw.lstrip().startswith(b"(module"))
+                    or (name.endswith(".wasm") and not raw.startswith(b"\0asm\x01\0\0\0"))):
+                raise ValueError(f"Bad emitted web artifact {path}")
+            hashes[path.relative_to(out).as_posix()] = six.digest(path)
     (out / "hashes.json").write_text(json.dumps(hashes, indent=2), encoding="utf-8")
 
     def reject(engine):
         rows = []
         for name in ("bad.bas", "bad.uxb", "missing.uxcli", "pre.txt", "tokens.json",
-                     "sample.ast.json", "sample.mir.json"):
+                     "sample.ast.json", "sample.mir.json", *WEB):
             folder = out / "rejected" / engine / name.replace(".", "_")
             folder.mkdir(parents=True)
             if name.startswith("bad."):
@@ -83,7 +93,7 @@ def main(compiler, out):
                 name = "@" + name
                 error = "CLI_RESPONSE_FILE_NOT_FOUND"
             else:
-                (folder / name).write_bytes((parity / "sample_bas" / engine / name).read_bytes())
+                (folder / name).write_bytes((parity / "sample_bas" / WEB.get(name, engine) / name).read_bytes())
                 error = "Unsupported source file extension"
             stage = six.run([compiler, *ROUTES[engine], name, "--out-root", folder], folder, 30)
             passed = (stage["exitCode"] > 0 and not stage["timedOut"]

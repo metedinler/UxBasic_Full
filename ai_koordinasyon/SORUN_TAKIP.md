@@ -14442,3 +14442,11 @@ bildirilen tipleri denetliyor. Win64 mir_type_guard.bas testinde uzatılmış
 operand alanları, geçersiz kapasite ve üç iç tip sınandı. Altı motorda
 literal metin 6/6, TYPE_ERROR ve TYPE_UNKNOWN tip bildirimi reddi 12/12.
 Bu sonuçlar CATCH içindeki hata türünün davranışını kapsamıyor.
+
+### R2 / Web çıktı dosyaları (Win64, 118)
+
+.bas ve .uxb yanıt dosyası işlerinde 12/12 çalıştırma, 60/60 ret geçti.
+Üretilen JS, WAT ve WASM için altı giriş yolunda kaynak olarak ret sınandı.
+JS ve WASM üreticilerinin çıktıları çalıştırıldı. WAT, WASM üretiminde
+kullanıldı. Bu dosyalar için silme ve içerik değiştirme denemelerinin
+altısı da kanıt denetiminde yakalandı. Yorumlayıcılar JS/WASM üretmiyor.

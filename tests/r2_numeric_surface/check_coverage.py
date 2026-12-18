@@ -30,7 +30,9 @@ def check_export_integrity(run):
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(base / path, root / path)
         list(export_checks(root, main))
-        for key in ("six_engines/sample_bas/AST/sample.ast.json", "six_engines/sample_uxb/WASM/pre.txt"):
+        for key in ("six_engines/sample_bas/AST/sample.ast.json", "six_engines/sample_uxb/WASM/pre.txt",
+                    "six_engines/sample_bas/JS/program.js", "six_engines/sample_bas/WASM/program.wat",
+                    "six_engines/sample_uxb/WASM/program.wasm"):
             target = root / key
             for content in (None, b"bad export"):
                 if content is None:

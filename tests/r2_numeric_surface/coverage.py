@@ -107,12 +107,20 @@ def export_checks(exports, main):
         if parity[key] != main[key]:
             raise ValueError(f"Response job {key} mismatch")
     hashes = read("hashes.json")
+    expected = {(stem, engine) for stem in ("sample_bas", "sample_uxb") for engine in ENGINES[:6]}
+    actual = {(Path(c["source"]).stem, c["engine"]) for c in parity["cases"]}
+    if actual != expected or len(parity["cases"]) != len(expected):
+        raise ValueError("Incomplete response artifact matrix")
+    if not all(c["passed"] for c in parity["cases"] if c["engine"] in ("JS", "WASM")):
+        raise ValueError("Failed web artifact execution")
     for case in parity["cases"]:
         source = Path(case["source"])
         engine = case["engine"]
         if engine not in ENGINES or source.name not in ("sample_bas.bas", "sample_uxb.uxb"):
             raise ValueError("Unexpected export fixture")
-        for name in (source.name, "compile.uxcli", "tokens.json", "pre.txt", "sample.ast.json", "sample.mir.json"):
+        artifacts = {"JS": ("program.js",), "WASM": ("program.wat", "program.wasm")}
+        for name in (source.name, "compile.uxcli", "tokens.json", "pre.txt", "sample.ast.json",
+                     "sample.mir.json", *artifacts.get(engine, ())):
             key = f"six_engines/{source.stem}/{engine}/{name}"
             path = exports / key
             if not path.is_file() or hashes.get(key) != hashlib.sha256(path.read_bytes()).hexdigest():
