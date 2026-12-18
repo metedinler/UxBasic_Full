@@ -75,6 +75,13 @@ const __uxbFP = (() => {
       return s+' +/- '+format(r,p,1);
     }
   }
+  function checkedBall(v) {
+    // Native serialization uses a 65536-byte ASCII buffer including NUL.
+    // Below 100000 bits, even two full significands and exponents fit.
+    if (v.kind==='BALL' && v.bits>=100000 && v.toString().length>=65536)
+      throw Error('BALL output buffer too small');
+    return v;
+  }
   function init(kind,text,precision=0) {
     let p = Number(precision);
     if (!Number.isInteger(p) || p>1000000) throw RangeError('BIGFP precision');
@@ -87,7 +94,7 @@ const __uxbFP = (() => {
       if (kind!=='BALL'||parts.length!==2||parts[1].trim().startsWith('-')) throw Error('invalid BALL radius');
       v.rad=round(add(round(decimal(parts[1]),p,1),error(v.mid,x,p)),p,1);
     }
-    return v;
+    return checkedBall(v);
   }
   function op(name,a,b) {
     if (name==='NEG') return new Value(a.kind,a.prec,sub(zero,a.mid),a.rad);
@@ -109,7 +116,7 @@ const __uxbFP = (() => {
     const points=x.flatMap(i=>y.map(j=>f(i,j)));
     const lo=round(points.reduce(min),p,-1),hi=round(points.reduce(max),p,1);
     const mid=round(f(a.mid,b.mid),p);
-    return new Value('BALL',p,mid,round(max(sub(mid,lo),sub(hi,mid)),p,1));
+    return checkedBall(new Value('BALL',p,mid,round(max(sub(mid,lo),sub(hi,mid)),p,1)));
   }
   return {init,op};
 })();

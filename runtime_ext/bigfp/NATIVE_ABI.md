@@ -59,3 +59,12 @@ argüman çağıranın ayırdığı bir `int` adresidir. Hassasiyet operandlarda
 alınır. NULL sonuçta yalnızca `UXB_BALL_ZERO_DIVISOR` kodu sıfırı içeren
 böleni gösterir. Önceki `__uxb_rt_big_native_binop` imzası korunur.
 Yeni programlar için DLL ve bağlantı kitaplığı birlikte derlenmelidir.
+
+Full 139 ile Windows x64 BALL başlatması için
+`__uxb_rt_big_native_init_checked(kind, value, precision, status)`
+kullanılır. Son parametre çağıranın ayırdığı bir `int` adresidir.
+Eski üç parametreli giriş korunur. BALL aritmetiği de durum kodlu
+girişi kullanır. Çıktı sonlandırıcıyla birlikte 65.536 baytı aşarsa
+sonuç NULL ve durum `UXB_BALL_SHORT_BUFFER` olur. Hassasiyet tek
+başına ret nedeni değildir. Çok yüksek hassasiyetteki kısa değerler
+geçerlidir. Yeni DLL ve import kitaplığı aynı kaynakla üretilmelidir.

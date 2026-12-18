@@ -22,6 +22,10 @@ typedef struct {
 
 static void check_native(void) {
     int status = -1;
+    assert(!__uxb_rt_big_native_init_checked("BALL", "0.1 +/- 0", 150000, &status));
+    assert(status == UXB_BALL_SHORT_BUFFER);
+    const char *exact = __uxb_rt_big_native_init_checked("BALL", "1", 150000, &status);
+    assert(exact && !strcmp(exact, "1 +/- 0") && status == UXB_BIG_OK);
     assert(!__uxb_rt_big_native_binop_checked("BALL", 4, "1", "1 +/- 1", &status));
     assert(status == UXB_BALL_ZERO_DIVISOR);
     assert(!__uxb_rt_big_native_binop_checked("BALL", 4, "1", "0", &status));

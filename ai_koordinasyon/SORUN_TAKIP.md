@@ -14673,3 +14673,21 @@ işaretçi 60/60 ve Windows'a özgü 16/16. S-061 sanal 24/24,
 adres 6/6, ret 3/3. Genişlik örnekleri 42/42 ve 6/6.
 Buluttaki full137-bigfp-evidence.zip dosyasında 15.322 kayıt
 doğrulandı. İlk koşu ve VAL tekrarı ayrı dizinlerde saklandı.
+
+### Full 139 • BIGI bölümü ve BALL tanısı
+
+137'de ek örneklerden BIGI / WASM üretilemedi. 138'de bölüm düzeldi
+ancak (x / y) * y için sonucun F64 seçilmesi WASM üretimini engelledi
+(89/90). 139'da tür bağlama ve MIR iç içe işlem boyunca BIGINT'i korur.
+WASM büyük tamsayı bölümünü BigInt ile sıfıra doğru keser.
+BALL metni sonlandırıcıyla 65.536 baytı aştığında iki x64 motoru ve
+web de yorumlayıcıların tampon tanısını verir. Yeni Windows DLL ve
+import kitaplığı birlikte üretilmeli. Eski giriş noktası korunuyor.
+
+Win64/Wine ve Node, winrt138 ile tests/r2_bigfp/check.py yürütme
+ve beklenen çalışma zamanı hataları 90/90, BALL tamsayı bölmesi
+anlamsal ret 6/6, BIGI bölüm ve çarpım MIR türleri 6/6. Win64 C API
+testi geçti. Sayısal IR 218 AST ve 762 MIR, SQR 6/6 ve 24/24.
+Ek 13 örnek ilk koşuda 72/78. lib_div için gereken RATIONAL manifesti
+test dizinine eklenmemişti. run_tests.py düzeniyle ayrı tekrar 78/78.
+139 hedefli regresyondur. 490 satırın genel tablo kanıtı 137'ye aittir.
