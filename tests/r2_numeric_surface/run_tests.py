@@ -57,7 +57,7 @@ def main():
                       "match_once", "match_text", "match_guard", "field_modes", "field_scope",
                       "friend_call", "restricted_inside", "inside_module", "inside_namespace",
                       *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
-                      "shadow_global", "shadow_len", "shadow_ns", "shadow_arity"))
+                      "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
@@ -120,7 +120,7 @@ def main():
 
     def run_positive():
         run = six.run([sys.executable, ROOT / "tests/support/run_six_engine_parity.py", "--compiler", compiler,
-                       "--suite", positive, "--out", parity, "--exact-lines", "--engines", *engines], ROOT, 600)
+                       "--suite", positive, "--out", parity, "--exact-lines", "--engines", *engines], ROOT, max(600, 6 * len(positives)))
         results = json.loads((parity / "results.json").read_text(encoding="utf-8")) if (parity / "results.json").is_file() else {}
         cases = results.get("cases", [])
         required = {(stem, engine) for stem in positives for engine in engines}

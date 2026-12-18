@@ -648,3 +648,16 @@ REJECTIONS.update({
 })
 SYNTAX["SHADOW"] = ("shadow_global", "shadow_ns", "shadow_len", "shadow_arity",
                     "shadow_invalid", "shadow_conflict", "shadow_unknown")
+
+REJECTIONS.update({
+    "inkey_missing": ("PRINT INKEY()", "INKEY expects 1 to 2 argument(s)"),
+    "inkey_extra": ("DIM n AS I32\nPRINT INKEY(0,n,n)", "INKEY expects 1 to 2 argument(s)"),
+    "inkey_flags": ('PRINT INKEY("abc")', "INKEY flags must be integer"),
+    "inkey_literal": ("PRINT INKEY(0, 2)", "INKEY state requires an integer variable"),
+    "inkey_string": ("DIM n AS STRING\nPRINT INKEY(0,n)", "INKEY state requires an integer variable"),
+    "inkey_constant": ("CONST n AS I32 = 1\nPRINT INKEY(0,n)", "INKEY state requires an integer variable"),
+})
+REJECTIONS["getkey_extra"] = ("PRINT GETKEY(1)", "GETKEY expects exactly 0 argument(s)")
+SYNTAX["INKEY"] = ("nonblocking", "key_state", "key_queue", "inkey_missing", "inkey_extra",
+                   "inkey_flags", "inkey_literal", "inkey_string", "inkey_constant")
+SYNTAX["GETKEY"] = ("key_queue", "getkey_extra")

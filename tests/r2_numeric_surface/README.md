@@ -468,3 +468,14 @@ G-NESNE-15 için operator_add, operator_sub ve operator_mul, sınıf
 döndüren OPERATOR gövdelerini gerçek değerlerle çağırır. Aynı işleç
 MAGIC ile iki farklı sırada yeniden bildirilirse, iki kez OPERATOR
 olarak yazılırsa veya gövde kapanmazsa derleme reddedilmelidir.
+
+R2 180 ve 207 için Windows x64 çapraz derleme ortamında run_tests.py
+sonrasında, coverage.py öncesinde aynı derleyici ve çıktı diziniyle
+`bash tests/r2_numeric_surface/check_keyboard.sh DERLEYİCİ ÇIKTI` çalıştırın.
+Wine sarmalayıcısı derleyiciyi $WINE ile mutlak yoldan çağırmalıdır.
+MinGW derleyicisi CCWIN ile seçilir. Her Windows çalıştırması ayrı bir
+sanal terminalde WriteConsoleInputW ile A ve B tuşlarını alır. Node
+sınamasında queue.cjs aynı sırayı ve INKEY bayraklarını denetler.
+Web uygulaması globalThis.uxbKeyInput nesnesinde eşzamanlı inkey(flags)
+ve getkey() sağlar. Kuyruk boşsa inkey sıfır döndürür. getkey bir tuş
+gelene kadar beklemelidir. Sağlayıcı yoksa GETKEY çalışma hatası verir.

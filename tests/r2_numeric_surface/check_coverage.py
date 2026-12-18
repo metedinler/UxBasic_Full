@@ -66,6 +66,9 @@ def check(run):
     events = run / "events/six_engines/results.json"
     if events.exists():
         positives.extend(json.loads(events.read_text(encoding="utf-8"))["cases"])
+    keyboard = run / "keyboard/six_engines/results.json"
+    if keyboard.exists():
+        positives.extend(json.loads(keyboard.read_text(encoding="utf-8"))["cases"])
     programs = {Path(c["source"]).stem for c in positives}
     engines = {c["engine"] for c in positives}
     if not programs or not set(ENGINES[:6]) <= engines:

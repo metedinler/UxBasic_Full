@@ -14349,3 +14349,14 @@ Tek parametreli Left gölgelemesi iki parametreli yerleşik Left
 program 18/18 geçti. Aynı sayıda farklı türde parametrelerin tüm
 aşırı yük birleşimleri açık. Rutin imzası, DECLARE ve erişilemeyen
 kod denetimlerinde AST türü doğrudan sayısal kimliğinden okunuyor.
+
+### R2 180 ve 207 — GETKEY ve INKEY
+
+Bulut Win64 derlemesinde AST ve MIR hata ayıklama kuyruğundan sonra
+Windows CRT girişini okuyor. İki x64 yolu INKEY durum değişkenini
+güncelliyor. JS ve WASM eşzamanlı tuş sağlayıcısını kullanıyor.
+Boş kuyruk 12/12, geçersiz çağrılar 42/42 geçti. WriteConsoleInputW
+ile dört Windows yolunda ve Node sağlayıcısıyla iki web yolunda
+birleşik sıra 6/6 geçti. Fiziksel klavye ve özel tuşlar sınanmadı.
+Önceki 101 koşusunda 1374 pozitiften üç WASM dönüşümü ve iki JS
+çalıştırması başarısız oldu. Bu koşuyla kapsam artırılmadı.

@@ -646,6 +646,8 @@ function uxbGraphemeCount(value) {
         case "ISFINITE": return typeof a[0] === "bigint" || Number.isFinite(Number(a[0])) ? -1 : 0;
         case "RND": return uxb.random.next(a[0]);
         case "TIMER": return uxb.time.timer();
+        case "GETKEY": if (typeof globalThis.uxbKeyInput?.getkey !== "function") throw new Error("GETKEY requires synchronous keyboard input"); return globalThis.uxbKeyInput.getkey() & 255;
+        case "INKEY": return Math.max(0, typeof globalThis.uxbKeyInput?.inkey === "function" ? globalThis.uxbKeyInput.inkey(Number(a[0])) | 0 : 0);
         case "CSRLIN": return state.cursor.row;
         case "POS": return state.cursor.col;
         case "ASC": {

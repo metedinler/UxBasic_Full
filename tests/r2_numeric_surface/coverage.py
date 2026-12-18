@@ -20,6 +20,21 @@ PROBES = {
 
 def read_checks(directory):
     data = json.loads((directory / "results.json").read_text(encoding="utf-8"))
+    keyboard = directory / "keyboard/six_engines/results.json"
+    if keyboard.exists():
+        report = json.loads(keyboard.read_text(encoding="utf-8"))
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        for key in ("compiler", "compilerSha256", "nativeRuntime"):
+            if report[key] != main[key]:
+                raise ValueError(f"Keyboard {key} mismatch")
+        fixture = ROOT / "tests/r2_numeric_surface/keyboard"
+        digest = hashlib.sha256((fixture / "key_queue.uxb").read_bytes()).hexdigest()
+        expected = (fixture / "expected/key_queue.txt").read_text(encoding="utf-8")
+        for case in report["cases"]:
+            if case["sourceSha256"] != digest or case["expected"] != expected:
+                raise ValueError("Keyboard source or oracle mismatch")
+            data["checks"].append({"name": "key_queue/" + case["engine"],
+                                   "passed": case["passed"] and case["actual"] == expected})
     internal = directory / "internal_val/results.json"
     if internal.exists():
         extra = json.loads(internal.read_text(encoding="utf-8"))
