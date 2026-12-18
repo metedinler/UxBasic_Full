@@ -1,0 +1,183 @@
+#ifndef UXB_ISOLATED_THREAD
+#define UXB_ISOLATED_THREAD
+
+' Only the parent accesses managed strings, the MIR module and interpreter state.
+' A worker receives private integer slots, numeric ops and a cancellation event.
+#include once "../mir/isolated_task.fbs"
+#ifdef __FB_WIN32__
+Declare Function UxbWorkerThread Lib "kernel32.dll" Alias "CreateThread" (ByVal sa As Any Ptr, ByVal stackSize As UInteger, ByVal entry As Any Ptr, ByVal context As Any Ptr, ByVal flags As ULong, ByVal tid As ULong Ptr) As Any Ptr
+Declare Function UxbWorkerEvent Lib "kernel32.dll" Alias "CreateEventA" (ByVal sa As Any Ptr, ByVal manual As Long, ByVal initial As Long, ByVal eventName As Any Ptr) As Any Ptr
+Declare Function UxbWorkerSignal Lib "kernel32.dll" Alias "SetEvent" (ByVal h As Any Ptr) As Long
+Declare Function UxbWorkerWait Lib "kernel32.dll" Alias "WaitForSingleObject" (ByVal h As Any Ptr, ByVal ms As ULong) As ULong
+Declare Function UxbWorkerClose Lib "kernel32.dll" Alias "CloseHandle" (ByVal h As Any Ptr) As Long
+
+Type UXBWorkerOp
+    code As Integer
+    lhs As Integer
+    rhs As Integer
+    dest As Integer
+    literal As Long
+    target As Integer
+End Type
+
+Type UXBWorkerJob
+    opCount As Integer
+    ops(Any) As UXBWorkerOp
+    slots(Any) As Long
+    stopEvent As Any Ptr
+    thread As Any Ptr
+    answer As Long
+    cancelled As Integer
+End Type
+
+Dim Shared gWorkerModule As MIRModule Ptr
+Dim Shared gWorkerJobs(Any) As UXBWorkerJob Ptr
+
+Private Function UXBWorkerRun Stdcall(ByVal context As Any Ptr) As ULong
+    Dim j As UXBWorkerJob Ptr = Cast(UXBWorkerJob Ptr, context)
+    Dim pc As Integer = 0
+    Do While pc < j->opCount
+        Dim op As UXBWorkerOp Ptr = @j->ops(pc)
+        Dim a As Long = j->slots(op->lhs), b As Long = j->slots(op->rhs)
+        Dim v As Long
+        Select Case op->code
+        Case UXB_OPID_LOAD_CONST: v = op->literal
+        Case UXB_OPID_STORE_VAR, UXB_OPID_LOAD_VAR: v = a
+        Case UXB_OPID_ADD: v = a + b
+        Case UXB_OPID_SUB: v = a - b
+        Case UXB_OPID_MUL: v = a * b
+        Case UXB_OPID_NEG: v = -a
+        Case UXB_OPID_EQ: v = (a = b)
+        Case UXB_OPID_NE: v = (a <> b)
+        Case UXB_OPID_LT: v = (a < b)
+        Case UXB_OPID_LE: v = (a <= b)
+        Case UXB_OPID_GT: v = (a > b)
+        Case UXB_OPID_GE: v = (a >= b)
+        Case UXB_OPID_RET
+            j->answer = a
+            Return 0
+        Case UXB_OPID_JMP, UXB_OPID_JZ, UXB_OPID_JNZ
+            If op->code = UXB_OPID_JMP OrElse (op->code = UXB_OPID_JZ And a = 0) OrElse (op->code = UXB_OPID_JNZ And a <> 0) Then
+                If op->target <= pc AndAlso UxbWorkerWait(j->stopEvent, 0) = 0 Then
+                    j->cancelled = 1
+                    Return 0
+                End If
+                pc = op->target
+            Else
+                pc += 1
+            End If
+            Continue Do
+        End Select
+        j->slots(op->dest) = v
+        pc += 1
+    Loop
+    Return 0
+End Function
+
+Private Function UXBWorkerSlot(keys() As String, ByRef used As Integer, ByVal key As String) As Integer
+    key = UCase(Trim(key))
+    If key = "" Then Return 0
+    For r As Integer = 1 To used
+        If keys(r) = key Then Return r
+    Next
+    used += 1
+    keys(used) = key
+    Return used
+End Function
+
+Private Function UXBWorkerPlan(ByRef fn As MIRFunction, ByRef job As UXBWorkerJob, argv() As Long) As Integer
+    If fn.blockCount < 1 OrElse fn.entryBlock <> fn.blocks(0).id Then Return 0
+    Dim starts(0 To fn.blockCount - 1) As Integer
+    Dim pc As Integer = 0
+    For bi As Integer = 0 To fn.blockCount - 1
+        starts(bi) = pc
+        pc += fn.blocks(bi).instructionCount
+    Next
+    If pc = 0 Then Return 0
+    job.opCount = pc
+    ReDim job.ops(0 To pc - 1)
+    Dim keys(0 To pc * 3 + fn.paramVarCount) As String
+    ReDim job.slots(0 To UBound(keys))
+    Dim used As Integer
+    For k As Integer = 0 To fn.paramVarCount - 1
+        Dim slot As Integer = UXBWorkerSlot(keys(), used, fn.paramVars(k))
+        job.slots(slot) = argv(k)
+    Next
+    pc = 0
+    For bi As Integer = 0 To fn.blockCount - 1
+        For ii As Integer = 0 To fn.blocks(bi).instructionCount - 1
+            Dim ins As MIRIRInstruction Ptr = @fn.blocks(bi).instructions(ii)
+            Dim op As UXBWorkerOp Ptr = @job.ops(pc)
+            op->code = ins->opcodeId
+            op->dest = UXBWorkerSlot(keys(), used, ins->result)
+            If ins->operandCount < 1 OrElse ins->operandCount > 2 Then Return 0
+            Select Case op->code
+            Case UXB_OPID_LOAD_CONST
+                Dim num As Integer
+                If UXBDecimalI32Literal(ins->operands(0), num) = 0 Then Return 0
+                op->literal = CLng(num)
+            Case UXB_OPID_JMP, UXB_OPID_JZ, UXB_OPID_JNZ
+                Dim labelId As Integer
+                If UXBDecimalI32Literal(ins->operands(ins->operandCount-1), labelId) = 0 Then Return 0
+                op->target = -1
+                For n As Integer = 0 To fn.blockCount - 1
+                    If fn.blocks(n).id = labelId Then op->target = starts(n): Exit For
+                Next
+                If op->target < 0 OrElse op->target > UBound(job.ops) Then Return 0
+                If op->code <> UXB_OPID_JMP Then op->lhs = UXBWorkerSlot(keys(), used, ins->operands(0))
+            Case Else
+                op->lhs = UXBWorkerSlot(keys(), used, ins->operands(0))
+                If ins->operandCount > 1 Then op->rhs = UXBWorkerSlot(keys(), used, ins->operands(1))
+            End Select
+            pc += 1
+        Next
+    Next
+    Return 1
+End Function
+
+Private Function UXBWorkerStart(ByVal id As Integer, ByVal lane As String, argv() As Long, ByVal argc As Integer) As Integer
+    If gWorkerModule = 0 Then Return 0
+    For i As Integer = 0 To gWorkerModule->functionCount - 1
+        Dim fn As MIRFunction Ptr = @gWorkerModule->functions(i)
+        If UCase(fn->name) <> UCase(lane) Then Continue For
+        If fn->paramVarCount <> argc OrElse UXBTaskIsolated(*fn) = 0 Then Return 0
+        Dim j As UXBWorkerJob Ptr = New UXBWorkerJob
+        If UXBWorkerPlan(*fn, *j, argv()) = 0 Then Delete j: Return 0
+        If id > UBound(gWorkerJobs) Then ReDim Preserve gWorkerJobs(0 To id)
+        j->stopEvent = UxbWorkerEvent(0, 1, 0, 0)
+        If j->stopEvent = 0 Then Delete j: Return -1
+        j->thread = UxbWorkerThread(0, 0, @UXBWorkerRun, j, 0, 0)
+        If j->thread = 0 Then
+            UxbWorkerClose j->stopEvent
+            Delete j
+            Return -1
+        End If
+        gWorkerJobs(id) = j
+        Return 1
+    Next
+    Return 0
+End Function
+
+Private Function UXBWorkerRefresh(ByVal id As Integer, ByVal blocking As Integer, ByVal cancel As Integer, ByRef statusText As String, ByRef errorText As String, ByRef answer As LongInt) As Integer
+    If id < 0 OrElse id > UBound(gWorkerJobs) Then Return 0
+    Dim j As UXBWorkerJob Ptr = gWorkerJobs(id)
+    If j = 0 Then Return 0
+    If cancel Then UxbWorkerSignal j->stopEvent
+    Dim timeoutMs As ULong = 0
+    If blocking Then timeoutMs = &hFFFFFFFFUL
+    If UxbWorkerWait(j->thread, timeoutMs) <> 0 Then Return 0
+    If j->cancelled Then
+        statusText = "CANCELLED"
+        errorText = statusText
+    Else
+        statusText = "DONE"
+        answer = j->answer
+    End If
+    UxbWorkerClose j->thread
+    UxbWorkerClose j->stopEvent
+    Delete j
+    gWorkerJobs(id) = 0
+    Return 1
+End Function
+#endif
+#endif

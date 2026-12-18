@@ -14525,3 +14525,13 @@ Bu sonuçlar yalıtılmış işçiye aittir. FINALLY ve paylaşımlı bellek aç
 119'da labels/JS zaman aşımı ve sadd_variable/WASM wat2wasm rc=6
 sonrası iki programın bağımsız tekrarı 12/12. 119 negatif paketi
 tamamlanmadan durduruldu, ilk kayıtlar arşivlendi.
+
+### Full 128 • Yorumlayıcıda çalışan görevi iptal etme
+
+AST ve MIR'de çağıranı kilitleyen saf I32 döngüsü Win64 üzerinde ayrı
+iş parçacığında çalışıyor. AST de görev planı için sayısal MIR kullanır.
+Özel yuvalar ve geri dallarda iptal olayı kullanıldı. Wine altında ve
+Node'da check.py --cancellation 6/6, RUNNING ardından iki CANCELLED.
+AST ve MIR ek görev örnekleri 14/14. En çok üç I32 parametreli, I32
+veya türsüz dönüşlü basit yerel işlemlerle sınırlı. Diğer gövdeler için
+yorumlayıcının eşzamanlı yolu sürüyor. Paylaşımlı durum açık.

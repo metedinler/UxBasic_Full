@@ -23,12 +23,13 @@ if sys.argv[3:] == ["--task-model"]:
         "task_group_join": [("WORKER", [1]), ("WORKER", [2]), ("WORKER", [3])],
         "task_status_wait_cancel": [("WORKER", [4])],
     }
-elif sys.argv[3:] == ["--node-cancellation"]:
+elif sys.argv[3:] in (["--node-cancellation"], ["--cancellation"]):
     fixtures = suite / "cancellation"
-    engines = ["JS", "WASM"]
+    if sys.argv[3] == "--node-cancellation":
+        engines = ["JS", "WASM"]
     expected = {"running": [("SPIN", [1])]}
 elif sys.argv[3:]:
-    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation]")
+    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation]")
 env = os.environ.copy()
 env["NODE_OPTIONS"] = env.get("NODE_OPTIONS", "") + f' --require="{(suite / "trace.cjs").as_posix()}"'
 subprocess.run([sys.executable, suite.parent / "support/run_six_engine_parity.py",

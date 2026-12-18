@@ -2,14 +2,9 @@
 #include once "../../parser/ast_kind_index.fbs"
 ' S-030: TASK / TASKGROUP calisma zamani tutamaclari -- AST yorumlayicisi (`run`).
 '
-' Faz 1 (bu dosya): SPAWN, hedef THREAD/PARALEL govdesini HEMEN, ayni cagri
-' yiginda calistirir -- TASK tutamaci DONE/ERROR durumunda dogar; .STATUS hic
-' PENDING/RUNNING gormez. Bu, acikca belgelenmis, gecici bir Faz 1 siniridir
-' (bkz. ai_koordinasyon/SORUN_TAKIP.md "## S-030"), placeholder DEGILDIR: her
-' uc nokta (SPAWN, .STATUS/.WAIT()/.RESULT/.JOIN()/.CANCEL()/.ERRORTEXT,
-' TASKGROUP) gercekten calisir ve test edilir. Faz 2 native gercek is
-' parcacigi havuzuna gectiginde yalniz YURUTME (ExecSpawnRunTaskBody) degisir;
-' tutamacin disariya gorunen sozlesmesi ayni kalir.
+' Win64: uygun yerel tamsayi govdeleri bagimsiz bir Windows is parcaciginda
+' calisir. Yonetilen degerlere ve paylasilan duruma ihtiyac duyan govdeler
+' eski yurutucuda kalir. Acik LOCK altinda ertelenmis gorev kurali korunur.
 '
 ' Onemli: sonuc/hata BURADA, tutamacin KENDI alaninda tasinir -- eski
 ' UXB_TASK_RESULT_NAME/UXB_TASK_INPUT_NAME sozde-genel degiskenleri (bkz.
@@ -43,6 +38,21 @@ Dim Shared gExecTaskHandles(Any) As ExecTaskHandleRecord
 Dim Shared gExecTaskHandleCount As Integer
 Dim Shared gExecTaskGroups(Any) As ExecTaskGroupRecord
 Dim Shared gExecTaskGroupCount As Integer
+
+Private Sub ExecWorkerRefresh(ByVal id As Integer, ByVal blocking As Integer, ByVal cancel As Integer)
+#ifdef __FB_WIN32__
+    If id < 1 OrElse id >= gExecTaskHandleCount Then Exit Sub
+    Dim answer As LongInt
+    With gExecTaskHandles(id)
+        If UXBWorkerRefresh(id * 2, blocking, cancel, .statusText, .errorText, answer) Then
+            If .statusText = "DONE" Then
+                ExecValueSetInteger .resultValue, answer
+                .hasResult = 1
+            End If
+        End If
+    End With
+#endif
+End Sub
 
 Private Sub ExecTaskHandleEnsureInit()
     If gExecTaskHandleCount = 0 Then
@@ -511,6 +521,7 @@ End Function
 
 ' Ertelenmis (baslamamis) gorevi simdi calistirir. 0 = olumcul hata (errText dolu).
 Function ExecTaskRunIfDeferred(ByRef ps As ParseState, ByRef es As ExecState, ByVal handleId As Integer, ByRef errText As String) As Integer
+    ExecWorkerRefresh handleId, 1, 0
     ' S-146 adim 3: tek is parcacikli yorumlayicida RUNNING hedef, cagri yiginda bekleyen bir atadir.
     If ExecTaskHandleValid(handleId) <> 0 AndAlso gExecTaskHandles(handleId).statusText = UXB_TASK_STATUS_RUNNING Then
         errText = "TASK_WAIT_CYCLE: gorevler birbirini bekliyor (A.JOIN <-> B.JOIN)"
@@ -864,7 +875,22 @@ Function ExecRunSpawnExpr(ByRef ps As ParseState, ByRef es As ExecState, ByVal s
     ' S-146 madde 9 / S-163: gorevin kendi RND uretecini ata baglaminda, SPAWN aninda tohumla.
     UXBRngSpawnChild gExecCurrentTaskKey, handleId
 
-    If gExecLkHeldTotal > 0 Then
+    Dim launched As Integer = 0
+#ifdef __FB_WIN32__
+    If prep.paramCount <= 3 AndAlso gExecLkHeldTotal = 0 Then
+        Dim args(0 To 2) As Long
+        For k As Integer = 0 To prep.paramCount - 1
+            args(k) = CLng(ExecValueToInteger(prep.boundValues(k)))
+        Next
+        Dim lane As String = "__SLOTLANE_" & gExecTaskHandles(handleId).kindText & "_" & taskName
+        launched = UXBWorkerStart(handleId * 2, lane, args(), prep.paramCount)
+        If launched < 0 Then errText = "UXB_TASK_WORKER_UNAVAILABLE": Return 0
+    End If
+#endif
+
+    If launched Then
+        gExecTaskHandles(handleId).statusText = UXB_TASK_STATUS_RUNNING
+    ElseIf gExecLkHeldTotal > 0 Then
         ' Acik LOCK tutulurken: gorev ertelenir (native'de kilidi bekleyecekti).
         Dim d As Integer = gExecDefCount
         ReDim Preserve gExecDefPrep(d)
@@ -1016,6 +1042,7 @@ Function ExecTaskUnreadErrors(ByRef errText As String) As Integer
     Dim i As Integer
     For i = 1 To gExecTaskHandleCount - 1
         If gExecTaskHandles(i).used = 0 Then Continue For
+        ExecWorkerRefresh i, 1, 0
         If gExecTaskHandles(i).statusText <> UXB_TASK_STATUS_ERROR Then Continue For
         If gExecTaskHandles(i).errorObserved <> 0 Then Continue For
         If errText <> "" Then errText &= "; "
@@ -1036,6 +1063,7 @@ Private Function ExecReadTaskField(ByRef kindText As String, ByVal handleId As I
         Return 0
     End If
 
+    ExecWorkerRefresh handleId, 0, 0
     Select Case f
     Case "STATUS"
         ExecValueInit valueOut
@@ -1096,12 +1124,10 @@ Private Function ExecInvokeTaskMember(ByRef ps As ParseState, ByRef es As ExecSt
                 Return 0
             End If
             If ExecTaskRunIfDeferred(ps, es, handleId, errText) = 0 Then Return 0
-            ' Faz 1: gorev SPAWN aninda zaten bitti (senkron referans uygulama) --
-            ' WAIT hemen doner. Faz 2 gercek eszamanlilikta burasi gercekten bloke
-            ' edecek; disariya gorunen sozlesme (arguman yok, deger yok) ayni kalir.
             Return 1
 
         Case "CANCEL"
+            ExecWorkerRefresh handleId, 0, 1
             If ExecChildCount(ps, callNodeIdx) <> 0 Then
                 errText = "exec: TASK.CANCEL() arguman almaz"
                 Return 0

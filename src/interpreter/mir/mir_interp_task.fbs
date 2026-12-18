@@ -5,12 +5,11 @@
 
 ' S-030 Faz 1B (Mete K7, 2026-09-24): canonical-MIR yorumlayicisinin gorev
 ' saglayicisi -- AST referans uygulamasinin (src/runtime/exec/exec_task_handle.fbs)
-' SENKRON esi. Kanonik adlar (mir_lower_expr.fbs basindaki sozlesme):
+' ile ortak Win64 tamsayi iscisi kullanir. Kanonik adlar (mir_lower_expr.fbs basindaki sozlesme):
 '   TASK_SPAWN(lane, tur, ad, sonucTipi, arg1..) TASK_WAIT TASK_JOIN TASK_CANCEL
 '   TASK_STATUS TASK_RESULT TASK_ERROR TASK_GROUP_CREATE TASK_GROUP_ADD TASK_GROUP_JOIN
-' Faz 1 siniri (acikca belgelenmis, placeholder degil): TASK_SPAWN gorev govdesini
-' ayni cagri yiginda hemen calistirir; tutamac DONE/ERROR durumunda dogar,
-' .STATUS PENDING/RUNNING gormez. Govde hatasi (THROW dahil) YAKALANIR, gorevde
+' Yalitilmis Win64 tamsayi iscileri bekleme ve iptal durumlarini
+' tutamacla paylasir. Diger govdelerde hata (THROW dahil) gorevde
 ' tutulur, bekleyen istisna durumu temizlenir; JOIN/RESULT/TASKGROUP.JOIN hatayi
 ' cagirana aktarir (Mete K6: CANCELLED icin de).
 '
@@ -67,6 +66,17 @@ Private Function UXBMIRTaskFailureText(ByRef ctx As UXBInterpContext, ByVal slot
 End Function
 
 ' K5: program sonunda hic okunmamis ERROR gorevleri (iptal hata sayilmaz). 1 = var (errOut dolu).
+Private Sub MIRWorkerRefresh(ByRef ctx As UXBInterpContext, ByVal id As Integer, ByVal blocking As Integer, ByVal cancel As Integer)
+#ifdef __FB_WIN32__
+    Dim answer As LongInt
+    With ctx.heap.slots(id)
+        If UXBWorkerRefresh(id * 2 + 1, blocking, cancel, .names(0), .names(1), answer) Then
+            If .names(0) = "DONE" Then .values(0) = UXBInterpValueInt(answer)
+        End If
+    End With
+#endif
+End Sub
+
 Function UXBMIRTaskUnreadErrors(ByRef ctx As UXBInterpContext, ByRef errOut As String) As Integer
     errOut = ""
     Dim i As Integer
@@ -74,6 +84,7 @@ Function UXBMIRTaskUnreadErrors(ByRef ctx As UXBInterpContext, ByRef errOut As S
         If ctx.heap.slots(i).active = 0 Then Continue For
         If UCase(Trim(ctx.heap.slots(i).slotKind)) <> "TASK" Then Continue For
         If UBound(ctx.heap.slots(i).names) < 4 Then Continue For
+        MIRWorkerRefresh ctx, i, 1, 0
         If ctx.heap.slots(i).names(0) <> "ERROR" Or ctx.heap.slots(i).names(4) = "1" Then Continue For
         If errOut <> "" Then errOut &= "; "
         errOut &= "okunmamis gorev hatasi (" & ctx.heap.slots(i).names(2) & "): " & ctx.heap.slots(i).names(1)
@@ -361,6 +372,7 @@ End Function
 
 ' Ertelenmis gorevi (varsa, baslamamissa) simdi calistirir.
 Private Function UXBMIRTaskRunDeferredSlot(instructions() As UXBMIRInstructionRecord, ByVal instructionCount As Integer, ByRef ctx As UXBInterpContext, ByRef st As UXBMIRInterpState, ByVal slotId As Integer) As UXBInterpValue
+    MIRWorkerRefresh ctx, slotId, 1, 0
     Dim d As Integer
     For d = 0 To gMirDefCount - 1
         If gMirDefSlot(d) <> slotId Or gMirDefDone(d) <> 0 Then Continue For
@@ -438,6 +450,27 @@ Private Function UXBMIRTaskSpawn(instructions() As UXBMIRInstructionRecord, ByVa
 
     ' S-146 madde 9 / S-163: gorevin kendi RND uretecini ata baglaminda, SPAWN aninda tohumla.
     UXBRngSpawnChild gMirCurrentTaskKey, taskId + 1
+
+#ifdef __FB_WIN32__
+    If paramCount <= 3 AndAlso gMirLkHeldTotal = 0 Then
+        Dim args(0 To 2) As Long
+        Dim supported As Integer = 1
+        For k As Integer = 0 To paramCount - 1
+            Select Case argValues(k).kind
+            Case UXB_VAL_I32, UXB_VAL_I64: args(k) = CLng(argValues(k).intValue)
+            Case Else: supported = 0
+            End Select
+        Next
+        If supported Then
+            Dim launched As Integer = UXBWorkerStart(taskId * 2 + 1, laneName, args(), paramCount)
+            If launched < 0 Then Return UXBMIRTaskError("UXB_TASK_WORKER_UNAVAILABLE")
+            If launched Then
+                ctx.heap.slots(taskId).names(0) = "RUNNING"
+                Return UXBMIRTaskHandleValue("TASK", taskId)
+            End If
+        End If
+    End If
+#endif
 
     If gMirLkHeldTotal > 0 Then
         ' Acik LOCK tutulurken: gorev ertelenir (native'de kilidi bekleyecekti).
@@ -687,6 +720,7 @@ Function UXBMIRInterpExecTaskCall(instructions() As UXBMIRInstructionRecord, ByV
         If ins.operandCount <> 2 Then Return UXBMIRTaskError("MIR: " & callName & " tek bir TASK tutamaci ister")
         Dim taskValue As UXBInterpValue = UXBMIRInterpGetOperand(st, ins.operands(1))
         Dim isValid As Integer = UXBMIRTaskSlot(ctx, taskValue, "TASK", slotId)
+        If isValid Then MIRWorkerRefresh ctx, slotId, 0, IIf(callName = "TASK_CANCEL", 1, 0)
         Select Case callName
         Case "TASK_STATUS"
             ' AST ile ayni: SPAWN edilmemis (NULL) tutamacin durumu PENDING.
@@ -705,7 +739,7 @@ Function UXBMIRInterpExecTaskCall(instructions() As UXBMIRInstructionRecord, ByV
             End If
         Case "TASK_WAIT"
             If isValid = 0 Then Return UXBMIRTaskError("TASK.WAIT(): bos (NULL) gorev tutamaci")
-            ' Faz 1: gorev SPAWN aninda bitti; WAIT hemen doner.
+            ' Bekleme ve sonuc aktarimi UXBMIRTaskRunDeferredSlot icinde yapildi.
         Case "TASK_CANCEL"
             If isValid = 0 Then Return UXBMIRTaskError("TASK.CANCEL(): bos (NULL) gorev tutamaci")
             ' K6: yalniz iptal ISTEGI; tekrar CANCEL zararsiz; baslamamis gorev CANCELLED olur.
