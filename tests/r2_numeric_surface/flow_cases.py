@@ -550,3 +550,15 @@ REJECTIONS.update({
 })
 SYNTAX["MATCH"] = ("match_once", "match_text", "match_guard", "match_missing", "match_guard_number",
                    "match_empty", "match_unclosed", "match_unreachable")
+
+for modifier in ("READONLY", "IMMUTABLE"):
+    key = "write_" + modifier.lower()
+    REJECTIONS[key] = (
+        f"CLASS Counter\nPUBLIC\n{modifier} amount AS I32\nEND CLASS\n"
+        "DIM a AS Counter = NEW Counter()\na.amount = 11",
+        "semantic-step3: MIR: readonly/immutable field assignment denied AMOUNT",
+    )
+REJECTIONS["mutable_conflict"] = (
+    "CLASS Counter\nPUBLIC\nMUTABLE READONLY amount AS I32\nEND CLASS",
+    "duplicate mutability field modifier",
+)

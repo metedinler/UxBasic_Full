@@ -14229,3 +14229,12 @@ Some/Ok/Err bağlaması ve kapalı kümelerde tüm durumları kapsama açık.
 87 ana koşusu 4350/4350 geçti. WSTRING 17/18 ve 89 sanal adres
 ek koşusu 11/24 kaldı. Bulut süreç sınırına ulaşıldı. Bu sonuçlar
 yeniden incelenmeden R2 matrisi ilerletilmedi.
+
+### G-NESNE — Sınıf alanına yazma zamanı (Full 90)
+
+89'da READONLY yazması AST yürütülürken 5 koduyla duruyordu. 90'da
+READONLY ve IMMUTABLE yazmaları altı motorda semantic-step3 aşamasında
+1 koduyla reddedildi. MUTABLE ve READONLY birlikte kullanıldığında da
+altı ayrıştırıcı çağrısı reddedildi (18/18). İki nesnenin MUTABLE
+alanlarının bağımsızlığı ve salt okunur alanları okuma 6/6 geçti.
+Nesne grafiğinin geçişli değişmezliği bu testin kapsamı dışında.
