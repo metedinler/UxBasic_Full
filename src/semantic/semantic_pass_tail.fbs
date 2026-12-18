@@ -1786,6 +1786,44 @@ Private Function SemClassDerivesFrom(ByRef ps As ParseState, ByRef derivedNameRa
     Return 0
 End Function
 
+' Validate each FIELD_EXPR, including intermediate fields in a nested path.
+Private Function SemValidateFieldAccess(ByRef ps As ParseState, ByVal idx As Integer, ByRef errText As String) As Integer
+    Dim receiver As String, ignored As String
+    If MIRBuildFieldPath(ps, ps.ast.nodes(idx).left, receiver, ignored) = 0 Then Return 1
+    Dim dotAt As Integer = InStr(receiver, ".")
+    Dim rootName As String = receiver
+    If dotAt > 0 Then rootName = Left(receiver, dotAt - 1)
+    Dim receiverType As String
+    If MIRResolveFieldRootType(ps, idx, rootName, receiverType) = 0 Then Return 1
+    If dotAt > 0 Then
+        Dim nestedType As String, nestedNode As Integer
+        If MIRResolveFieldPathType(ps, receiverType, Mid(receiver, dotAt + 1), nestedType, nestedNode) = 0 Then Return 1
+        receiverType = nestedType
+    End If
+    Dim ownerName As String, memberNode As Integer
+    If MIRFindClassMemberInHierarchy(ps, receiverType, ps.ast.nodes(idx).value, ownerName, memberNode) = 0 Then Return 1
+    If ps.ast.nodes(memberNode).kindId <> UXB_AST_KIND_CLASS_FIELD Then Return 1
+    Dim flagNode As Integer = ps.ast.nodes(memberNode).firstChild
+    Do While flagNode >= 0
+        If ps.ast.nodes(flagNode).kindId = UXB_AST_KIND_CLASS_ACCESS Then Exit Do
+        flagNode = ps.ast.nodes(flagNode).nextSibling
+    Loop
+    If flagNode < 0 Then Return 1
+    Dim visibility As String = UCase(Trim(ps.ast.nodes(flagNode).value))
+    If visibility <> "PRIVATE" And visibility <> "PROTECTED" Then Return 1
+    For c As Integer = 0 To ps.ast.count - 1
+        If ps.ast.nodes(c).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
+        If SemNodeInSubtree(ps, c, idx, 64) = 0 Then Continue For
+        Dim callerClass As String = UCase(Trim(ps.ast.nodes(c).value))
+        If callerClass = ownerName Then Return 1
+        If visibility = "PROTECTED" AndAlso SemClassDerivesFrom(ps, callerClass, ownerName) Then
+            If receiver = "SUPER" OrElse SemClassDerivesFrom(ps, receiverType, callerClass) Then Return 1
+        End If
+    Next
+    errText = "semantic: " & visibility & " field access denied " & ownerName & "." & UCase(ps.ast.nodes(memberNode).value)
+    Return 0
+End Function
+
 ' S-037: an EXPLICITLY declared PRIVATE / PROTECTED method could be called from anywhere by
 ' canonical-MIR, native x64 and the legacy backend; only the AST interpreter refused it, and
 ' only at run time. Enforce it once, at compile time, for every engine. (Members with NO access
@@ -1794,6 +1832,10 @@ End Function
 Private Function SemValidateExplicitMethodAccess(ByRef ps As ParseState, ByRef errText As String) As Integer
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
+        If ps.ast.nodes(i).kindId = UXB_AST_KIND_FIELD_EXPR Then
+            If SemValidateFieldAccess(ps, i, errText) = 0 Then Return 0
+            Continue For
+        End If
         If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR And ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_STMT Then Continue For
         Dim ownerName As String
         Dim methodName As String

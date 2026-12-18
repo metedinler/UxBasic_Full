@@ -54,7 +54,7 @@ def main():
                       "break_else", "break_inner", "break_each", "value_while", "value_each", "value_inner",
                       "value_paths", "value_nested", "pipe_block", "pipe_once", "pipe_text",
                       "pipe_nested", "pipe_outer_return", "pipe_loop", "pipe_finally", "pipe_multiloop",
-                      "match_once", "match_text", "match_guard", "field_modes"))
+                      "match_once", "match_text", "match_guard", "field_modes", "field_scope"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

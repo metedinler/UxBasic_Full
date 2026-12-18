@@ -14238,3 +14238,12 @@ READONLY ve IMMUTABLE yazmaları altı motorda semantic-step3 aşamasında
 altı ayrıştırıcı çağrısı reddedildi (18/18). İki nesnenin MUTABLE
 alanlarının bağımsızlığı ve salt okunur alanları okuma 6/6 geçti.
 Nesne grafiğinin geçişli değişmezliği bu testin kapsamı dışında.
+
+### G-NESNE-2 — PRIVATE ve PROTECTED alanları (Full 91)
+
+Ortak anlamsal geçişte sınıf alanını bildiren tür ve erişimin yapıldığı
+sınıf denetleniyor. Kendi PRIVATE alanına yazıp okuma ve türetilmiş
+sınıfta THIS üzerinden PROTECTED okuma 6/6 geçti. Dışarıdan iki alana
+okuma ve yazma, türetilmiş sınıftan PRIVATE okuma ve ayrı taban nesnesi
+üzerinden PROTECTED okuma 36/36 beklenen tanıyı verdi. Hesaplanmış
+alıcılar, FRIEND ve RESTRICTED kapsamı için henüz tam kanıt yok.

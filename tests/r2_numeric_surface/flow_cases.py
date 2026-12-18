@@ -562,3 +562,17 @@ REJECTIONS["mutable_conflict"] = (
     "CLASS Counter\nPUBLIC\nMUTABLE READONLY amount AS I32\nEND CLASS",
     "duplicate mutability field modifier",
 )
+
+for access in ("PRIVATE", "PROTECTED"):
+    prefix = f"CLASS Box1\n{access}\nsecret AS I32\nEND CLASS\n"
+    diag = f"{access} field access denied BOX1.SECRET"
+    for action, statement in (("read", "PRINT b.secret"), ("write", "b.secret = 4")):
+        REJECTIONS[f"{access.lower()}_field_{action}"] = (
+            prefix + "DIM b AS Box1 = NEW Box1()\n" + statement, diag,
+        )
+    body = "THIS.secret" if access == "PRIVATE" else "other.secret"
+    REJECTIONS[access.lower() + "_derived_receiver"] = (
+        prefix + "CLASS Basket1 EXTENDS Box1\nPUBLIC\nMETHOD Inspect() AS I32\n"
+        "DIM other AS Box1 = NEW Box1()\nRETURN " + body + "\nEND METHOD\nEND CLASS",
+        diag,
+    )
