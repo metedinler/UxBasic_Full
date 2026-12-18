@@ -507,3 +507,5 @@ REJECTIONS.update({
     "offset_missing": ("DIM x AS I32\nSETNEWOFFSET x,", "SETNEWOFFSET: new address expected"),
     "offset_float": ("DIM x AS I32\nSETNEWOFFSET x, 1.5", "assignment requires explicit cast TYPE_F64 to TYPE_I32"),
 })
+SYNTAX["SETNEWOFFSET"] = ("offset", "offset_memory", "offset_auto", "offset_chain", "offset_branch",
+                          "offset_literal", "offset_text", "offset_missing", "offset_float")
