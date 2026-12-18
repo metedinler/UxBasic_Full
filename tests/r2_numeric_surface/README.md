@@ -440,3 +440,13 @@ türü reddedilir. Bu testler genel ifade konumlarını kapsamaz.
 sınar. `value_paths` ise yalnız seçilen dalda sonuç ifadesinin bir kez
 değerlendirildiğini çıktı üzerinden denetler. R2-453 için bu örneklerin
 kapsamı sonuç üreten döngülerdir.
+
+### Anonim PIPE
+
+C-036 için bir değişkene atanan veya açık tipli DIM içinde kullanılan
+`PIPE ifade ... END PIPE` örnekleri çalıştırılır. INPUT aynı giriş
+değerini tekrar kullanır. VALUE etkin dalın sonucunu kaydeder ve o bloktan
+çıkar. RETURN dış işlevi sonlandırır. İç içe blokların girişleri ayrıdır.
+Bir normal yol sonuçsuz kalırsa `UXB_VALUE_PATH_MISSING` beklenir.
+Bu örnekler adlandırılmış PIPE, eşzamanlılık veya bütün temizleme
+yollarını kapsamaz.

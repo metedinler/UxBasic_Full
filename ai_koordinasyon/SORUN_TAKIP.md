@@ -14188,3 +14188,14 @@ BREAK dahil 364 örnekli madde ve 14 kaldırılmış öğe için altı motorda
 378 satırın kanıt denetimi geçti. 112 satır açık. R2-84 ile R2-453
 döngü örnekleri sonraki pakete eklendi. Derleme 84 üzerinde dal seçimi
 ve iç içe sonuç kapsamı örnekleri 12/12 geçti. PIPE kapsamı ayrıdır.
+
+### R2-312 — anonim PIPE, Full Windows x64 86
+
+Tasarım C-036 için beş program 30/30, dört hatalı kullanım 24/24
+geçti. İlk üç örnek 84 üzerinde 0/18 idi. 85 üzerinde giriş türü dış
+parametre kaydından önce çıkarılıyordu. 86 üzerinde giriş türü bildirim
+bağlamında çözülüyor. Sayı, metin, yan etkili giriş, iç içe INPUT/VALUE,
+dış işlevden RETURN ve sonuçsuz dal denetlendi. İlk uygulama yalın
+değişken ataması ve açık tipli DIM ile sınırlı. Adlandırılmış PIPE,
+iç DO üzerinden erken çıkış, FINALLY ve tüm denetim yolları açık.
+Derleme 84 ana paketi 1.152 yürütme ve 3.126 ret ile 4.278/4.278 geçti.

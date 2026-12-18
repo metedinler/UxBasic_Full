@@ -529,3 +529,11 @@ REJECTIONS.update({
 SYNTAX["BREAK VALUE"] = ("value_while", "value_each", "value_inner", "value_no_else",
                          "value_no_result", "value_exit", "break_value", "value_empty", "value_nontext")
 SYNTAX["VALUE"] = ("value_paths", "value_nested", "value_empty", "value_nontext")
+
+REJECTIONS.update({
+    "pipe_fallthrough": ("DIM n AS I32\nn = PIPE 7\nIF INPUT = 0 THEN VALUE 1\nEND PIPE",
+                         "UXB_VALUE_PATH_MISSING: PIPE requires a result on every normal path"),
+    "pipe_no_value": ("DIM n AS I32\nn = PIPE 1\nVALUE\nEND PIPE", "PIPE VALUE requires an expression"),
+    "pipe_unclosed": ("DIM n AS I32\nn = PIPE 1\nVALUE INPUT", "anonymous PIPE requires END PIPE"),
+    "pipe_type": ('DIM n AS I32\nn = PIPE "abc"\nVALUE INPUT\nEND PIPE', "assignment cannot convert TYPE_STRING to TYPE_I32"),
+})
