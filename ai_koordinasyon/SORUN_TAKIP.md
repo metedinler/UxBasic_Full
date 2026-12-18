@@ -14268,3 +14268,13 @@ koşusu tek işçiyle 212/212 geçti. Aynı şekilde 91 genişlik tekrarları
 R2 368 örnekli, 14 kaldırılmış, 108 eşlenmemiş. PIPE ve MATCH
 örnekleri eklendi. Tam dil eşdeğerliği ve ELF64 sonucu çıkarılamaz.
 full89-match-evidence.zip içindeki 12749 kayıt doğrulandı.
+
+### G-NESNE-19 — MODULE ve NAMESPACE içindeki sınıflar (Full 94)
+
+92'de AST çalışırken sınıf tablosunu bulamadı. AST-x64 sınıfın metot
+ve tablo etiketlerini üretemedi (8/12). 94'te iki yol da kök dışındaki
+sınıfları geziyor. FRIEND ve RESTRICTED için AST ile anlamsal denetim
+aynı izin işlevini kullanıyor. Aynı modül ve ad alanı 12/12, farklı
+modül ve ad alanı için beklenen ret 12/12 geçti. Önceki alan ve FRIEND
+örnekleri 24/24, bunların retleri 78/78 geçti. Aynı adlı sınıfların
+farklı modüllerde birlikte kullanımı henüz doğrulanmadı.

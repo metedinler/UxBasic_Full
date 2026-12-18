@@ -590,3 +590,24 @@ REJECTIONS.update({
     "friend_public": ("CLASS Safe1\nPUBLIC\nFRIEND Trusted\nEND CLASS",
                       "PUBLIC access cannot declare friend list"),
 })
+
+SYNTAX["MUTABLE"] = ("field_modes", "mutable_conflict")
+for qualifier in ("READONLY", "IMMUTABLE"):
+    SYNTAX[qualifier] = ("field_modes", "write_" + qualifier.lower())
+for access in ("PRIVATE", "PROTECTED"):
+    SYNTAX[access] += ("field_scope", access.lower() + "_field_read",
+                       access.lower() + "_field_write", access.lower() + "_derived_receiver")
+SYNTAX["RESTRICTED"] = ("restricted_inside", "friend_call", "restricted_outside", "restricted_read")
+SYNTAX["FRIEND"] = ("friend_call", "friend_prefix", "friend_public")
+
+for container in ("MODULE", "NAMESPACE"):
+    REJECTIONS["restricted_cross_" + container.lower()] = (
+        f"{container} Vault\nCLASS Safe1\nRESTRICTED\nMETHOD Secret() AS I32\n"
+        f"RETURN 31\nEND METHOD\nEND CLASS\nEND {container}\n"
+        f"{container} Other\nFUNCTION ReadSafe() AS I32\n"
+        f"DIM s AS Safe1 = NEW Safe1()\nRETURN s.Secret()\nEND FUNCTION\nEND {container}\n"
+        "PRINT Other.ReadSafe()",
+        "RESTRICTED method SAFE1.SECRET cannot be called from outside its module",
+    )
+SYNTAX["RESTRICTED"] += ("inside_module", "inside_namespace",
+                         "restricted_cross_module", "restricted_cross_namespace")
