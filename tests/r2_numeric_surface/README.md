@@ -389,3 +389,14 @@ Betik `sizeonce` örneğinin AST ve MIR çıktısındaki çağrı sayısını,
 ilklendirme ve saklama işlemlerini ve sıfırla karşılaştırmayı denetler.
 `sizeroutine` kullanıcı değişkeni ile ad çakışmasını, `sizetry` hatanın
 yakalanmasını sınar.
+
+### SETNEWOFFSET
+
+İlk bağlama modül düzeyinde koşulsuz yapılır. Bu işlem değişkene
+sanal ofset değerini yazar. Sonraki modül ifadelerinde aynı değişkenin
+`VARPTR(x)` ve `@x` adresleri bu ofseti kullanır. Değişkene yeni değer
+atamak ofseti değiştirmez. Döngü veya koşul içinde yeniden bağlama,
+önceki ofsetten hareket etme, iki bağımsız değişken ve adres ifadesini
+tek defa değerlendirme ayrı test edilir. `offset_memory` açık VIRTUAL
+kipini, `offset_auto` adres tipine göre seçilen kipi kullanır. İlk
+bağlamanın rutin veya koşul içinde yapıldığı biçimler henüz desteklenmez.

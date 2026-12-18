@@ -1,0 +1,88 @@
+' SETNEWOFFSET uses a virtual byte offset, never a native process pointer.
+' Keep the binding separate from the value written to the variable. Capturing
+' the address once also preserves expressions with side effects.
+Private Function SemNormalizeVirtualOffsets(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim originalCount As Integer = ps.ast.count
+    Dim bindings() As String
+    Dim allocated As Integer = 0
+    For i As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_SETNEWOFFSET_STMT Then Continue For
+        Dim target As Integer = SemChildAt(ps, i, 0)
+        Dim addr As Integer = SemChildAt(ps, i, 1)
+        If target < 0 OrElse addr < 0 OrElse ps.ast.nodes(target).kindId <> UXB_AST_KIND_IDENTIFIER Then
+            errText = "SETNEWOFFSET: first child must be IDENT"
+            Return 0
+        End If
+        If allocated = 0 Then
+            ReDim bindings(0 To originalCount - 1)
+            allocated = 1
+        End If
+        Dim storage As String = bindings(i)
+        If Len(storage) = 0 Then
+            If ps.ast.nodes(i).parent <> ps.rootNode Then
+                errText = "SETNEWOFFSET: virtual binding requires an unconditional module statement"
+                Return 0
+            End If
+            Dim targetName As String = UCase(ps.ast.nodes(target).value)
+            storage = "_UXB_VIRTUAL_OFFSET_" & LTrim(Str(i))
+            For j As Integer = 0 To originalCount - 1
+                If UCase(ps.ast.nodes(j).value) = storage Then
+                    storage &= "_"
+                    j = -1
+                End If
+            Next j
+            Dim globalDim As Integer = SemStaticNode(ps, i, "DIM_STMT")
+            Dim slot As Integer = SemStaticNode(ps, i, "DIM_DECL", storage)
+            Dim slotType As Integer = SemStaticNode(ps, i, "TYPE_REF", "I32")
+            ASTAddChild ps.ast, slot, slotType
+            ASTAddChild ps.ast, globalDim, slot
+            SemStaticPrependGlobal ps, globalDim
+
+            ' Share the slot across later rebindings, including the RHS of
+            ' SETNEWOFFSET x, VARPTR(x) + n and conditional updates.
+            For j As Integer = i + 1 To originalCount - 1
+                If ps.ast.nodes(j).kindId = UXB_AST_KIND_SETNEWOFFSET_STMT Then
+                    Dim nextTarget As Integer = SemChildAt(ps, j, 0)
+                    If nextTarget >= 0 AndAlso UCase(ps.ast.nodes(nextTarget).value) = targetName AndAlso SemStaticRoutineOwner(ps, j) < 0 Then bindings(j) = storage
+                    Continue For
+                End If
+                If ps.ast.nodes(j).kindId <> UXB_AST_KIND_CALL_EXPR Then Continue For
+                If UXBExactOpcodeId(UCase(ps.ast.nodes(j).value)) <> UXB_OPID_VARPTR Then Continue For
+                Dim arg As Integer = SemChildAt(ps, j, 0)
+                If arg < 0 OrElse ps.ast.nodes(arg).kindId <> UXB_AST_KIND_IDENTIFIER Then Continue For
+                If UCase(ps.ast.nodes(arg).value) <> targetName OrElse SemStaticRoutineOwner(ps, j) >= 0 Then Continue For
+                Dim parentNode As Integer = ps.ast.nodes(j).parent
+                Do While parentNode >= 0 AndAlso parentNode <> i
+                    parentNode = ps.ast.nodes(parentNode).parent
+                Loop
+                If parentNode = i Then Continue For
+                ps.ast.nodes(arg).parent = -1
+                ps.ast.nodes(j).firstChild = -1
+                ps.ast.nodes(j).kind = "IDENT"
+                ps.ast.nodes(j).family = AST_FAMILY_EXPR
+                ps.ast.nodes(j).value = storage
+                ps.ast.nodes(j).symbolName = storage
+                ps.ast.nodes(j).typeName = TYPE_I32
+            Next j
+
+        End If
+        ps.ast.nodes(i).kind = "IF_STMT"
+        ps.ast.nodes(i).firstChild = -1
+        ps.ast.nodes(target).nextSibling = -1
+        ps.ast.nodes(target).parent = -1
+        ps.ast.nodes(addr).parent = -1
+        Dim always As Integer = SemStaticNode(ps, i, "NUMBER", "1")
+        ASTAddChild ps.ast, i, always
+        Dim capture As Integer = SemStaticNode(ps, i, "ASSIGN_STMT", "", "=")
+        Dim dest As Integer = SemStaticNode(ps, i, "IDENT", storage)
+        ASTSetLeft ps.ast, capture, dest
+        ASTSetRight ps.ast, capture, addr
+        ASTAddChild ps.ast, i, capture
+        Dim assignment As Integer = SemStaticNode(ps, i, "ASSIGN_STMT", "", "=")
+        Dim readOffset As Integer = SemStaticNode(ps, i, "IDENT", storage)
+        ASTSetLeft ps.ast, assignment, target
+        ASTSetRight ps.ast, assignment, readOffset
+        ASTAddChild ps.ast, i, assignment
+    Next i
+    Return 1
+End Function

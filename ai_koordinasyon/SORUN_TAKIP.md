@@ -14122,3 +14122,15 @@ metin uzunluğunu sınırladığı varsayılmadı. Dört program 24/24,
 dört olumsuz örnek 24/24, AST/MIR denetimleri 5/5 geçti. Adresler
 114/114, sınırlar 54/54 ve adres IR/ret 28/28 geçti. Derleme 77
 ana paketi ve matris sınıflandırması bekleniyor.
+
+### R2-366 — SETNEWOFFSET, Full Windows x64 79
+
+İlk örnekte 0/6 olan ofset kimliği artık altı motorda geçiyor.
+Modül düzeyinde ilk koşulsuz bağlama sonrası VARPTR ve @ aynı sanal
+ofseti okuyor. Değer ataması ofseti değiştirmiyor. Önceki ofsetten
+hesaplama, döngüde koşullu yeniden bağlama, yan etkili ifadeyi bir kez
+çalıştırma, VIRTUAL ve AUTO okuma/yazma dahil 30/30 yürütme ve 24/24
+ret geçti. Adres paketi 114/114 ve web sınırları 54/54 geçti.
+Rutin içinde veya koşula bağlı ilk bağlama ve rutinler arası ofset
+paylaşımı doğrulanmadı. Bunlar açık. Derleme 77 ana paketinde
+1.044 yürütme ve 3.054 ret ile 4.098/4.098 geçti.

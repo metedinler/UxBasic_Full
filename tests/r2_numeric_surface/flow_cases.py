@@ -500,3 +500,10 @@ REJECTIONS.update({
 })
 SYNTAX["SETSTRINGSIZE"] = ("sizeonce", "sizeroutine", "sizetry", "stringsize_zero",
                            "stringsize_text", "stringsize_missing", "stringsize_variable")
+
+REJECTIONS.update({
+    "offset_literal": ("SETNEWOFFSET 1, 5", "SETNEWOFFSET: first child must be IDENT"),
+    "offset_text": ('DIM x AS I32\nSETNEWOFFSET x, "a"', "SETNEWOFFSET: second child cannot be STRING"),
+    "offset_missing": ("DIM x AS I32\nSETNEWOFFSET x,", "SETNEWOFFSET: new address expected"),
+    "offset_float": ("DIM x AS I32\nSETNEWOFFSET x, 1.5", "assignment requires explicit cast TYPE_F64 to TYPE_I32"),
+})
