@@ -63,7 +63,7 @@ def main():
                       *OPERATOR_PROGRAMS, "arg_div", "arg_fraction",
                       "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
                       "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime",
-                      "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested"))
+                      "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested", "lib_order"))
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())

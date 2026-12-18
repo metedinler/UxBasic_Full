@@ -14388,3 +14388,12 @@ kullanıyor. LIBTYPE ile yüklenen pakette yedi olumlu program 42/42,
 eksik dosya, yanlış uzantı ve yol türü 18/18 geçti. Örtük tamsayı
 dönüşümü için mevcut rational_libtype_package_search çıktısı 13/1
 esas alındı. Genel kütüphane türü desteği açık.
+
+S-112 ek doğrulama — WASM karşılaştırma hizmetleri NE, LT, LE, GE
+eklendi. Kesirlerin yazdırılması sayısal PRINT hizmetinden ayrıldı.
+lib_order hem doğru hem yanlış karşılaştırmaları, ayrıca nesne
+kimliğiyle çakışan küçük tamsayıların çıktısını denetliyor.
+Sekiz program 48/48 geçti. Sayısal IR sınaması 218 AST ve 762 MIR
+kimliğiyle geçti. SQR korunuyor, SQRT ve MIR_SQRT kayıtlı değil.
+MIR rutin sınırı, ana gövde, ELSEIF ve MEMCOPY kararlarında AST
+kimliklerini kullanıyor. Kayıt dışı uzantılarda metin uyumu sürüyor.
