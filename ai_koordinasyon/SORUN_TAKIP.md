@@ -14545,3 +14545,20 @@ check.py --wide 12/12 geçti. Altı motorda 9007199254741009 ile
 Node'da gerçek iş parçacıklarının aldığı argümanlar ayrıca doğrulandı.
 Karma türler ve üçten çok parametre bu yolun dışında. Açık bulgu olarak
 SPAWN eksik argümanını web hedefleri, I64 yerine metni altı hedef kabul etti.
+
+### Full 130 • SPAWN tanıları ve açık Win64 kapanış sorunu
+
+THREAD ve PARALEL çağrılarında hedef türünü AST kimliğinden al,
+argüman adedini bağlamadan önce denetle ve sayısal parametrelerde
+atama kurallarını uygula. check_negative.py 36/36 geçti. Eksik ve fazla
+argüman, I64 yerine metin sabiti ve değişkeni, boş PARALEL çağrısı ve
+LIST izolasyon hatası altı hedefte beklenen tanıyı verdi.
+
+125 geniş yürütme paketi 1600/1602. task_shadow ile task_two AST-x64
+Wine altında doğru çıktıya rağmen 90 saniyede kapanmadı. 130 denemesinde
+kapanışta yeniden bildirim ile 100/100 ayrı tekrar geçti, ancak paket
+içinde task_shadow yine takıldı (29/30). Bu değişiklik geri alındı.
+check_shutdown.py mevcut Win64 çıktılarında kapanışı ve çıktıyı izler.
+Mevcut çalışma zamanı ve UXB_TASK_WORKERS=2 ile Full 130 yeniden
+derleme testleri 30/30, 18/18, 12/12 ve 6/6 geçti. Aynı ayarla
+check_shutdown.py 100/100 geçti. AUTO modundaki aralıklı hata açık.
