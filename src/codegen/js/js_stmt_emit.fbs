@@ -1,3 +1,5 @@
+#include once "../web_lock.fbs"
+#include once "../web_atomic.bi"
 #include once "../../common/virtual_size.bi"
 #include once "../../mir/mir_class_service.bi"
 #include once "../../mir/mir_print_service.bi"
@@ -601,6 +603,35 @@ Private Function UXBJsEmitRuntimeBuiltin(ByRef ins As MIRIRInstruction, ByRef ou
     Return 1
 End Function
 
+Declare Function UXBJsScalarCastExpression(ByRef sourceExpr As String, ByRef targetTypeRaw As String) As String
+
+' The JS backend runs one event loop. Do not yield between read and write.
+Private Function UXBJsEmitAtomic(ByRef ins As MIRIRInstruction, ByVal service As Integer, ByRef outText As String, ByRef errText As String) As Integer
+    If ins.operandCount <> UXBWebAtomicOperandCount(service) Then errText = "JS invalid ATOMIC arity": Return 0
+    Dim slot As String = UXBJsAssignTarget(ins.operands(1))
+    Dim t As String = UXBJsStaticTypeForOperand(ins.operands(1))
+    Dim rhs As String, saved As String = "prev"
+    If ins.operandCount > 2 Then rhs = UXBJsScalarCastExpression(UXBJsOperand(ins.operands(2)), t)
+    outText &= "      { const prev = " & UXBJsScalarCastExpression(slot, t) & ";" & Chr(10)
+    Select Case service
+    Case UXB_WEB_ATOMIC_CAS
+        outText &= "        const ok = prev === " & rhs & ";" & Chr(10)
+        outText &= "        if (ok) " & slot & " = " & UXBJsScalarCastExpression(UXBJsOperand(ins.operands(3)), t) & ";" & Chr(10)
+        saved = "(ok ? -1 : 0)"
+    Case UXB_WEB_ATOMIC_LOAD
+        ' No mutation.
+    Case Else
+        If service = UXB_WEB_ATOMIC_ADD OrElse service = UXB_WEB_ATOMIC_SUB Then
+            rhs = UXBJsScalarCastExpression("prev " & IIf(service = UXB_WEB_ATOMIC_ADD, "+", "-") & " " & rhs, t)
+        End If
+        outText &= "        " & slot & " = " & rhs & ";" & Chr(10)
+        If service <> UXB_WEB_ATOMIC_EXCHANGE Then saved = slot
+    End Select
+    If ins.result <> "" Then outText &= "        " & UXBJsAssignTarget(ins.result) & " = " & saved & ";" & Chr(10)
+    outText &= "      }" & Chr(10)
+    Return 1
+End Function
+
 Private Function UXBJsEmitCall(ByRef ins As MIRIRInstruction, ByRef outText As String, ByRef errText As String) As Integer
     Dim callName As String
     Dim args As String
@@ -625,6 +656,26 @@ Private Function UXBJsEmitCall(ByRef ins As MIRIRInstruction, ByRef outText As S
         Return 1
     End If
     callName = UXBJsCallName(ins.operands(0))
+    Dim lockService As Integer = UXBWebLockService(callName)
+    If lockService Then
+        Dim lockExpr As String = "__uxbLock(" & Str(lockService)
+        Select Case lockService
+        Case UXB_WEB_LOCK_ENTER
+            If ins.operandCount < 3 Then errText = "Invalid LOCK_ENTER": Return 0
+            lockExpr &= ", " & UXBJsOperand(ins.operands(1))
+            For item As Integer = 3 To ins.operandCount - 1
+                lockExpr &= ", " & UXBJsOperand(ins.operands(item))
+            Next
+        Case UXB_WEB_LOCK_RELEASE_TO
+            If ins.operandCount <> 2 Then errText = "Invalid LOCK_RELEASE_TO": Return 0
+            lockExpr &= ", Number(" & UXBJsOperand(ins.operands(1)) & ")"
+        End Select
+        If ins.result <> "" Then lockExpr = UXBJsAssignTarget(ins.result) & " = " & lockExpr
+        outText &= "      " & lockExpr & ");" & Chr(10)
+        Return 1
+    End If
+    Dim atomicService As Integer = UXBWebAtomicService(callName)
+    If atomicService Then Return UXBJsEmitAtomic(ins, atomicService, outText, errText)
     Dim slotService As Integer = UXBMIRSlotService(callName)
     If slotService = UXB_WEB_SLOT_ON Or slotService = UXB_WEB_SLOT_OFF Then
         If ins.operandCount <> 3 Then errText = "SLOT control requires a bound target": Return 0

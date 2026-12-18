@@ -14415,3 +14415,17 @@ Klavye 6/6, dosya türleri 212/212, dışa aktarma 12/12 ve 42/42 ret,
 DECLARE 36/36, EVENT 216/216, DATA 54/54 ve kapsam sınıflandırması geçti.
 Win64 programları Wine, JS ve WASM Node ile çalıştı. KAPSAM-174 ile
 Linux bekliyor. Örnekli satırlar tüm birleşimlerin kanıtı sayılmaz.
+
+### S-146 — Tek çalışma örneğinde ATOMIC ve LOCK
+
+JS ve WASM atomik yöntemleri ayrı bir çağrıyla denetimi dışarı
+vermeden okuyup güncelliyor. Kilitler programın kendi yığınında
+izleniyor. Geri dönüş, istisna, GOTO, EXIT FOR ve CONTINUE ile
+serbest bırakma, iki farklı MUTEX ve aynı kilidi alt yordamdan
+tekrar alma dahil 36 olumlu çalıştırma, 6 SELF_DEADLOCK ve
+36 derleme tanısı geçti. Bu sonuç paylaşımlı bellek ya da ayrı
+Worker süreçleri arasında dışlama kanıtı değildir.
+
+95ed9661 ek paket sonuçlarının arşivinde 13.533 kayıt doğrulandı.
+Adres 114/114, işaretçi 60/60 ve yerel adres 16/16, genişlik 42/42
+ve 6/6, SQR 6/6 ve 24/24, işleç 66/66, çağrı argümanı 12/12 geçti.

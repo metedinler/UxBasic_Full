@@ -684,3 +684,14 @@ REJECTIONS.update({
     "lib_extension": ('LIBTYPE "sample.txt"', "LIBTYPE: unsafe or unsupported manifest path"),
     "lib_literal": ("LIBTYPE 123", "LIBTYPE: manifest path string expected"),
 })
+
+REJECTIONS.update({
+    "atomic_bool_add": ("DIM ATOMIC b AS BOOLEAN\nb.ADD(1)", "BOOLEAN uzerinde aritmetik yok"),
+    "atomic_string": ("DIM ATOMIC s AS STRING", "ATOMIC tamsayi"),
+    "lock_repeat": ("DIM x AS I64\nLOCK x\nLOCK x\nx += 1\nEND LOCK\nEND LOCK", "SELF_DEADLOCK"),
+    "lock_local": ("SUB S()\nDIM y AS I64\nLOCK y\ny += 1\nEND LOCK\nEND SUB\nS()", "yerel degisken"),
+    "lock_undeclared": ("LOCK xyz\nPRINT 0\nEND LOCK", "LOCK hedefi bulunamadi"),
+    "mutex_relock": ("DIM m AS MUTEX\nLOCK m\nLOCK m\nPRINT 0\nEND LOCK\nEND LOCK", "SELF_DEADLOCK"),
+})
+SYNTAX["LIBTYPE"] = ("lib_fraction", "lib_div", "lib_mul", "lib_sub", "lib_implicit",
+                     "lib_nested", "lib_compare", "lib_order", "lib_missing", "lib_literal", "lib_extension")

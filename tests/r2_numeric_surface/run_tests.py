@@ -64,17 +64,27 @@ def main():
                       "shadow_global", "shadow_len", "shadow_ns", "shadow_arity", "nonblocking", "key_state",
                       "file_alias", "file_many", "file_number", "file_float", "wide", "wide_empty", "wide_lifetime",
                       "lib_fraction", "lib_sub", "lib_mul", "lib_div", "lib_compare", "lib_implicit", "lib_nested", "lib_order",
-                      "lib_wide"))
+                      "lib_wide", "mutex_local", "lock_distinct"))
     runtime_errors = fixture_root / "runtime_errors.json"
     failures = json.loads(runtime_errors.read_text(encoding="utf-8"))
     if set(failures).intersection(positives):
         raise ValueError("Runtime rejection cannot replace a positive oracle")
-    positives.extend(failures)
     for stem in positives:
         src = fixture_root / (stem + ".uxb")
         (positive / src.name).write_bytes(src.read_bytes())
     for expected in (fixture_root / "expected").glob("*.txt"):
         (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
+    for stem in ("atomic_methods", "lock_exit_paths", "lock_goto_exit", "continue_lock", *failures):
+        family = "compiler_consolidation" if stem == "continue_lock" else "task_sync"
+        folder = fixture_root.parent / family
+        if stem in ("lib_zero", "lib_divzero"):
+            folder = fixture_root
+        src = folder / (stem + ".uxb")
+        (positive / src.name).write_bytes(src.read_bytes())
+        if stem not in failures and family == "task_sync":
+            expected = folder / "expected" / (stem + ".txt")
+            (positive / "expected" / expected.name).write_bytes(expected.read_bytes())
+        positives.append(stem)
     for stem in ("channel", "binary_seek", "random_records"):
         family = "file_services" if stem == "channel" else "wasm_file_provider"
         folder = fixture_root.parent / family
