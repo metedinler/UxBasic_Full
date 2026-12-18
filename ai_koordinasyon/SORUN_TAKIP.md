@@ -14254,3 +14254,17 @@ Adı açıkça verilen işlevin alan ve metoda erişimi, aynı sınıftan
 RESTRICTED çağrısı 12/12 geçti. Dışarıdan alan okuma, dış metot çağrısı,
 yalnız ad öneki benzeyen işlev ve PUBLIC altında FRIEND için olumsuz
 kontroller 24/24 geçti. Modül ve ad alanı sınırları ayrıca izleniyor.
+
+### R2 Full 89 — 8803f745, altı motorla tekrar
+
+Windows x64 PE32+ Wine, JS ve WASM Node ile çalıştırıldı. Ana koşu
+4398/4398 (1218 olumlu, 3180 beklenen ret), WSTRING 18+7, S-061
+24+6+3, DATA 54, EVENT 216, DECLARE 36, VAL 66 ve adres 114 geçti.
+SQR 6/6, yazım ve çağrı denetimi 24/24 geçti. SQRT kaldırılmış kaldı.
+Süreç sınırında bir WASM dönüştürmesi başarısız olan dosya türü
+koşusu tek işçiyle 212/212 geçti. Aynı şekilde 91 genişlik tekrarları
+42/42 ve 6/6 geçti. İlk hata kayıtları bulut arşivinde tutuldu.
+
+R2 368 örnekli, 14 kaldırılmış, 108 eşlenmemiş. PIPE ve MATCH
+örnekleri eklendi. Tam dil eşdeğerliği ve ELF64 sonucu çıkarılamaz.
+full89-match-evidence.zip içindeki 12749 kayıt doğrulandı.
