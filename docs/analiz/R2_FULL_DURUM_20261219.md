@@ -132,3 +132,11 @@ değiştirmedi. Ayrı S-227 koşusunda dizi alanı sorunları görüldü.
 
 [Dizi alanlı kayıtlar](R2_219_KAYIT.tsv) için 120 kontrol geçti.
 KAPSAM-218 sonunda kalan 16 yürütme hatası giderildi.
+
+### KAPSAM-220
+
+[DECORATOR](R2_220_DECORATOR.tsv) için 48/48 kontrol geçti.
+Sınıf etiketleriyle birlikte 71 maddenin 48'inde bağımsız örnek var.
+23 maddeye henüz örnek bağlanmadı. Üstteki tek derleme matrisi bu
+ayrı ölçümü içermiyor. İlk ölçümde işaretli sayı reddi görüldü.
+Düzeltme sonrası örnek ve tanılar aynı derleyici ile yeniden çalıştırıldı.

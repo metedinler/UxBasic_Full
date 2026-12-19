@@ -84,6 +84,9 @@ def check(run):
     base = run / "base/six_engines/results.json"
     if base.exists():
         positives.extend(json.loads(base.read_text(encoding="utf8"))["cases"])
+    decorator = run / "decorator/six_engines/results.json"
+    if decorator.exists():
+        positives.extend(json.loads(decorator.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

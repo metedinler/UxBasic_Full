@@ -15448,3 +15448,17 @@ derleme reddi ve 6/6 çalışma zamanı reddi. Önceki 16 hata aynı çıktı
 beklentileriyle geçti. Test derlemesinde ilk DECORATOR çalışması da
 bulunuyor. [Kapsam](../tests/r2_record_return/README.md) sabit indisler
 ile sınırlı. İç içe dinamik indisler ve genel sahiplik açık.
+
+### KAPSAM-220 — CLASS DECORATOR
+
+R2 satır 119 için dil belgesindeki derleme zamanı etiketi uygulandı.
+MIR modülü sınıf adını, erişimi, etiket adını ve sıralı sabit değerleri
+koruyor. Dinamik çağrı ve değişken argümanları açıkça reddediliyor.
+İlk ölçümde işaretli sayı reddedildi. İşaretin ayrı düğüm olabildiği
+durum düzeltildikten sonra [altı motor testi](../docs/analiz/R2_220_DECORATOR.tsv)
+18 yürütme ve 30 ret ile geçti. 18 AST ve 15 MIR kaydı incelendi.
+24 eksik veya başarısız kanıt denemesinde rapor başarı vermedi.
+
+[Örnekler](../tests/r2_decorator/README.md) özel bir çalışma zamanı
+işlevini sınamıyor. Bu sonuç yalnızca sınıf etiketleri için geçerli.
+Test derlemesinde henüz tamamlanmamış WHILE LET çalışması da var.
