@@ -14785,3 +14785,18 @@ EXIT DO sonrası ELSE kollarının atlandığını denetliyor. Değişiklikten
   örnekleri AST-x64 ve MIR-x64 ile 4/4, check_shutdown.py 100/100
   geçti. Bu örneklem aralıklı kapanışın kök nedenini kanıtlamadı.
   AUTO sorunu açık.
+
+### 88719064 • Win64 sayısal çalışma zamanı ve tekrarlar
+
+GMP ve MPFR statik kitaplıklarıyla BIGI, MinGW quadmath ile F80
+ve F128 DLL ve import kitaplıkları hazırlandı. bigi, bigi_ops,
+bigi_boundary, bigi_initializer, bigi_zero, f80, f128, round, val ve
+valn gerçek yürütmeleri 60/60 geçti. İki işçi seçildi. Başlangıçta
+608, tepe noktada 688, bitişte 609 cgroup görevi ölçüldü. İki
+gözetici toplam 61 sahipsiz alt süreç topladı.
+
+Aynı EXE ile SQR 6/6, yazım ve tanı 24/24, GETKEY ve INKEY
+kuyruğu 6/6 yeniden geçti. Ayrıca AUTO ile task_shadow ve task_two
+iki x64 motorunda 4/4 ve kapanış 100/100 geçti. Aralıklı AUTO
+sorunu tekrar üretilemedi, açık kalıyor. Sonuçlar toplu 490 madde
+kanıtı olarak kullanılmadı.

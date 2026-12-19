@@ -16,6 +16,7 @@ gereklidir. `prepare` WABT 1.0.42 Win64 arşivini doğrular.
 set -e
 D=/workspace/scratch/uxbasic
 bash tools/cloud_win64.sh prepare
+bash tools/cloud_win64.sh numeric
 bash tools/cloud_win64.sh build
 bash tools/cloud_win64.sh run --version
 python3 -B tests/support/test_guard_linux.py

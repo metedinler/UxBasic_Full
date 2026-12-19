@@ -17,6 +17,15 @@ case ${1:-} in
       "$WINE" cmd /c echo ready >/dev/null 2>&1
       exec "$@"
     ' cloud "$@" ;;
+  numeric)
+    # Build against the existing cross-compiled GMP and MPFR installation.
+    mkdir -p "$D/fp"
+    "$CCWIN" -O2 -shared -static -o "$D/fp/uxb_fp80.dll" runtime_ext/fp80/uxb_fp80_ld.c -Wl,--out-implib,"$D/fp/libuxb_fp80.dll.a" -lquadmath
+    "$CCWIN" -O2 -shared -static -o "$D/fp/uxb_fp128.dll" runtime_ext/fp128/uxb_fp128_quad.c -Wl,--out-implib,"$D/fp/libuxb_fp128.dll.a" -lquadmath
+    "$CCWIN" -O2 -DUXB_HAVE_GMP -shared -static -I"$D/winlibs/include" -o "$D/fp/uxb_bigfp.dll" runtime_ext/bigfp/*.c -Wl,--out-implib,"$D/fp/libuxb_bigfp.dll.a" -L"$D/winlibs/lib" -lmpfr -lgmp
+    for module in fp80 fp128 bigfp; do
+      mv "$D/fp/uxb_$module.dll" "$D/fp/libuxb_$module.dll.a" "$D/"
+    done ;;
   prepare)
     cd "$D"
     if [[ ! -e libuxb_runtime.dll.a ]]; then ln -s libuxb_runtime.a libuxb_runtime.dll.a; fi
@@ -44,5 +53,5 @@ done
 exec "$WINE" "$D/uxb.exe" "${args[@]}"
 COMPILER
     chmod +x compiler ;;
-  *) echo "Kullanım: bash tools/cloud_win64.sh prepare|build|run|test" >&2; exit 2 ;;
+  *) echo "Kullanım: bash tools/cloud_win64.sh prepare|numeric|build|run|test" >&2; exit 2 ;;
 esac
