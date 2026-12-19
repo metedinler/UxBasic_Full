@@ -214,26 +214,26 @@ Invoke-FbcBuild $fbc64 $source $x64temp 'x64' (Join-Path $logs 'compiler_x64_fbc
 # Do not rename a binary used by another session or deploy redundant copies
 # into source folders. A private OutputPath permits concurrent development.
 if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($x64)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $x64 }) { throw "Compiler target is running: $x64; use -OutputPath." }
-Move-Item -LiteralPath $x64temp -Destination $x64 -Force -ErrorAction Stop
-Copy-InterpreterBridge
-if (!$SkipX86) {
-    $x86temp=Join-Path $build 'uxb_x86.new.exe'; $x86=Join-Path $bin 'uxb_x86.exe'
-    Invoke-FbcBuild $fbc32 $source $x86temp 'x86' (Join-Path $logs 'compiler_x86_fbc.log') -ReleaseMode:$releaseMode
-    Move-Item -Force $x86temp $x86
+try {
+    Copy-InterpreterBridge
+    $versionText = (& $x64temp --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $versionText -notmatch '^uXBasic (\d+\.\d+\.\d+)$') {
+        throw "Derleyici sürümü doğrulanamadı ($versionText)"
+    }
+    $binaryVersion = $Matches[1]
+    $probe = Join-Path $uxb 'tests/adim17/positive/adim17_math.bas'
+    $lines = @(& $x64temp int $probe | Where-Object { $_ -notmatch '^INFO:' })
+    if ($LASTEXITCODE -ne 0 -or ($lines -join "`n").Trim() -ne '5') {
+        throw 'Derleyici doğrulama programı beklenen 5 sonucunu vermedi.'
+    }
+    if (Test-Path -LiteralPath $x64) {
+        [IO.File]::Replace($x64temp, $x64, [System.Management.Automation.Language.NullString]::Value)
+    } else {
+        [IO.File]::Move($x64temp, $x64)
+    }
+} finally {
+    if (Test-Path -LiteralPath $x64temp) { Remove-Item -LiteralPath $x64temp -Force }
 }
-# Keep one executable at the selected path. Record the binary's own version,
-# not the version of a potentially newer checkout.
-$versionText = (& $x64 --version | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $versionText -notmatch '^uXBasic (\d+\.\d+\.\d+)'uxb.compiler_hosts.v1';x64=$x64;x64_alias='';x86=if($SkipX86){''}else{'bin/uxb_x86.exe'};target_codegen='x64';generated_at=(Get-Date).ToString('o')}
-$summary | ConvertTo-Json | Set-Content (Join-Path $build 'compiler_hosts.json') -Encoding UTF8
-Write-Host "OK: x64 compiler=$x64"
-if (!$SkipX86) { Write-Host "OK: x86 host=$(Join-Path $bin 'uxb_x86.exe')" }
-Write-Host 'COMPILER_ARCH=x64'
-exit 0
-) {
-    throw "Cannot verify compiler version for $x64 ($versionText)"
-}
-$binaryVersion = $Matches[1]
 $record = [ordered]@{
     utc = [DateTime]::UtcNow.ToString('o')
     exe = [IO.Path]::GetFileName($x64)
@@ -241,6 +241,11 @@ $record = [ordered]@{
     sha256 = (Get-FileHash -LiteralPath $x64 -Algorithm SHA256).Hash
 }
 $record | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $build 'compiler-history.jsonl') -Encoding UTF8
+if (!$SkipX86) {
+    $x86temp=Join-Path $build 'uxb_x86.new.exe'; $x86=Join-Path $bin 'uxb_x86.exe'
+    Invoke-FbcBuild $fbc32 $source $x86temp 'x86' (Join-Path $logs 'compiler_x86_fbc.log') -ReleaseMode:$releaseMode
+    Move-Item -Force $x86temp $x86
+}
 $summary=@{schema='uxb.compiler_hosts.v1';x64=$x64;x64_alias='';x86=if($SkipX86){''}else{'bin/uxb_x86.exe'};target_codegen='x64';generated_at=(Get-Date).ToString('o')}
 $summary | ConvertTo-Json | Set-Content (Join-Path $build 'compiler_hosts.json') -Encoding UTF8
 Write-Host "OK: x64 compiler=$x64"

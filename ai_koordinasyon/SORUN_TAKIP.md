@@ -14711,3 +14711,27 @@ ve INKEY için Full 139 kanıtı eksik kaldı. R2_20261217.tsv son tam
 sınıflandırma olan 137'yi koruyor. Buluttaki full139-evidence.zip
 içinde 15.035 dosya doğrulandı. GitHub Win64 CI çalışması 50237162976
 başarısız. Adım listesi boş ve günlük isteği 404 döndü.
+
+### Full 139 kurtarma • Win64 yayın ve süreç denetimi
+
+- 468d530c sürüm denetiminin ortasına çıktı özeti ve exit bloğu
+  girmişti. PowerShell 7.4.13 ayrıştırıcı hatası **giderildi**.
+  Adayın sürümü ve adim17_math.bas çıktısı (5) değiştirmeden önce
+  kontrol ediliyor. Geçerli, hatalı (6) ve geçerli aday dizisi
+  kontrollü PowerShell yayın bloğunda denendi. Hatalı aday eski
+  dosyayı değiştirmedi. Geçerli adaylar Wine ile gerçek 0.2.7
+  derleyicisine yönlendirildi. Yerel Windows derlemesi henüz sınanmadı.
+- 50237162976 CI işinin başlamama nedeni GitHub Checks 154940796134
+  annotations yanıtında faturalandırma kilidi olarak bildirildi.
+  Hesap ve Windows doğrulaması açık.
+- Bağlı Linux ortamında başlangıçta 530 zombi vardı. PID 1 tail,
+  sahipsiz süreçleri toplamıyor. Eski makinenin ölçümleri yok.
+  İlk zaman aşımı denemesi /proc/self/task/PID/children desteği
+  bulunmadığından başarısız oldu. Denemelerden dört süreç PID 1'de
+  kaldı. tests/support/guard_linux.py artık /proc/PID/stat ile yalnız
+  kendi çocuklarını izliyor. Ayrı oturum açan torun, çıkış kodu,
+  önleyici ret ve eşik kontrolleri test_guard_linux.py içinde 4/4 geçti.
+  Üç Wine sürüm sorgusunda 10 sahipsiz alt süreç toplandı, 530 → 530.
+  Daha önce PID 1'e bağlanan zombiler bu gözetici tarafından toplanamaz.
+  İzleme kapsamı gözetici altında başlatılan komutlardır. Genel kaynak
+  ve kesintiden devam çalışması açık.
