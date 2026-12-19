@@ -215,6 +215,6 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-207 | R2-85 BROWSER ve R2-91 CANVAS<br>ek ölçüm — Tarayıcı dahil Windows Full R2 | [15179](../../ai_koordinasyon/SORUN_TAKIP.md#L15179) · [15198](../../ai_koordinasyon/SORUN_TAKIP.md#L15198) · [15207](../../ai_koordinasyon/SORUN_TAKIP.md#L15207) · [15241](../../ai_koordinasyon/SORUN_TAKIP.md#L15241) |
 | KAPSAM-208 | R2 v5 kaynak, AST, tür ve MIR denetimi | [15196](../../ai_koordinasyon/SORUN_TAKIP.md#L15196) |
 | KAPSAM-209 | D-035, ROUND ve ISTYPE | [15223](../../ai_koordinasyon/SORUN_TAKIP.md#L15223) |
-| KAPSAM-210 | R2-144 EFFECTS, D30-26 | [15251](../../ai_koordinasyon/SORUN_TAKIP.md#L15251) · [15268](../../ai_koordinasyon/SORUN_TAKIP.md#L15268) |
+| KAPSAM-210 | R2-144 EFFECTS, D30-26<br>toplu ölçüm ve profil ayrımı | [15251](../../ai_koordinasyon/SORUN_TAKIP.md#L15251) · [15268](../../ai_koordinasyon/SORUN_TAKIP.md#L15268) · [15306](../../ai_koordinasyon/SORUN_TAKIP.md#L15306) |
 | KAPSAM-211 | B-008 ve v5, değişken negatif üs | [15266](../../ai_koordinasyon/SORUN_TAKIP.md#L15266) |
 | KAPSAM-212 | D-026, işaretli tamsayı ile U64 sıralaması | [15284](../../ai_koordinasyon/SORUN_TAKIP.md#L15284) |

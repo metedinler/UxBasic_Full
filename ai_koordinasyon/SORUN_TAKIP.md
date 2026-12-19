@@ -15302,3 +15302,17 @@ için kapsam açık. Test komutu aşağıdadır.
 ```sh
 python tests/r2_numeric_surface/check_mixed_compare.py COMPILER RUN/compare
 ```
+
+### KAPSAM-210 — toplu ölçüm ve profil ayrımı
+
+[Win64 ölçümü](../docs/analiz/R2_FULL_210.tsv) 05a3978e derlemesinde
+5346/5346 ana kontrol, dosyalarda 48/48 bayt karşılaştırması ve ayrı
+EFFECTS grubunda 204/204 verdi. Klavye 6/6 ve temiz çıkış. İlk iki
+sağlayıcı denemesinde Prolog çalıştırıcısı yapılandırılmadığı için 60/64
+çıktı. UXB_SWIPL kurulu Windows çalıştırıcısına bağlandıktan sonra
+64/64 ve 128/128 beklenen tanı geçti. Chromium'da JS ve WASM Canvas
+piksel ölçümleri ile 11 bozuk kanıt reddi geçti.
+
+425 madde aynı örnekle altı motorda çalıştı. 15 kaldırılan yazım, 3 araç
+rolü, 3 x64, 15 DLL ve 2 tarayıcı satırı ayrı sınıflandırıldı. 27 satır
+henüz eşleştirilmedi. [Durum ve kalan işler](../docs/analiz/R2_FULL_DURUM_20261219.md).
