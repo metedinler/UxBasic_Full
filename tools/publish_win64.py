@@ -13,6 +13,31 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def verify_web(stage, wabt):
+    """Reject a candidate that cannot execute a local forward in both web engines."""
+    wine = os.environ.get('WINE', 'wine')
+    suite = ROOT / 'tests/declare_siki'
+    name = 'declare_yerel_ad'
+    expected = (suite / 'expected' / (name + '.txt')).read_text(encoding='utf-8')
+    wasm_tool = 'Z:' + str(wabt.resolve(strict=True)).replace('/', chr(92))
+    for engine, options, script in (
+        ('JS', ['--js-out', 'program.js'], 'program.js'),
+        ('WASM', ['--emit-wasm', '--wat-out', 'program.wat', '--wasm-out', 'program.wasm',
+                  '--wat2wasm=' + wasm_tool], 'run_wasm.js'),
+    ):
+        folder = stage / engine
+        folder.mkdir()
+        source = name + '.uxb'
+        shutil.copyfile(suite / source, folder / source)
+        verb = 'jsw' if engine == 'JS' else 'wat'
+        subprocess.run([wine, stage / 'uxb.exe', verb, source, '--out-root', '.', *options],
+                       cwd=folder, timeout=30, check=True)
+        result = subprocess.check_output(['node', script], cwd=folder, text=True, timeout=15)
+        if result != expected:
+            raise ValueError(f'{engine} DECLARE: {result!r} != {expected!r}')
+        print(f'PASS {engine} {name}')
+
+
 def publish(out):
     stage = out / '.uxb-candidate'
     if stage.exists():
@@ -23,6 +48,7 @@ def publish(out):
     (stage / '.owned').touch()
     try:
         subprocess.run(['bash', ROOT / 'tools/linux_win64_smoke.sh', stage], check=True)
+        verify_web(stage, out / 'wat2wasm')
         version = subprocess.check_output([os.environ.get('WINE', 'wine'), 'uxb.exe', '--version'],
                                           cwd=stage, text=True).strip()
         match = re.fullmatch(r'uXBasic (\d+\.\d+\.\d+)', version)

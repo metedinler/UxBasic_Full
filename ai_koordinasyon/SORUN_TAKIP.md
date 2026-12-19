@@ -14843,3 +14843,24 @@ gerçek Win64 bağlama ve işlev çağrısı 9/9, beklenen ret 2/2 geçti.
 IMPORT bildirimi ve bağımsız PRINT içeren iki örnekte dört Windows yolu
 çıktı üretti. JS ve WASM IMPORT_NATIVE nedeniyle dört kez reddetti.
 Bu örnekler içe aktarılan işlevi çağırmıyor. R2 .ASM ve .NASM açık.
+
+### S-544 • Yerel DECLARE adının dış bağlantı sayılması giderildi
+
+- ff411e90 sürümünde CalibrateAlias yerel yordamı Windows yollarında
+  çalıştı. JS ve WASM adın içindeki LIB/ALIAS nedeniyle DECLARE_EXTERNAL
+  verdi. İlk düzeltmede symbolName kontrolü de hatalıydı. HIRPrepareMirLowering
+  yerel simgeleri de doldurduğu için 2d1a9850 ile beş örneğin web
+  yollarının tamamı başarısız oldu (toplam 20/30).
+- Ayrıştırıcı açık LIB veya ALIAS için AST_FLAG_EXTERN işaretliyor.
+  Güncel DECLARE düğümlerinde web denetimi bu sayısal bayrağı okuyor.
+  Win64 0.2.7 SHA256 4bb50685c7c32563df16f5f13895ae693905cdf16115f4d3445156cb9a4f20a3.
+  İlk örnek 6/6, yerel CDECL ve STDCALL 12/12. check_declare.py
+  30/30 çalıştırma, 12/12 imza ve arite reddi, ayrıca JS/WASM üzerinde
+  6/6 gerçek dış bağlantı bildirimi reddi. DLL çağrısı kapsam dışı.
+- SQR 6/6 ve SQRT için TIP-P6 reddi 6/6 geçti. İki örneğin kesinti
+  denemesi bir yeni programla tamamlandı. Sonraki tekrarda yeni 0,
+  hatalı 0. Gözetici 14 süreç topladı. Zombi tabanı 536 kaldı.
+  JS ve WASM için yeni yayın öncesi denetimi bu EXE üzerinde ayrıca
+  çalıştırıldı. R2-118 mevcut satırına ek test geldi, toplam değişmedi.
+- declare-4bb50685.zip SHA256 5aa8a45bef9ca0819475c099e1274a61ebe93693f0e01344ed45870cf89cc4a9.
+  Küçük rapor paketi declare-reports.zip SHA256 81b819c4d873c80bc514207fc07ee9a730f2e0ddf33188ef5bd12dc86133dcdb.

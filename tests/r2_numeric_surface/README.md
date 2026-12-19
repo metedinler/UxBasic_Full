@@ -491,3 +491,10 @@ Her çalıştırmada boş bir sonuç dizini kullanın. Altı motorun her birinde
 iki programın çıktısı ve sekiz ayrı derleyici tanısı denetlenir. TIMEOUT
 örneği süre içinde tamamlanmayı kapsar. Süre aşımında süreç ağacının
 sonlandırılması bu örneğin kapsamı dışındadır.
+
+### DECLARE ve dış yordam denetimi
+
+`check_declare.py` beş yerel örneği ve iki hatalı bildirimi altı motorda
+sınar. `Calibrate` ve `PrintAlias` adlarının içindeki harfler bağlantı
+niteliği sayılmaz. Ayrıca JS ve WASM için gerçek LIB, ALIAS ve birlikte
+kullanıldıkları bildirimlerde DECLARE_EXTERNAL tanısı aranır.

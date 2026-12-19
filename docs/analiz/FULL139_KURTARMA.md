@@ -27,10 +27,14 @@ bash tools/cloud_win64.sh test python3 -B tests/support/resume_parity.py \
 
 Derleme kilidi aynı üretim dizinine eşzamanlı yayını önler. Tek
 `.uxb-candidate` dizininde derleme, iki yorumlama ve iki PE çalıştırması
-yapılır. Sürüm tanınmazsa veya deney başarısızsa EXE değiştirilmez.
+yapılır. Ayrıca yerel DECLARE örneği JS ve WASM olarak üretilip Node ile
+çalıştırılır. Sürüm tanınmazsa veya deney başarısızsa EXE değiştirilmez.
 Başarıda `compiler-history.jsonl` dosyasına UTC, ad, sürüm ve SHA256 eklenir.
 Birden çok dosyanın değiştirilmesi dosya sistemi düzeyinde tek işlem
-değildir. Yayın sırasında test başlatmayın.
+değildir. Bulut betiği tüm alt komutlarda aynı kilidi kullanır. Yayın
+sürerken başlatılan test 75 ile durur. Altı motor raporunda Wine
+sarmalayıcısının ve gerçek EXE’nin SHA256 özetleri ayrı tutulur.
+Devam sırasında saklanan başarı bilgisi altı sonuçtan yeniden hesaplanır.
 
 Gözetici 2.048 görev veya varsa cgroup sınırının %80'i, cgroup belleğinin
 %85'i, disk ve tmpfs için en az %15 boş alan eşiğini izler. Süre sınırı

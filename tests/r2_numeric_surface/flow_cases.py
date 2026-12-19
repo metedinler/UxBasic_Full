@@ -401,7 +401,7 @@ REJECTIONS.update({
                              "assignment cannot convert TYPE_STRING to PTR TO I32"),
 })
 
-SYNTAX["DECLARE"] = ("declare_fonksiyon_ileri", "declare_ileri_cagri", "declare_karsilikli_ozyineleme",
+SYNTAX["DECLARE"] = ("declare_fonksiyon_ileri", "declare_ileri_cagri", "declare_karsilikli_ozyineleme", "declare_yerel_ad",
                      "declare_ad_alani", "neg_declare_arite_uyusmazligi", "neg_declare_imza_uyusmazligi")
 
 HANDLE_NEGATIVES = {
