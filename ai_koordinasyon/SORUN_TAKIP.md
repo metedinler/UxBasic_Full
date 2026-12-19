@@ -14827,3 +14827,26 @@ WASM metin çıktıları 6/6 eşleşti. DIM x AS TYPE_ERROR için 6/6 aynı
 unknown type tanısı gözlendi. Win64 mir_type_guard.bas iç MIR denetimi
 geçti. 137 sürümünün tarihsel matrisi korunuyor. Bu koşu tüm 490 satırı
 yeniden sınıflandırmıyor.
+
+#### KAPSAM-187 — SHELL seçeneklerinin MIR argümanları (kısmi)
+
+[71 satırın ayrı takip tablosu](../docs/analiz/R2_71_TAKIP.tsv) R2'nin
+tarihsel UNMAPPED kümesini ve her madde için kalan işi gösterir.
+
+SHELL seçeneklerinde hizmet adı ve değer için iki alan yeterliydi.
+Üçüncü boş operand JS çağrısına gereksiz bir undefined ekliyordu.
+tests/r2_shell_win64/check_options.py önce eski derleyicide bu boş alanı
+yakaladı. Düzeltmeden sonra yedi seçeneğin ve SHELL çağrısının MIR
+kayıtları doğru. Windows AST, MIR, AST-x64 ve MIR-x64 çıktıları,
+yönlendirilen stdout ve stderr dosyaları eşleşti (4/4). TIMEOUT, RUNPATH,
+OUTPATH, ERRPATH, OUTVAR, ERRVAR ve CODEVAR için geçersiz türler altı
+rotada beklenen tanıyla reddedildi (42/42).
+
+JS ve WASM üzerinde çalışan SHELL sağlayıcısı henüz doğrulanmadı.
+İlk JS denemesinde SHELL_TIMEOUT bağlaması eksikti, WASM üretiminde
+UXB_WASM_CALL_TARGET_UNBOUND alındı. Bunlar başarılı koşu sayılmadı.
+Pozitif örnekte RUNPATH geçerli dizin ve TIMEOUT yeterli süre kullandı.
+Farklı çalışma dizini ve süre aşımı için ek testler gerekli.
+
+Aynı Win64 adayında 13 derleyici güvenlik kontrolü, dosya rolleri ve
+internal_type_literals ile radix örnekleri (12/12) yeniden geçti.
