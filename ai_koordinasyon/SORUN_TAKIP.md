@@ -15198,3 +15198,33 @@ hedefte ayrıştırma sırasında reddedildi. ParseClassMemberParamDeclarator
 yordam parametrelerindeki [] ekini tüketmiyor. Dolaylı çağrılar, GOTO,
 bloklar arası koşullu sahip seçimi, eşzamanlı erişim ve ortak sayısal
 REF sözleşmesi ayrıca doğrulanmalı. KAPSAM-174 ertelendi ve açık kaldı.
+
+### 2026-12-19 · Daybreak 6da8a79 · Windows x64 derleme ve paketleme
+
+Kullanıcının ilettiği özet esas alındı. Dört yüksek öncelikli kaydın
+aşağıdaki bölümleri giderildi. Tam bulgu metinleri ve bağımsız tekrar
+taraması olmadan kayıtlar kapatılmadı. Genel sürüm yayımlanmadı.
+
+1. Kaynakta SAFE_PATHS kapatma ve geçersiz değerler SAFE_PATHS_REQUIRED
+   ile reddediliyor. Tarayıcı ve COPY_DIR dizin işlemlerinden kabuk
+   çağrıları kaldırıldı. Paket girdilerinde çalışma dizinine geri dönüş
+   kaldırıldı. CONFIG_FILE, HASHFILE ve EMBED için taban derleme dizini.
+2. INLINE araç anahtarları derleyici ayarlarını değiştiremiyor.
+   Host ayarları korunuyor. x86 emeklilik tanısı korunuyor.
+3. GEN_BLOCK ve GEN_FILE yolları hem genel çıktı hem tarayıcı yazımında
+   generated altında kontrol ediliyor. Windows aygıt adları ve yeniden
+   ayrıştırma noktaları denetleniyor. Kontrol ve açma ayrı işlemler.
+   Eşzamanlı yol değişimine ve sabit bağlantılara karşı tam yalıtım açık.
+4. Tarayıcı manifestine iç meta kayıtlarının otomatik aktarımı kaldırıldı.
+   Açık MANIFEST_SET alanları ve paket sözleşmesi korunuyor. Bilerek
+   koda veya varlığa eklenen bilgiler için gizlilik garantisi yok.
+
+İlk koşu 28/29. Wine bld betiğinde nasm bulunamadı. İkinci koşu 49/50.
+Çapraz NASM yerel dönüş etiketini çözmedi. MIR-x64 INLINE gövdesindeki
+genel etiket çağıranın yerel etiket kapsamını değiştiriyordu. Giderildi.
+Gövde artık fonksiyonların arkasına yazılıyor. Son koşuda
+tests/preprocessor_effects/check_host_policy.py --cross 50/50 geçti.
+Windows MIR-x64 örneği NASM ve MinGW ile bağlandı, Wine altında tam
+42 çıktısı verdi. Wine içi bld zinciri ayrıca açık. Süreçler 609 → 677 → 609.
+Derleyici 0.2.7 SHA256 5ec61bc3fcdc40d759cc97970cc325b4485d4afec09c1a4ad6e9067e5c9eb298.
+KAPSAM sayısı değiştirilmedi.

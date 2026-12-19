@@ -101,20 +101,21 @@ Private Function UXBPkgSandboxAbs(ByRef r As PreprocessResult) As String
     Return LCase(UXBPkgJoin(UXBPkgDirOf(r.mainSourcePath), sb))
 End Function
 
-' Finds a package input (file or folder). Candidates: <program dir>/<asset root>/<rel>, <asset root>/<rel>, <program dir>/<rel>, <rel>.
+' Package inputs are rooted at the program directory.
 ' errKind = "" (found), "missing" or "sandbox".
 Private Function UXBPkgResolveSource(ByRef r As PreprocessResult, ByRef relPath As String, ByVal wantDir As Integer, ByRef foundOut As String, ByRef errKind As String) As Integer
     foundOut = ""
     errKind = "missing"
     Dim programDir As String = UXBPkgDirOf(r.mainSourcePath)
-    Dim cands(0 To 3) As String
+    Dim cands(0 To 1) As String
     Dim n As Integer = 0
+    If UXBPreConfined(programDir, relPath) = 0 Then errKind = "sandbox": Return 0
     If Trim(r.assetRoot) <> "" Then
-        cands(n) = UXBPkgJoin(UXBPkgJoin(programDir, r.assetRoot), relPath): n += 1
-        cands(n) = UXBPkgJoin(r.assetRoot, relPath): n += 1
+        Dim rooted As String = UXBPkgJoin(r.assetRoot, relPath)
+        If UXBPreConfined(programDir, rooted) = 0 Then errKind = "sandbox": Return 0
+        cands(n) = UXBPkgJoin(programDir, rooted): n += 1
     End If
     cands(n) = UXBPkgJoin(programDir, relPath): n += 1
-    cands(n) = UXBPkgBackslash(relPath): n += 1
     Dim sandboxAbs As String = UXBPkgSandboxAbs(r)
     Dim i As Integer
     For i = 0 To n - 1
@@ -167,16 +168,47 @@ Private Function UXBPkgCopyBinary(ByRef srcPath As String, ByRef dstPath As Stri
     Return 1
 End Function
 
-Private Function UXBPkgCopyTree(ByRef srcDir As String, ByRef dstDir As String, ByRef errText As String) As Integer
+' WIN32_FIND_DATAA uses DWORD pairs for both the timestamps and file size.
+Type UXBPkgFindData
+    attrs As ULong
+    timesAndSize(0 To 9) As ULong
+    itemName As ZString * 260
+    shortName As ZString * 14
+End Type
+Declare Function UXBPkgFirst Lib "kernel32" Alias "FindFirstFileA" (ByVal pattern As ZString Ptr, ByVal info As UXBPkgFindData Ptr) As Any Ptr
+Declare Function UXBPkgNext Lib "kernel32" Alias "FindNextFileA" (ByVal handle As Any Ptr, ByVal info As UXBPkgFindData Ptr) As Long
+Declare Function UXBPkgClose Lib "kernel32" Alias "FindClose" (ByVal handle As Any Ptr) As Long
+
+Private Function UXBPkgCopyTree(ByRef srcDir As String, ByRef dstDir As String, ByRef errText As String, ByVal depth As Integer = 0) As Integer
     errText = ""
-    Dim q As String = Chr(34)
-    Dim cmd As String = "cmd /d /c xcopy " & q & UXBPkgBackslash(srcDir) & q & " " & q & UXBPkgBackslash(dstDir) & "\" & q & " /E /I /Y /Q >nul 2>nul"
-    Dim rc As Integer = Shell(cmd)
-    If rc <> 0 Then
-        errText = "package copy: folder copy failed (" & srcDir & " -> " & dstDir & ")"
-        Return 0
-    End If
-    Return 1
+    If depth >= 64 Then errText = "ASSET_DIRECTORY_DEPTH_LIMIT": Return 0
+    Dim pattern As String = UXBPkgJoin(srcDir, "*")
+    Dim info As UXBPkgFindData
+    Dim handle As Any Ptr = UXBPkgFirst(StrPtr(pattern), @info)
+    If handle = Cast(Any Ptr, -1) Then errText = "ASSET_DIRECTORY_READ_FAILED": Return 0
+    UXBReportEnsureDir dstDir
+    Do
+        Dim leaf As String = info.itemName
+        If leaf <> "." And leaf <> ".." And (info.attrs And 6) = 0 Then
+            If (info.attrs And &h400) OrElse UXBPreConfined(srcDir, leaf) = 0 OrElse UXBPreConfined(dstDir, leaf) = 0 Then
+                errText = "ASSET_DIRECTORY_PATH_BLOCKED"
+                Exit Do
+            End If
+            Dim fromPath As String = UXBPkgJoin(srcDir, leaf)
+            Dim toPath As String = UXBPkgJoin(dstDir, leaf)
+            If (info.attrs And 16) <> 0 Then
+                If UXBPkgCopyTree(fromPath, toPath, errText, depth + 1) = 0 Then Exit Do
+            Else
+                If UXBPkgCopyBinary(fromPath, toPath, errText) = 0 Then Exit Do
+            End If
+        End If
+        If UXBPkgNext(handle, @info) = 0 Then
+            If UXBPathLastError() <> 18 Then errText = "ASSET_DIRECTORY_READ_FAILED"
+            Exit Do
+        End If
+    Loop
+    UXBPkgClose handle
+    Return IIf(errText = "", 1, 0)
 End Function
 
 Private Function UXBPkgFingerprintName(ByRef targetPath As String, ByRef hashHex As String) As String
@@ -903,7 +935,7 @@ Private Function UXBPkgCopyAssets(ByRef r As PreprocessResult, ByRef browserDir 
         Dim tgtRel As String = UXBPkgSlash(r.assets(i).targetPath)
         If tgtRel = "" Then tgtRel = UXBPkgSlash(srcRel)
         If kind = "LICENSE" Then tgtRel = "LICENSE"
-        If r.safePaths <> 0 And UXBPrePathIsUnsafe(tgtRel) <> 0 Then
+        If UXBPreConfined(IIf(kind = "LICENSE", webRoot, browserDir), tgtRel) = 0 Then
             errText = "ASSET_TARGET_UNSAFE: " & tgtRel
             Return 0
         End If
@@ -942,6 +974,7 @@ Private Function UXBPkgCopyAssets(ByRef r As PreprocessResult, ByRef browserDir 
             End If
             If r.fingerprintAssets <> 0 And kind <> "LICENSE" Then
                 finalRel = UXBPkgFingerprintName(tgtRel, hashHex)
+                If UXBPreConfined(destBase, finalRel) = 0 Then errText = "ASSET_TARGET_UNSAFE": Return 0
                 Dim fpPath As String = UXBPkgJoin(destBase, finalRel)
                 If UXBPkgCopyBinary(plainPath, fpPath, copyErr) = 0 Then
                     errText = copyErr
@@ -1030,6 +1063,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
     UXBPkgManifestGet r, "files.dataJson", dataFile
     If dataText <> "" Then
         If dataFile = "" Then dataFile = "data.json"
+        If UXBPreConfined(browserDir, dataFile) = 0 Then errText = "DATA_PATH_BLOCKED": Return 0
         If UXBReportWriteText(UXBPkgJoin(browserDir, dataFile), dataText, writeErr) = 0 Then
             errText = writeErr
             Return 0
@@ -1046,6 +1080,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
         If tgt <> "JSON" And tgt <> "MD" And tgt <> "WAT" Then Continue For
         If tgt = "WAT" And r.blocks(i).section = "EXPORT" Then Continue For
         If outFile = "" Then Continue For
+        If UXBPreConfined(IIf(tgt = "WAT", wasmDir, browserDir), outFile) = 0 Then errText = "BLOCK_PATH_BLOCKED": Return 0
         ' blocks that name the same file are written together, once
         Dim seen As Integer = 0
         For j = 0 To i - 1
@@ -1075,6 +1110,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
             htmlName &= ".html"
             Dim mdTitle As String
             Dim mdHtml As String = UXBPkgMdToHtml(combined, r.mdSafe, r.mdCss, mdTitle)
+            If UXBPreConfined(browserDir, htmlName) = 0 Then errText = "BLOCK_PATH_BLOCKED": Return 0
             If UXBReportWriteText(UXBPkgJoin(browserDir, htmlName), mdHtml, writeErr) = 0 Then
                 errText = writeErr
                 Return 0
