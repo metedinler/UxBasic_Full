@@ -1,0 +1,250 @@
+' D30-26. Compile-time effect bounds on executable routines. No runtime
+' checks, permissions, or implicit promises for unannotated programs.
+Private Function SemFxBuiltin(ByVal nm As String) As Integer
+    Select Case nm
+    Case "PRINT", "SCREEN", "TEXT", "FILLRECT", "_UXB_EXECS_STDOUT", "_UXB_EXEC_STATUS", "_UXB_RUN_PID"
+        Return UXB_FX_IO
+    Case "RND", "TIMER", "TIME", "DATE", "RANDOMIZE"
+        Return UXB_FX_NONDET
+    Case "LISTNEW", "LIST_NEW", "DICTNEW", "DICT_NEW", "SETNEW", "SET_NEW", "LIST_LITERAL", "DICT_LITERAL", "SET_LITERAL"
+        Return UXB_FX_ALLOC
+    Case "LISTSET", "LISTADD", "LISTREMOVE", "LISTCLEAR", "DICTSET", "DICTREMOVE", "DICTCLEAR", "SETADD", "SETREMOVE", "SETCLEAR"
+        Return UXB_FX_WRITE
+    Case "ROUND_EVEN", "ROUND_AWAY", "ROUND_FLOOR", "ROUND_CEIL", "ROUND_TRUNC", _
+         "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "F32", "F64"
+        Return 0
+    End Select
+    Dim detail As String
+    Select Case StiBuiltinEffect(nm, detail)
+    Case 0: Return 0
+    Case STI_E_INPUT, STI_E_CONSOLE, STI_E_FILE, STI_E_SHELL: Return UXB_FX_IO
+    Case STI_E_RNG: Return UXB_FX_NONDET
+    Case STI_E_FFI: Return UXB_FX_FFI
+    End Select
+    Return UXB_FX_UNKNOWN
+End Function
+
+' The overload binder has already selected a name. Avoid scanning the
+' entire program on every reference, including references in legacy callees.
+Private Function SemFxDecl(ByRef ps As ParseState, ByRef nm As String, ByVal idx As Integer) As Integer
+    If UXBAstNameIndexEnsure(ps) = 0 Then Return StiFindDeclAny(ps, nm, idx)
+    Dim entry As Integer = UXBAstNameIndexFirst(0, nm)
+    Dim owner As Integer = UXBTaskEnclosingRoutine(ps, idx)
+    Dim fallback As Integer = -1
+    Do While entry >= 0
+        Dim d As Integer = UXBAstNameIndexNode(entry)
+        If ps.ast.nodes(d).kindId <> UXB_AST_KIND_REDIM_DECL Then
+            Dim scopeId As Integer = UXBTaskEnclosingRoutine(ps, d)
+            If scopeId = owner Then Return d
+            If scopeId < 0 AndAlso fallback < 0 Then fallback = d
+        End If
+        entry = UXBAstNameIndexNext(entry)
+    Loop
+    Return fallback
+End Function
+
+Private Function SemFxTarget(ByRef ps As ParseState, ByRef nm As String) As Integer
+    If UXBAstNameIndexEnsure(ps) = 0 Then Return SemTnFindRoutine(ps, nm)
+    Dim fallback As Integer = -1
+    For grp As Integer = 3 To 6 Step 3
+        Dim entry As Integer = UXBAstNameIndexFirst(grp, nm)
+        Do While entry >= 0
+            Dim d As Integer = UXBAstNameIndexNode(entry)
+            Select Case ps.ast.nodes(d).kindId
+            Case UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_SUB_STMT
+                Return d
+            End Select
+            fallback = d
+            entry = UXBAstNameIndexNext(entry)
+        Loop
+    Next
+    Return fallback
+End Function
+
+' A method without an annotation inherits the nearest annotated bound.
+' Check even unused methods so a virtual dispatch cannot widen that bound.
+Private Function SemFxOverrides(ByRef ps As ParseState, ByRef errText As String) As Integer
+    For r As Integer = 0 To ps.ast.count - 1
+        If ps.ast.nodes(r).kindId <> UXB_AST_KIND_CLASS_METHOD_DECL Then Continue For
+        If SemClassMethodHasFlag(ps, r, "OVERRIDE") = 0 Then Continue For
+        Dim fxClassName As String = StiEnclosingClassName(ps, r)
+        Dim currentClass As String = fxClassName
+        Dim methodName As String = UCase(ps.ast.nodes(r).value)
+        For hop As Integer = 1 To 64
+            Dim c As Integer = SemFindClassNode(ps, currentClass)
+            If c < 0 Then Exit For
+            Dim baseName As String = StiClassBaseName(ps, c)
+            If baseName = "" Then Exit For
+            Dim ancestor As Integer
+            If SemFindBaseMethod(ps, baseName, methodName, ancestor) = 0 Then Exit For
+            Dim inherited As Integer = ps.ast.nodes(ancestor).declaredEffects
+            If inherited <> 0 Then
+                Dim actual As Integer = ps.ast.nodes(r).declaredEffects
+                If actual = 0 Then
+                    ps.ast.nodes(r).declaredEffects = inherited
+                ElseIf (actual And Not (inherited Or UXB_FX_PURE)) <> 0 Then
+                    errText = "UXB_EFFECTS_OVERRIDE: " & fxClassName & "." & methodName & " exceeds " & UXBEffectNames(inherited)
+                    Return 0
+                End If
+                Exit For
+            End If
+            currentClass = StiEnclosingClassName(ps, ancestor)
+        Next
+    Next
+    Return 1
+End Function
+
+Private Function SemFxIsField(ByRef ps As ParseState, ByVal i As Integer) As Integer
+    Dim fxClassName As String = StiEnclosingClassName(ps, i)
+    For hop As Integer = 1 To 64
+        If fxClassName = "" Then Exit For
+        Dim c As Integer = SemFindClassNode(ps, fxClassName)
+        If c < 0 Then Exit For
+        If SemClassHasDirectFieldNamed(ps, c, ps.ast.nodes(i).value) Then Return 1
+        fxClassName = StiClassBaseName(ps, c)
+    Next
+    Return 0
+End Function
+
+Private Function SemFxStorage(ByRef ps As ParseState, ByVal idx As Integer, ByVal decl As Integer) As Integer
+    If decl < 0 Then
+        If SemFxIsField(ps, idx) = 0 Then Return 0
+    Else
+        Dim owner As Integer = UXBTaskEnclosingRoutine(ps, decl)
+        If owner >= 0 AndAlso UCase(ps.ast.nodes(decl).op) <> "BYREF" AndAlso _
+            (ps.ast.nodes(decl).flags And (AST_FLAG_STATIC Or AST_FLAG_SHARED Or AST_FLAG_BYREF)) = 0 Then Return 0
+    End If
+    Dim p As Integer = ps.ast.nodes(idx).parent
+    If p >= 0 AndAlso ps.ast.nodes(p).left = idx Then
+        Select Case ps.ast.nodes(p).kindId
+        Case UXB_AST_KIND_ASSIGN_STMT
+            If ps.ast.nodes(p).op = "=" Then Return UXB_FX_WRITE
+            Return UXB_FX_READ Or UXB_FX_WRITE
+        Case UXB_AST_KIND_INCDEC_STMT, UXB_AST_KIND_INCDEC_EXPR
+            Return UXB_FX_READ Or UXB_FX_WRITE
+        End Select
+    End If
+    Return UXB_FX_READ
+End Function
+
+Private Function SemFxDirect(ByRef ps As ParseState, ByVal i As Integer, ByRef callee As Integer) As Integer
+    callee = -1
+    Select Case ps.ast.nodes(i).kindId
+    Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER
+        Dim keyName As String = UCase(Trim(ps.ast.nodes(i).value))
+        Return SemFxStorage(ps, i, SemFxDecl(ps, keyName, i))
+    Case UXB_AST_KIND_CALL_STMT, UXB_AST_KIND_CALL_EXPR
+        Dim nm As String = UCase(Trim(ps.ast.nodes(i).value))
+        If ps.ast.nodes(i).left >= 0 Then Return UXB_FX_UNKNOWN
+        Dim parentIdx As Integer = StiParentOf(ps, i)
+        If parentIdx >= 0 AndAlso ps.ast.nodes(parentIdx).kindId = UXB_AST_KIND_SPAWN_EXPR Then
+            For t As Integer = 0 To ps.ast.count - 1
+                If ps.ast.nodes(t).kindId = UXB_AST_KIND_THREAD_STMT AndAlso UCase(ps.ast.nodes(t).value) = nm Then
+                    callee = t
+                    Return 0
+                End If
+            Next
+        End If
+        Dim d As Integer = SemFxDecl(ps, nm, i)
+        If d >= 0 Then Return SemFxStorage(ps, i, d)
+        Dim target As Integer = SemFxTarget(ps, nm)
+        If target < 0 Then Return SemFxBuiltin(nm)
+        Select Case ps.ast.nodes(target).kindId
+        Case UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_SUB_STMT
+            callee = target
+            Return 0
+        End Select
+        ' An external declaration alone says nothing about its implementation.
+        Return UXB_FX_UNKNOWN
+    Case UXB_AST_KIND_PRINT_STMT, UXB_AST_KIND_PRINT_FILE_STMT, UXB_AST_KIND_INPUT_STMT, _
+         UXB_AST_KIND_INPUTF_STMT, UXB_AST_KIND_INPUT_FILE_STMT, UXB_AST_KIND_OPEN_STMT, _
+         UXB_AST_KIND_CLOSE_STMT, UXB_AST_KIND_GET_STMT, UXB_AST_KIND_PUT_STMT, UXB_AST_KIND_SEEK_STMT, _
+         UXB_AST_KIND_CLS_STMT, UXB_AST_KIND_LOCATE_STMT, UXB_AST_KIND_COLOR_STMT, UXB_AST_KIND_SHELL_STMT
+        Return UXB_FX_IO
+    Case UXB_AST_KIND_THROW_STMT, UXB_AST_KIND_ASSERT_STMT
+        Return UXB_FX_THROW
+    Case UXB_AST_KIND_CALL_API_STMT, UXB_AST_KIND_CALL_DLL_STMT
+        Return UXB_FX_FFI
+    Case UXB_AST_KIND_SPAWN_EXPR, UXB_AST_KIND_PARALEL_STMT
+        Return UXB_FX_SPAWN
+    Case UXB_AST_KIND_RANDOMIZE_STMT
+        Return UXB_FX_NONDET
+    Case UXB_AST_KIND_NEW_EXPR, UXB_AST_KIND_REDIM_STMT
+        Return UXB_FX_ALLOC
+    Case UXB_AST_KIND_READ_STMT, UXB_AST_KIND_RESTORE_STMT, UXB_AST_KIND_DELETE_STMT, UXB_AST_KIND_SLOT_CONTROL_STMT, _
+         UXB_AST_KIND_SLOT_STMT, UXB_AST_KIND_SLOT_TABLE_STMT, UXB_AST_KIND_SETSTRINGSIZE_STMT
+        Return UXB_FX_WRITE
+    Case UXB_AST_KIND_FIELD_EXPR, UXB_AST_KIND_MEMBER_EXPR, UXB_AST_KIND_INDEX_EXPR
+        Dim p As Integer = ps.ast.nodes(i).parent
+        If p >= 0 AndAlso ps.ast.nodes(p).left = i AndAlso ps.ast.nodes(p).kindId = UXB_AST_KIND_ASSIGN_STMT Then Return UXB_FX_WRITE
+        Return UXB_FX_READ
+    Case UXB_AST_KIND_INLINE_STMT, UXB_AST_KIND_END_STMT, UXB_AST_KIND_TRIGGER_STMT, UXB_AST_KIND_UNSAFE_STMT, _
+         UXB_AST_KIND_VIRTUAL_STMT, UXB_AST_KIND_SETNEWOFFSET_STMT, UXB_AST_KIND_GOSUB_STMT, UXB_AST_KIND_LOCK_STMT
+        Return UXB_FX_UNKNOWN
+    End Select
+    Dim k As String = ps.ast.nodes(i).kind
+    If Left(k,4) = "POKE" OrElse Left(k,7) = "MEMCOPY" OrElse Left(k,7) = "MEMFILL" Then Return UXB_FX_WRITE
+    Return 0
+End Function
+
+Private Function SemValidateEffects(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim n As Integer = ps.ast.count
+    Dim enabled As Integer = 0
+    For i As Integer = 0 To n - 1
+        If ps.ast.nodes(i).declaredEffects <> 0 Then enabled = 1: Exit For
+    Next
+    If enabled = 0 Then Return 1
+    If SemFxOverrides(ps, errText) = 0 Then Return 0
+
+    ' Reverse adjacency list. A routine is queued at most once per added bit,
+    ' including recursive cycles. No recursive traversal of the call graph.
+    Dim heads(0 To n-1) As Integer, callers(0 To n-1) As Integer, links(0 To n-1) As Integer
+    Dim summary(0 To n-1) As Integer, queued(0 To n-1) As Integer, pending(0 To n-1) As Integer
+    Dim top As Integer = 0
+    Dim ownIndex As Integer = (gUxbAstOwnerValid = 0)
+    If ownIndex Then UXBAstOwnerIndexBegin ps
+    For i As Integer = 0 To n - 1
+        Dim r As Integer = UXBTaskEnclosingRoutine(ps, i)
+        If r < 0 Then Continue For
+        Dim callee As Integer
+        summary(r) Or= SemFxDirect(ps, i, callee)
+        If callee >= 0 Then
+            callers(i) = r
+            links(i) = heads(callee)
+            heads(callee) = i + 1
+        End If
+        If summary(r) <> 0 AndAlso queued(r) = 0 Then
+            pending(top) = r: top += 1: queued(r) = 1
+        End If
+    Next
+    If ownIndex Then UXBAstOwnerIndexEnd
+    Do While top > 0
+        top -= 1
+        Dim target As Integer = pending(top)
+        queued(target) = 0
+        Dim edgeIdx As Integer = heads(target) - 1
+        Do While edgeIdx >= 0
+            Dim r As Integer = callers(edgeIdx)
+            Dim combined As Integer = summary(r) Or summary(target)
+            If combined <> summary(r) Then
+                summary(r) = combined
+                If queued(r) = 0 Then
+                    pending(top) = r: top += 1: queued(r) = 1
+                End If
+            End If
+            edgeIdx = links(edgeIdx) - 1
+        Loop
+    Loop
+    For r As Integer = 0 To n-1
+        Dim allowed As Integer = ps.ast.nodes(r).declaredEffects
+        If allowed = 0 Then Continue For
+        ps.ast.nodes(r).inferredEffects = summary(r)
+        Dim missing As Integer = summary(r) And (Not allowed)
+        If missing <> 0 Then
+            errText = "UXB_EFFECTS_VIOLATION: " & UCase(ps.ast.nodes(r).value) & " declares " & UXBEffectNames(allowed) & _
+                " but requires " & UXBEffectNames(missing) & " [line " & LTrim(Str(ps.ast.nodes(r).lineNo)) & "]"
+            Return 0
+        End If
+    Next
+    Return 1
+End Function

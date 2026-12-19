@@ -72,6 +72,9 @@ def check(run):
     mixins = run / "mixins/six_engines/results.json"
     if mixins.exists():
         positives.extend(json.loads(mixins.read_text(encoding="utf8"))["cases"])
+    effects = run / "effects/six_engines/results.json"
+    if effects.exists():
+        positives.extend(json.loads(effects.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

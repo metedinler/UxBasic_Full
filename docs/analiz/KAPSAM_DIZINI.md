@@ -1,6 +1,6 @@
 # UXBasic kapsam dizini
 
-[Sorun takip dosyasında](../../ai_koordinasyon/SORUN_TAKIP.md) 209 farklı kapsam numarası geçiyor. Aynı numaradaki birden fazla başlık dosya sırasındadır. Başlık yoksa ilk kaydın başlangıcı gösterilir. Satır bağlantıları geçmiş kayıtlara gider. Bir başlıktaki durum, son sürümün doğrulama sonucu olarak yorumlanmamalıdır.
+[Sorun takip dosyasında](../../ai_koordinasyon/SORUN_TAKIP.md) 210 farklı kapsam numarası geçiyor. Aynı numaradaki birden fazla başlık dosya sırasındadır. Başlık yoksa ilk kaydın başlangıcı gösterilir. Satır bağlantıları geçmiş kayıtlara gider. Bir başlıktaki durum, son sürümün doğrulama sonucu olarak yorumlanmamalıdır.
 
 Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalıştırın.
 
@@ -215,3 +215,4 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-207 | R2-85 BROWSER ve R2-91 CANVAS<br>ek ölçüm — Tarayıcı dahil Windows Full R2 | [15179](../../ai_koordinasyon/SORUN_TAKIP.md#L15179) · [15198](../../ai_koordinasyon/SORUN_TAKIP.md#L15198) · [15207](../../ai_koordinasyon/SORUN_TAKIP.md#L15207) · [15241](../../ai_koordinasyon/SORUN_TAKIP.md#L15241) |
 | KAPSAM-208 | R2 v5 kaynak, AST, tür ve MIR denetimi | [15196](../../ai_koordinasyon/SORUN_TAKIP.md#L15196) |
 | KAPSAM-209 | D-035, ROUND ve ISTYPE | [15223](../../ai_koordinasyon/SORUN_TAKIP.md#L15223) |
+| KAPSAM-210 | R2-144 EFFECTS, D30-26 | [15251](../../ai_koordinasyon/SORUN_TAKIP.md#L15251) |

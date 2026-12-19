@@ -15247,3 +15247,18 @@ tanı ve 48 dosya karşılaştırması geçti. REF 36/36, 72/72 ve 66/66.
 6/6 iken 30 saniyelik süreç kapanış süresi aşıldı. Aynı derleyiciyle
 ayrı tekrarda 6/6 ve temiz çıkış alındı. İkinci kayıt raporda, her iki
 günlük de kanıt paketinde tutuldu.
+
+### KAPSAM-210 — R2-144 EFFECTS, D30-26
+
+SUB, FUNCTION ve METHOD üst sınırları ortak anlamsal geçitte denetleniyor.
+Çağrı döngülerinde değişen etkiler çağıranlara taşınıyor. OVERRIDE
+üst sınırı daraltabiliyor, bildirim yoksa miras alıyor. Bilinmeyen dış
+yordam PURE kabul edilmiyor. Etki bildirimi tek başına izin vermiyor.
+[Örnekler ve sınırlar](../tests/r2_effects/README.md).
+
+[Win64 koşusu](../docs/analiz/R2_210_EFFECTS.tsv) altı motorda 72 yürütme
+ve 132 beklenen ret, toplam 204/204. 72 AST ve 60 anlamsal MIR raporunda
+etkin sınır ile bulunan etkiler ayrıca karşılaştırıldı. Derleyici SHA-256
+`caa26084f5496a780c3496571572659e1e27fa16ab373069a69ed2ea7c8b6784`.
+Dinamik alıcılar, kapanışlar, dolaylı bellek erişimi ve bütün sağlayıcı
+etkilerinin sınıflandırılması açık. R2 örnek sonucu bu işleri kapatmaz.

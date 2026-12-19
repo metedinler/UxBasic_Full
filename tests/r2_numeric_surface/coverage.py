@@ -106,6 +106,11 @@ def read_checks(directory):
         from check_mixins import checks as mixin_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
         data["checks"].extend(mixin_checks(mixins.resolve(), main))
+    effects = directory / "effects"
+    if effects.exists():
+        from check_effects import checks as effect_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(effect_checks(effects.resolve(), main))
     stringx = directory / "stringx"
     if stringx.exists():
         from check_stringx import checks as stringx_checks
@@ -181,6 +186,9 @@ def write_coverage(directory):
     syntax = dict(SYNTAX)
     if any(k.startswith("mix_") for k in checks):
         syntax.update(mixin_cases)
+    if any(k.startswith("fx_") for k in checks):
+        from check_effects import EVIDENCE as effect_cases
+        syntax.update(effect_cases)
     probes.update({name: keys[0] for name, keys in syntax.items()})
     from check_code_addresses import PROGRAMS as address_programs, NATIVE
     for name, program in address_programs.items():
