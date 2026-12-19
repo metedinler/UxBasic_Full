@@ -15462,3 +15462,18 @@ durum düzeltildikten sonra [altı motor testi](../docs/analiz/R2_220_DECORATOR.
 [Örnekler](../tests/r2_decorator/README.md) özel bir çalışma zamanı
 işlevini sınamıyor. Bu sonuç yalnızca sınıf etiketleri için geçerli.
 Test derlemesinde henüz tamamlanmamış WHILE LET çalışması da var.
+
+### KAPSAM-221 — WHILE LET ve OPTION OF I32
+
+R2 satır 462 için [örnekler](../tests/r2_while_let/README.md)
+kaynağı tur başına bir kez değerlendiriyor. Some(0) ve NONE ayrılıyor.
+Bağlanan ad gövdeye özel. Eşleşme bitince ELSE çalışıyor, BREAK
+kullanıldığında çalışmıyor. OPTION kopyası ve yordam aktarımı yük
+türünü koruyor. Yanlış tür, ham değeri yazdırma ve aritmetik reddediliyor.
+
+[Sonuçlar](../docs/analiz/R2_221_WHILE_LET.tsv) altı motorda 60 yürütme,
+96 beklenen ret, 60 AST ve 50 MIR denetimi. Eksik ve başarısız kanıt
+için 24 rapor denemesi de geçti. Aynı derlemede v5 uyumluluğu ve
+iki doğrudan AST dışa aktarımı doğrulandı. Derleme KAPSAM-222 için
+metin parametresi düzeltmesini de içeriyor. RESULT, ELSE LET ve
+diğer yük türleri bu ölçümün dışında.

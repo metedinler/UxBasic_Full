@@ -1,0 +1,164 @@
+' D30-20. OPTION OF I32 fits in the existing 8-byte carrier. A zeroed
+' carrier is NONE. Some has tag 1 at byte 0 and an aligned I32 at byte 4.
+' A constructor or pattern must have a known payload type before lowering.
+Private Function SemOptionI32Ref(ByRef ps As ParseState, ByVal tr As Integer) As Integer
+    If tr < 0 OrElse UCase(ps.ast.nodes(tr).value) <> "OPTION" Then Return 0
+    Dim payload As Integer = ps.ast.nodes(tr).firstChild
+    If payload < 0 OrElse ps.ast.nodes(payload).kindId <> UXB_AST_KIND_TYPE_REF Then Return 0
+    Return UCase(ps.ast.nodes(payload).value) = "I32" AndAlso ps.ast.nodes(payload).nextSibling < 0
+End Function
+
+Private Function SemOptionSourceRef(ByRef ps As ParseState, ByVal expr As Integer) As Integer
+    If expr < 0 Then Return -1
+    Dim decl As Integer, raw As String
+    decl = SemFhExprDecl(ps, expr, raw)
+    If decl >= 0 Then
+        If SemVcDimBounds(ps, decl) >= 0 Then Return -1
+        Return SemFhDeclTypeRef(ps, decl)
+    End If
+    If ps.ast.nodes(expr).kindId <> UXB_AST_KIND_CALL_EXPR Then Return -1
+    Dim fn As Integer = SemTnFindRoutine(ps, ps.ast.nodes(expr).value)
+    If fn < 0 Then Return -1
+    Return UXBAstFirstChildById(ps.ast, fn, UXB_AST_KIND_RETURN_TYPE)
+End Function
+
+Private Function SemOptionTargetRef(ByRef ps As ParseState, ByVal expr As Integer) As Integer
+    Dim owner As Integer = ps.ast.nodes(expr).parent
+    If owner < 0 Then Return -1
+    Select Case ps.ast.nodes(owner).kindId
+    Case UXB_AST_KIND_INIT_EXPR
+        Return SemFhDeclTypeRef(ps, ps.ast.nodes(owner).parent)
+    Case UXB_AST_KIND_RETURN_STMT
+        Dim fn As Integer = SemStaticRoutineOwner(ps, expr)
+        If fn >= 0 Then Return UXBAstFirstChildById(ps.ast, fn, UXB_AST_KIND_RETURN_TYPE)
+    Case UXB_AST_KIND_ASSIGN_STMT
+        If ps.ast.nodes(owner).right = expr Then Return SemOptionSourceRef(ps, ps.ast.nodes(owner).left)
+    End Select
+    Return -1
+End Function
+
+Private Function SemOptionSameRef(ByRef ps As ParseState, ByVal a As Integer, ByVal b As Integer) As Integer
+    If a < 0 OrElse b < 0 Then Return 0
+    If UCase(ps.ast.nodes(a).value) <> UCase(ps.ast.nodes(b).value) Then Return 0
+    Dim ca As Integer = ps.ast.nodes(a).firstChild
+    Dim cb As Integer = ps.ast.nodes(b).firstChild
+    Do While ca >= 0 AndAlso cb >= 0
+        If SemOptionSameRef(ps, ca, cb) = 0 Then Return 0
+        ca = ps.ast.nodes(ca).nextSibling
+        cb = ps.ast.nodes(cb).nextSibling
+    Loop
+    Return ca = cb
+End Function
+
+' Check the public sum type before its constructor becomes integer arithmetic.
+' The type checker otherwise discards generic arguments, and PRINT can skip
+' normal expression inference. Only the compiler-generated read sees the bits.
+Private Function SemCheckOptionI32Use(ByRef ps As ParseState, ByVal expr As Integer, ByRef errText As String) As Integer
+    If ps.ast.nodes(expr).role = "WHILE_LET_BITS" Then Return 1
+    Dim owner As Integer = ps.ast.nodes(expr).parent
+    If owner < 0 Then Return 1
+    Dim tr As Integer = SemOptionSourceRef(ps, expr)
+    If tr < 0 OrElse UCase(ps.ast.nodes(tr).value) <> "OPTION" Then Return 1
+    Dim target As Integer = -1
+    Select Case ps.ast.nodes(owner).kindId
+    Case UXB_AST_KIND_BINARY
+        If ps.ast.nodes(owner).op = "=" OrElse ps.ast.nodes(owner).op = "<>" Then
+            Dim other As Integer = ps.ast.nodes(owner).left
+            If other = expr Then other = ps.ast.nodes(owner).right
+            If other >= 0 AndAlso ps.ast.nodes(other).kindId = UXB_AST_KIND_IDENTIFIER AndAlso UCase(ps.ast.nodes(other).value) = "NONE" Then Return 1
+            target = SemOptionSourceRef(ps, other)
+            If SemOptionI32Ref(ps, tr) AndAlso SemOptionI32Ref(ps, target) Then Return 1
+        End If
+    Case UXB_AST_KIND_ASSIGN_STMT
+        If ps.ast.nodes(owner).op = "=" Then
+            If ps.ast.nodes(owner).left = expr Then Return 1
+            target = SemOptionTargetRef(ps, expr)
+        End If
+    Case UXB_AST_KIND_RETURN_STMT, UXB_AST_KIND_INIT_EXPR
+        If ps.ast.nodes(owner).role = "WHILE_LET_SOURCE" Then Return 1
+        target = SemOptionTargetRef(ps, expr)
+    Case UXB_AST_KIND_CALL_EXPR, UXB_AST_KIND_CALL_STMT
+        Dim callee As String = UCase(ps.ast.nodes(owner).value)
+        Select Case callee
+        Case "ISNONE", "ISANY", "ISTYPE", "IS.T"
+            If SemTnFindRoutine(ps, callee) < 0 Then Return 1
+        End Select
+        Dim fn As Integer = SemTnFindRoutine(ps, callee)
+        If fn >= 0 Then
+            Dim param As Integer = ps.ast.nodes(fn).firstChild
+            Dim arg As Integer = ps.ast.nodes(owner).firstChild
+            Do While param >= 0 AndAlso arg >= 0
+                If ps.ast.nodes(param).kindId = UXB_AST_KIND_PARAM_DECL Then
+                    If arg = expr Then target = SemFhDeclTypeRef(ps, param): Exit Do
+                    arg = ps.ast.nodes(arg).nextSibling
+                End If
+                param = ps.ast.nodes(param).nextSibling
+            Loop
+        End If
+    End Select
+    If target >= 0 AndAlso UCase(ps.ast.nodes(target).value) = "OPTION" Then
+        If SemOptionSameRef(ps, target, tr) Then Return 1
+        errText = "UXB_OPTION_PAYLOAD: incompatible OPTION payloads"
+        Return 0
+    End If
+    errText = "UXB_OPTION_USE: match Some or test for NONE first"
+    Return 0
+End Function
+
+Private Function SemNormalizeOptionI32(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim lastOriginal As Integer = ps.ast.count-1
+    Dim hasOption As Integer = 0
+    For i As Integer = 0 To lastOriginal
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_TYPE_REF AndAlso ps.ast.nodes(i).kindId <> UXB_AST_KIND_RETURN_TYPE Then Continue For
+        If UCase(ps.ast.nodes(i).value) = "OPTION" Then hasOption = 1: Exit For
+    Next
+    If hasOption Then
+        For i As Integer = 0 To lastOriginal
+            Select Case ps.ast.nodes(i).kindId
+            Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER, UXB_AST_KIND_FIELD_EXPR, UXB_AST_KIND_CALL_EXPR
+                If SemCheckOptionI32Use(ps, i, errText) = 0 Then Return 0
+            End Select
+        Next
+    End If
+    For i As Integer = 0 To lastOriginal
+        If ps.ast.nodes(i).role = "WHILE_LET_SOURCE" Then
+            If SemOptionI32Ref(ps, SemOptionSourceRef(ps, ps.ast.nodes(i).left)) = 0 Then
+                errText = "UXB_WHILE_LET_SOURCE: Some requires OPTION OF I32"
+                Return 0
+            End If
+        End If
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR OrElse UCase(ps.ast.nodes(i).value) <> "SOME" Then Continue For
+        If ps.ast.nodes(i).left >= 0 OrElse SemTnFindRoutine(ps, "SOME") >= 0 OrElse SemFhFindVarDecl(ps, i) >= 0 Then Continue For
+        If SemOptionI32Ref(ps, SemOptionTargetRef(ps, i)) = 0 Then
+            errText = "UXB_SOME_CONTEXT: expected OPTION OF I32 destination"
+            Return 0
+        End If
+        Dim arg As Integer = ps.ast.nodes(i).firstChild
+        If arg < 0 OrElse ps.ast.nodes(arg).nextSibling >= 0 Then
+            errText = "UXB_SOME_ARITY: expected one payload"
+            Return 0
+        End If
+        Dim numType As String
+        If SemTnPlainClass(ps, arg, numType) <> "INT" OrElse numType <> "I32" Then
+            errText = "UXB_SOME_PAYLOAD: expected I32"
+            Return 0
+        End If
+        Dim widen As Integer = SemStaticNode(ps, i, "CALL_EXPR", "i64")
+        Dim shifted As Integer = SemStaticNode(ps, i, "BINARY", "", "SHL")
+        ps.ast.nodes(i).firstChild = -1
+        ASTAddChild ps.ast, widen, arg
+        ASTSetLeft ps.ast, shifted, widen
+        ASTSetRight ps.ast, shifted, SemStaticNode(ps, i, "NUMBER", "32")
+        With ps.ast.nodes(i)
+            .kind = "BINARY"
+            .op = "+"
+            .value = ""
+            .symbolName = ""
+            .role = "OPTION_SOME_I32"
+            .typeName = TYPE_OPTION
+        End With
+        ASTSetLeft ps.ast, i, shifted
+        ASTSetRight ps.ast, i, SemStaticNode(ps, i, "NUMBER", "1")
+    Next
+    Return 1
+End Function

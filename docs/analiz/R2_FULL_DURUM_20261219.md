@@ -140,3 +140,18 @@ Sınıf etiketleriyle birlikte 71 maddenin 48'inde bağımsız örnek var.
 23 maddeye henüz örnek bağlanmadı. Üstteki tek derleme matrisi bu
 ayrı ölçümü içermiyor. İlk ölçümde işaretli sayı reddi görüldü.
 Düzeltme sonrası örnek ve tanılar aynı derleyici ile yeniden çalıştırıldı.
+
+### KAPSAM-220 yeniden ölçümü
+
+Dizi alanı düzeltmesini içeren, işaretli etiket düzeltmesinden önceki
+Win64 derlemesinde ana grup yeniden 5346/5346 geçti. Dosya içerikleri,
+DLL ve Canvas sınamaları da geçti. İlk klavye koşusu çıktıları doğru
+üretse de alt süreçlerin kapanması zaman aşımına uğradı. Ayrı tekrarda
+altı çıktı da doğruydu ve süreçler kapandı. 490 satırın TSV çıktısı
+KAPSAM-218 ile bayt düzeyinde aynı kaldı.
+
+### KAPSAM-221
+
+[WHILE LET](R2_221_WHILE_LET.tsv) için 60 yürütme ve 96 ret geçti.
+OPTION OF I32 örneğiyle eski 71 maddeden 49'u ayrı ölçümlerde
+kanıtlandı. Bu sayıya henüz eşleşmeyen 22 satır dahil değil.

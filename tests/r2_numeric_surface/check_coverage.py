@@ -87,6 +87,9 @@ def check(run):
     decorator = run / "decorator/six_engines/results.json"
     if decorator.exists():
         positives.extend(json.loads(decorator.read_text(encoding="utf8"))["cases"])
+    while_let = run / "while_let/six_engines/results.json"
+    if while_let.exists():
+        positives.extend(json.loads(while_let.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

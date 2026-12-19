@@ -22,6 +22,7 @@ python tests/r2_numeric_surface/check_derive.py bin/uxb.exe build/r2-run/derive
 python tests/r2_numeric_surface/check_invariant.py bin/uxb.exe build/r2-run/invariant
 python tests/r2_numeric_surface/check_base.py bin/uxb.exe build/r2-run/base
 python tests/r2_numeric_surface/check_decorator.py bin/uxb.exe build/r2-run/decorator
+python tests/r2_numeric_surface/check_while_let.py bin/uxb.exe build/r2-run/while_let
 python tests/r2_numeric_surface/check_code_addresses.py bin/uxb.exe build/r2-run/addresses
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run

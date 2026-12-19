@@ -131,6 +131,11 @@ def read_checks(directory):
         from check_decorator import checks as decorator_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
         data["checks"].extend(decorator_checks(decorator.resolve(), main))
+    while_let = directory / "while_let"
+    if while_let.exists():
+        from check_while_let import checks as while_let_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(while_let_checks(while_let.resolve(), main))
     stringx = directory / "stringx"
     if stringx.exists():
         from check_stringx import checks as stringx_checks
@@ -221,6 +226,9 @@ def write_coverage(directory):
     if any(k.startswith("deco_") for k in checks):
         from check_decorator import EVIDENCE as decorator_cases
         syntax.update(decorator_cases)
+    if any(k.startswith("let_") for k in checks):
+        from check_while_let import EVIDENCE as while_let_cases
+        syntax.update(while_let_cases)
     probes.update({name: keys[0] for name, keys in syntax.items()})
     from check_code_addresses import PROGRAMS as address_programs, NATIVE
     for name, program in address_programs.items():

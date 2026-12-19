@@ -1,0 +1,97 @@
+' D-079. Capture once at the start of each iteration. Only a pattern
+' miss enters the exhaustion branch. A BREAK in the body bypasses it.
+Private Function WhileLetLocal(ByRef ps As ParseState, ByVal stem As String, ByVal serial As Integer) As String
+    Dim candidate As String = "_UXB_LET_" & stem & "_" & LTrim(Str(serial))
+    For t As Integer = 0 To ps.lx.tokens.count-1
+        If UCase(ps.lx.tokens.items(t).lexeme) = candidate Then
+            candidate &= "_"
+            t = -1
+        End If
+    Next
+    Return LCase(candidate)
+End Function
+
+Private Sub WhileLetDecl(ByRef ps As ParseState, ByRef tk As Token, ByVal owner As Integer, ByVal localName As String, ByVal valueType As String, ByVal expr As Integer)
+    Dim stmt As Integer = MakeNodeFromToken(ps, "DIM_STMT", "", "", tk)
+    Dim slot As Integer = MakeNodeFromToken(ps, "DIM_DECL", localName, "", tk)
+    Dim tr As Integer = MakeNodeFromToken(ps, "TYPE_REF", valueType, "", tk)
+    Dim init As Integer = MakeNodeFromToken(ps, "INIT_EXPR", "", "", tk)
+    If valueType = "OPTION" Then
+        ASTAddRoleChild ps.ast, tr, MakeNodeFromToken(ps, "TYPE_REF", "I32", "", tk), "OPTION_VALUE_TYPE"
+        ps.ast.nodes(init).role = "WHILE_LET_SOURCE"
+    Else
+        ps.ast.nodes(slot).role = "WHILE_LET_PAYLOAD"
+    End If
+    ASTSetLeft ps.ast, init, expr
+    ASTAddChild ps.ast, slot, tr
+    ASTAddChild ps.ast, slot, init
+    ASTAddChild ps.ast, stmt, slot
+    ASTAddChild ps.ast, owner, stmt
+End Sub
+
+Private Function ParseWhileLet(ByRef ps As ParseState, ByRef tk As Token) As Integer
+    AdvanceTok ps
+    If Len(ps.valueLoopTarget) > 0 Then ps.lastError = "WHILE LET requires a statement loop": Return -1
+    If UCase(CurToken(ps).lexeme) <> "SOME" Then ps.lastError = "UXB_WHILE_LET_PATTERN: expected Some(name)": Return -1
+    AdvanceTok ps
+    If MatchOp(ps, "(") = 0 Then ps.lastError = "UXB_WHILE_LET_PATTERN: expected (": Return -1
+    Dim binding As Token = CurToken(ps)
+    If binding.tokKind <> TOK_IDENT OrElse ParserTokenIsReservedName(binding) Then ps.lastError = "UXB_WHILE_LET_BINDING: expected identifier": Return -1
+    AdvanceTok ps
+    If MatchOp(ps, ")") = 0 OrElse MatchOp(ps, "=") = 0 Then ps.lastError = "UXB_WHILE_LET_PATTERN: expected ) =": Return -1
+    Dim inputExpr As Integer = ParseExpression(ps)
+    If inputExpr < 0 Then Return -1
+    Dim loopNode As Integer = MakeNodeFromToken(ps, "DO_STMT", "", "WHILE_WEND", tk)
+    ps.ast.nodes(loopNode).role = "WHILE_LET_SOME"
+    ASTAddChild ps.ast, loopNode, MakeSyntheticNumber(ps, "1")
+    Dim carrier As String = WhileLetLocal(ps, "SOURCE", loopNode)
+    Dim payload As String = WhileLetLocal(ps, "VALUE", loopNode)
+    WhileLetDecl ps, tk, loopNode, carrier, "OPTION", inputExpr
+    Dim miss As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+    Dim captured As Integer = MakeNodeFromToken(ps, "IDENT", carrier, "", tk)
+    Dim absent As Integer = MatchBinaryNode(ps, tk, "=", captured, MakeNodeFromToken(ps, "IDENT", "none", "", tk))
+    ASTAddChild ps.ast, miss, absent
+    ASTAddChild ps.ast, loopNode, miss
+
+    ' Only this compiler-generated read can see the tagged word as an I64.
+    Dim bits As Integer = MakeNodeFromToken(ps, "IDENT", carrier, "", tk)
+    ps.ast.nodes(bits).role = "WHILE_LET_BITS"
+    ps.ast.nodes(bits).typeName = "TYPE_I64"
+    Dim upper As Integer = MatchBinaryNode(ps, tk, "SHR", bits, MakeSyntheticNumber(ps, "32"))
+    Dim unpack As Integer = MakeNodeFromToken(ps, "CALL_EXPR", "i32", "", tk)
+    ASTAddChild ps.ast, unpack, upper
+    WhileLetDecl ps, binding, loopNode, payload, "I32", unpack
+    Dim bodyStart As Integer = ps.ast.count
+    SkipSeparators ps
+    Do While CurToken(ps).tokKind <> TOK_EOF AndAlso IsKw(ps, "WEND") = 0 AndAlso IsKw(ps, "ELSE") = 0
+        Dim stmt As Integer = ParseSimpleStatement(ps)
+        If stmt < 0 Then Return -1
+        ASTAddChild ps.ast, loopNode, stmt
+        SkipSeparators ps
+    Loop
+    ' Rename only references in the matched body. The source and ELSE
+    ' keep their original lexical bindings, as do following statements.
+    For posIdx As Integer = bodyStart To ps.ast.count-1
+        If UCase(ps.ast.nodes(posIdx).value) <> UCase(binding.lexeme) Then Continue For
+        Select Case ps.ast.nodes(posIdx).kindId
+        Case UXB_AST_KIND_DIM_DECL, UXB_AST_KIND_CONST_DECL
+            ps.lastError = "UXB_WHILE_LET_BINDING: duplicate binding"
+            Return -1
+        Case UXB_AST_KIND_IDENTIFIER
+            ps.ast.nodes(posIdx).value = payload
+            ps.ast.nodes(posIdx).symbolName = UCase(payload)
+        End Select
+    Next
+    If MatchKeyword(ps, "ELSE") Then
+        SkipSeparators ps
+        Do While CurToken(ps).tokKind <> TOK_EOF AndAlso IsKw(ps, "WEND") = 0
+            Dim tail As Integer = ParseSimpleStatement(ps)
+            If tail < 0 Then Return -1
+            ASTAddChild ps.ast, miss, tail
+            SkipSeparators ps
+        Loop
+    End If
+    If MatchKeyword(ps, "WEND") = 0 Then ps.lastError = "missing WEND": Return -1
+    ASTAddChild ps.ast, miss, MakeNodeFromToken(ps, "EXIT_STMT", "BREAK", "", tk)
+    Return loopNode
+End Function
