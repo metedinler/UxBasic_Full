@@ -15074,3 +15074,24 @@ doğrulandı. [Örnekler](../tests/r2_mixins/README.md) ve [beş satırlık
 KAPSAM-199'daki derlemeyle karıştırılmadı. S-594 ve S-595 açık.
 Gerçek çoklu taban, elmas, SUPER ve BASE yolları, aşırı yükleme ve
 yeniden adlandırılan üyelerin şablon içindeki çağrıları doğrulanmadı.
+
+#### KAPSAM-202 — 19 Aralık R2 v5 denetimi, koleksiyonlar ve döndürme
+
+Açık SET hedefinde boş süslü parantez artık bildirimde ve atamada SET
+oluşturur. Aynı STRING veya NUMBER sabitinin yinelenmesi derlemede
+UXB_LITERAL_DUPLICATE_KEY verir. Dinamik anahtarlarda yeni sözlüğün
+eleman sayısı hedefe atanmadan önce denetlenir. Bu denetim normal
+DICTSET güncellemelerini değiştirmez. Anahtarların ve değerlerin bir kez
+sırasıyla çalışması, yinelenen anahtar veya ikinci değerde THROW olunca
+eski hedefin korunması doğrulandı. Geçici belleğin sayacı, sabit ifade
+katlama ve tüm anahtar türleri henüz ölçülmedi.
+
+.> işareti ROL ve <. işareti ROR düğümüne iner. Bitişik 32<.5 ifadesi
+32 ROR 5 anlamındadır. ROL= ve ROR= bu dalda zaten lexer tarafından
+tanınıyordu. Doğrudan JS grafem denemesi birleşik aksan, bayrak ve ZWJ
+örneklerinin her birine 1 verdi.
+
+[Altı motor v5 denetimi](../tests/r2_numeric_surface/check_v5.py) 54/54
+yürütme ve 24/24 tanı verdi. pH ve temp, U64 üst sınırı ve 6103 hatası,
+EVEN ve AWAY seçenekleri de bu grupta. Önceki on koleksiyon örneği
+60/60 ve karışım grubu 96/96 geçti.
