@@ -15174,3 +15174,27 @@ SHA256 3dc5abbb58f25487bd982ca238997061bab30e30331dba77ea1b00334cdc786b.
 Bu kayıt yordamlar üzerinden sınanan dizi yollarını kapatır. Üye yordamlar,
 kaçan yerel REF ve genel S-030 yaşam sözleşmesi ayrıca sınanmalı.
 R2 tablosunda yeni eşleme yapılmadı.
+
+### KAPSAM-172 / E-012 / E-018 • Adlandırılmış yerel dizinin REF ömrü
+
+**Sınanan kaçış ve kopya yolları giderildi.** Önceki denetim yalnızca
+kayıt alanlarına bakıyordu. Altı motor yerel dizi kopyasını genel
+değişkene taşıyan programı kabul etti. Ömür denetimi artık doğrudan
+dizileri, BYREF hedefine yazmayı ve RETURN yolunu tür dönüşümünden önce
+inceliyor. Eski 24/60 tanı sonucundan sonra iki örnek daha eklendi.
+tests/r2_ref_lifetime/check_negative.py 72/72 anlamsal ret, sahip ve
+kaynak satırı doğrulandı. Çalışma zamanı sayısına dahil edilmedi.
+
+İlk olumlu koşu 23/30. MIR başlatıcı zincirinde dış kapsamı dışlıyordu.
+MIR-x64 aynı blokta okumadan sonra gelen atamayı seçebiliyordu. Artık
+başlatıcıdaki kapsam ile o andaki komut konumu kullanılıyor. Altı motorda
+36/36 olumlu, tests/r2_array_owner ve check_refs.py 84/84 gerçek çalıştırma.
+Win64 0.2.7 SHA256 0d5382af961101345cdef3e3ca26143782b8bc5080d2c836604dfa59f763f6d0.
+Zombi tabanı 536 kaldı. Son üç grupta süreç sayacı 610 → 667 → 610.
+İlk hatalar dahil life-0d5382af.zip SHA256 ba074c036b8690973e9f36877d06f3216447b28f6ec900db223db29c8514d12f.
+
+**Açık**. Ayrı denemede METHOD ReadItem(items AS I32[]) imzası altı
+hedefte ayrıştırma sırasında reddedildi. ParseClassMemberParamDeclarator
+yordam parametrelerindeki [] ekini tüketmiyor. Dolaylı çağrılar, GOTO,
+bloklar arası koşullu sahip seçimi, eşzamanlı erişim ve ortak sayısal
+REF sözleşmesi ayrıca doğrulanmalı. KAPSAM-174 ertelendi ve açık kaldı.
