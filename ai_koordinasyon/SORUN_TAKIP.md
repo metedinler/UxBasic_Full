@@ -15175,3 +15175,20 @@ python tests/r2_win64_providers/report.py --live RUN PROVIDERS docs/analiz/R2_FU
 3 x64 örneği ve 15 DLL satırı toplam 460 satır eder. 30 satır
 eşleşmedi. Bu tablo sonraki KAPSAM-204–207 derlemelerinin tam regresyon
 raporu olarak kullanılmamalıdır. AST uyumluluk sonuçları ayrı sütundadır.
+
+### KAPSAM-207 — R2-85 BROWSER ve R2-91 CANVAS
+
+Win64 derleyici SHA-256
+`81fefbbc7ab7d743dbba4c3be6bf4b0fdaba848cb370c0c5c7062735a194af9a`.
+[Canvas sınaması](../tests/r2_canvas/README.md) mevcut
+`tests/browser/03_canvas_rect.bas` dosyasını JS ve WASM olarak çalıştırdı.
+Chromium 156.0.8078.79 üzerinde iki programda da 800×600 boyutu, iç/dış
+pikseller ve metin bölgesi doğrulandı. DOM bulunmayan iki Node çalıştırması
+reddedildi. Dört yerel profil UXB_BROWSER_REQUIRED döndürdü. Aynı adlı
+kullanıcı yordamı 6/6, dört hatalı kaynak 24/24 geçti. Raporun bellekte
+değiştirilen 11 kopyası reddedildi.
+
+Bu iki satır aynı kaynak üzerinde farklı ölçümleri paylaşır. BROWSER
+derlenmiş programın DOM sağlayıcısına bağlanmasını, CANVAS çizilen
+pikselleri sınar. Fiziksel GPU, yerel pencere sağlayıcısı, tüm tarayıcı
+sürümleri ve tüm çizim komutlarının eşliği kapsam dışındadır.

@@ -23,7 +23,7 @@ def rows(path):
         return list(csv.DictReader(stream, delimiter="\t"))
 
 
-def write(delta, run, dest, *, live=False):
+def write(delta, run, dest, *, live=False, canvas=None):
     module = load(delta / "six_engines/results.json")
     native = load(run / "native/results.json")
     for field, key in (("compilerExecutable", "sha256"), ("nativeRuntime", "dllSha256"),
@@ -83,6 +83,11 @@ def write(delta, run, dest, *, live=False):
             raise ValueError("Unexpected coverage inputs")
     if current.keys() & set(LIBRARIES.values()) != {"MATH"}:
         raise ValueError("Unexpected provider overlap")
+    if canvas is not None:
+        from check_canvas import check as check_canvas
+        if not live or {"BROWSER", "CANVAS"} & current.keys():
+            raise ValueError("Canvas requires an independent live measurement")
+        check_canvas(canvas.resolve(), module)
     programs = {name: stem for stem, name in LIBRARIES.items()}
     with dest.open("w", encoding="utf8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
@@ -102,6 +107,9 @@ def write(delta, run, dest, *, live=False):
                 evidence = "WIN64_PROVIDER_RUN" if live else "KAPSAM-197"
                 stem = programs[name]
                 values = ["DLL_REQUIRED" if e in ("JS", "WASM") else "DLL_PASS" for e in COMMANDS]
+            if canvas is not None and name in ("BROWSER", "CANVAS"):
+                evidence, stem = "CHROMIUM_RUN", "03_canvas_rect"
+                values = ["BROWSER_PASS" if e in ("JS", "WASM") else "BROWSER_REQUIRED" for e in COMMANDS]
             if not live and (name in current or name in programs):
                 if base["AST"] != "UNMAPPED" or row["R2"] != base["R2"]:
                     raise ValueError(f"Unexpected baseline for {name}")
@@ -112,8 +120,9 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true", help="Only fresh evidence, no historical baseline")
+    parser.add_argument("--canvas", type=Path, help="Live check_canvas.py output from this compiler")
     parser.add_argument("suite", type=Path)
     parser.add_argument("providers", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    write(args.suite.resolve(), args.providers.resolve(), args.output.resolve(), live=args.live)
+    write(args.suite.resolve(), args.providers.resolve(), args.output.resolve(), live=args.live, canvas=args.canvas)
