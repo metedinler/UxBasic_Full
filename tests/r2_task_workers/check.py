@@ -29,6 +29,13 @@ elif sys.argv[3:] in (["--node-cancellation"], ["--cancellation"]):
     if sys.argv[3] == "--node-cancellation":
         engines = ["JS", "WASM"]
     expected = {"running": [("SPIN", [1])]}
+elif sys.argv[3:] == ["--group-errors"]:
+    fixtures = suite / "group_errors"
+    extra = ["--runtime-errors", fixtures / "errors.json"]
+    expected = {
+        "ordered": [("EARLY", [1]), ("LATE", [2])],
+        "overflow": [("BROKEN", [i]) for i in range(1, 12)],
+    }
 elif sys.argv[3:] == ["--errors"]:
     fixtures = suite.parent / "task_model"
     extra = ["--runtime-errors", suite / "runtime_errors.json"]
@@ -69,7 +76,7 @@ elif sys.argv[3:] == ["--shell"]:
         "thread_text_reuse": [("ECHOTEXT", [""]), ("ECHOTEXT", ["İzmir🙂"])],
     }
 elif sys.argv[3:]:
-    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --errors | --mixed | --shell]")
+    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --group-errors | --errors | --mixed | --shell]")
 env = os.environ.copy()
 if sys.argv[3:] == ["--shell"]:
     # Only the trusted subprocesses in this explicit mode may invoke the OS.
@@ -84,7 +91,7 @@ subprocess.run([sys.executable, suite.parent / "support/run_six_engine_parity.py
 report = json.loads((output / "results.json").read_text(encoding="utf-8"))
 if report["passed"] != len(engines) * len(expected) or report["failed"]:
     raise ValueError("Incomplete worker matrix")
-if sys.argv[3:] == ["--errors"]:
+if sys.argv[3:] in (["--errors"], ["--group-errors"]):
     for case in report["cases"]:
         stem = Path(case["source"]).stem
         if stem == "task_error_errortext":
@@ -95,6 +102,21 @@ if sys.argv[3:] == ["--errors"]:
         else:
             printed = case["stages"][-1]["stdout"]
         lines = printed.splitlines()
+        if sys.argv[3:] == ["--group-errors"]:
+            message = case["actual"]
+            if not lines or lines[0] != "before" or lines.count("before") != 1 or "after" in lines:
+                raise ValueError(f"Unexpected JOIN output in {stem}/{engine}: {printed}")
+            if stem == "ordered":
+                valid = (message.count("failed-late") == message.count("failed-early") == 1
+                         and message.count("Suppressed: ") == 1
+                         and message.index("failed-late") < message.index("Suppressed: ") < message.index("failed-early")
+                         and "SuppressedOmittedCount" not in message)
+            else:
+                valid = (message.count("failed-member") == 9 and message.count("Suppressed: ") == 8
+                         and message.count("SuppressedOmittedCount: 2") == 1)
+            if not valid or "okunmamis gorev hatasi" in message:
+                raise ValueError(f"Incorrect JOIN diagnostics in {stem}/{engine}: {message}")
+            continue
         if not lines or lines[0] != "once" or lines.count("once") != 1 or "sonra" in lines:
             raise ValueError(f"Unexpected program output in {stem}/{engine}: {printed}")
         message = case["actual"].lower()

@@ -14996,3 +14996,41 @@ Gözetici 11 süreç topladı. Süreç sayacı 609 → 682 → 609, zombi 536.
 Önceki başarısızlıklar dahil errors-e2ad780f.zip SHA256
 cf1fa604507c11414052c79538eeddf06670e0572feeaef674cbd67694a030e0.
 Çoklu hatalarda birincil ve bastırılmış hata ayrımı açık. R2 değişmedi.
+
+### S-030 / D30-23 • TASKGROUP.JOIN içinde ek hataların kaybı
+
+e2ad780f ile ordered örneğinde 0/6. İlk oluşturulan Early, gruba
+Late sonrasında eklendi. Late iki kez eklendi. Altı motor da Late
+hatasını bildirdi ve Early hatasını kaybetti. AST, MIR ve Win64 ilk
+hatalı üyede çıkıyordu. Web tüm üyeleri bekliyor, sadece ilk hata
+nesnesini tutuyordu.
+
+TASKGROUP.JOIN artık ADD sırasındaki ilk hatayı koruyor. Aynı
+tutamaç tekrar eklendiğinde tek rapor üretiliyor. D30-23 sabit bir
+kapasite vermediği için bu ölümcül JOIN tanısında sekiz ek hata
+saklanıyor. Kalan ayrı görevlerin sayısı SuppressedOmittedCount
+olarak bildiriliyor. overflow örneğinde 11 ayrı görev aynı hatayı
+üretiyor. Aynı metni taşıyan ayrı görevler birleştirilmiyor.
+
+8ebb6381 ile beklenen metni arayan denetim 12/12 geçti. Ayrıntılı
+sayımda WASM iki örnekte de ek hataları ikinci kez gösterdi. Bu
+koşu başarısızdır. Node hata nesnesinin listelenebilir alanlarını da
+yazdığı için suppressed dizisi nesne üzerinde erişilebilir tutuldu
+ve otomatik alan dökümünden çıkarıldı.
+
+Bu iki örnekte hata kaybı ve çift raporlama giderildi. Win64 0.2.7
+SHA256 7707f8e0804065f4c6df612b50bcddd8c125258d74ac244836e577665dd71874.
+UXB_TASK_WORKERS=2 ile tests/r2_task_workers/check.py --group-errors
+12/12. Sıra, tekrar sayısı, atlanan hata sayısı, sıfır dışı çıkış,
+JOIN öncesi çıktı, JOIN sonrası durma ve JS/WASM işçi girdileri ile
+kimlikleri doğrulandı. --errors 24/24, --mixed 30/30, --shell 30/30,
+temel 30/30, --wide 12/12, --many 12/12, --task-model 18/18,
+--node-cancellation 2/2. check_negative.py 66/66, sağlayıcısız ret
+4/4. Adlandırma ve sayısal IR denetimleri geçti. Süreç sayacı
+610 → 677 → 610, zombi tabanı 536 kaldı. Gözetici 11 süreç topladı.
+Başarısız koşular dahil group-7707f8e0.zip SHA256
+3e0772ac4ae14abd9da970c06828a8d0c8063a2c6e7f62cd161e6b22fba132b1.
+
+Bu sonuç ölümcül grup JOIN tanısını kapsar. Genel ERROR.Cause,
+ERROR.Suppressed dil yüzeyi, bellek tükenmesi altında davranış,
+FINALLY ve yıkıcı hatalarının birleştirilmesi açık. R2 değişmedi.

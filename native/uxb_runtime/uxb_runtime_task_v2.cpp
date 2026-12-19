@@ -96,6 +96,7 @@ struct TaskRunV2 {
     std::string resultText;
     std::string errorText;
     bool errorObserved = false;
+    bool reportedAtFatalJoin = false;
     std::atomic<bool> cancelRequested{false};
     // Only the running lane changes this field. Keep it on the task, rather
     // than on the worker: WAIT may execute another task on the same worker.
@@ -755,14 +756,31 @@ UXB_RT_API int64_t UXB_RT_CDECL __uxb_rt_task_group_join(int64_t group) {
         members = g->members;
     }
     for (int64_t m : members) wait_finished(m);
-    // Ilk hatali/iptal uye (ekleme sirasina gore) cagirana yukselir -- AST/MIR ile ayni.
+    // Fatal JOIN retains ADD order and reports each failed task once.
+    // Keep the bound in sync with UXB_TASK_SUPPRESSED_LIMIT.
+    constexpr std::size_t limit = 8;
     std::lock_guard<std::mutex> lock(g_mutex);
+    TaskRunV2* failures[1 + limit];
+    std::size_t count = 0;
     for (int64_t m : members) {
         TaskRunV2* t = task_at_locked(m);
-        if (t && (t->state == TS_ERROR || t->state == TS_CANCELLED)) {
-            t->errorObserved = true;
-            runtime_fatal(failure_message_locked(t));
+        if (t && !t->reportedAtFatalJoin && (t->state == TS_ERROR || t->state == TS_CANCELLED)) {
+            t->errorObserved = t->reportedAtFatalJoin = true;
+            if (count <= limit) failures[count] = t;
+            ++count;
         }
+    }
+    if (count) {
+        uxb::console_flush_current_thread();
+        for (std::size_t i = 0; i < count && i <= limit; ++i) {
+            const auto* t = failures[i];
+            std::fprintf(stderr, "%s%s (%s): %s\n", i ? "Suppressed: " : "",
+                t->state == TS_CANCELLED ? "gorev iptal edildi" : "gorev hatasi",
+                t->name.c_str(), t->state == TS_CANCELLED ? "CANCELLED" : t->errorText.c_str());
+        }
+        if (count > limit + 1) std::fprintf(stderr, "SuppressedOmittedCount: %zu\n", count - limit - 1);
+        std::fflush(stderr);
+        std::exit(1);
     }
     return 0;
 }
