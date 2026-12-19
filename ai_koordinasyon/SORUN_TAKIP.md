@@ -14926,3 +14926,22 @@ tests/r2_numeric_surface/check_code_addresses.py ile 24/24 doğrulandı.
 İki x64 üreticisinde aynı ve farklı yordamların adres kimliği ile etiket
 adresi 4/4, iki yorumlayıcı ve iki web hedefindeki yetenek tanısı 8/8,
 geçersiz argüman 12/12. NATIVE_REQUIRED çalıştırma başarısı sayılmıyor.
+
+#### KAPSAM-192 — Win64 INLINE ve ortak retler
+
+AST yorumlayıcısı INLINE bloğunu sessizce atlıyordu. MIR yorumlayıcısı
+bağlanmamış hizmet bildiriyordu. İkisi de artık yerel x64 gereksinimini
+bildiriyor. AST-x64 NASM yardımcı yordamı üretiyor. MIR-x64 için edf51608
+içindeki etiket düzeltmesi alındı. Yordamı çağıranın ortasında tanımlamak
+NASM yerel etiket kapsamını değiştiriyordu. Her iki üreticide gövde ayrı.
+
+CODEPTR, LPTR ve INLINE toplam 36/36. INLINE için iki x64 makine kodu
+çıktısı 42 verdi. Çağrı ve gövde üretilen dosyada kontrol edildi. İki
+yorumlayıcı ve iki web hedefi yerel gereksinimi bildirdi. END INLINE
+eksikliği altı yolda reddedildi. Sınama Win64 NASM SUB biçimini kapsar.
+
+[17 satırlık ölçüm](../docs/analiz/R2_192.tsv) aynı Win64 derlemesinden.
+11 satır altı motorda örnek, üç satır araç rolü, üç satır x64 ve diğer
+hedeflerin yetenek ayrımını gösterir. 54 satır bu ölçümün dışında.
+Aynı adayda REF 36/36 ve 72/72, kuşak denetimleri 66/66, SHELL ve EXECS
+120/120, sağlayıcısız 10/10, DECLARE 42/42 ve web sınırı 6/6 geçti.

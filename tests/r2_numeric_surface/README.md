@@ -557,3 +557,16 @@ adres kimliği veya etiket adresi anlamına gelir. NATIVE_REQUIRED, gerçek
 kod adresi sağlayamayan hedefin bunu bildirdiğini ve hatalı argümanı
 ayrıca reddettiğini gösterir. Yorumlayıcıda x64 gereksinimi, web hedefinde
 üretim sırasında ilgili yüzeyin adı ve hedefe özgü tanı aranır.
+
+### KAPSAM-192 ve 71 satırın ölçülen bölümü
+
+`python tests/r2_numeric_surface/check_full_delta.py DERLEYICI YENI_DIZIN`
+komutu yalnız güvenilen depo örnekleriyle çalıştırılmalıdır. SHELL için
+Node sağlayıcısını test alt sürecine yükler ve yerel x64 testlerini yürütür.
+Wine sarmalayıcısı kullanılırsa UXB_COMPILER_EXE ve UXB_NATIVE_RUNTIME_DIR
+gerçek Win64 derleyicisini ve çalışma zamanı dizinini göstermelidir.
+Sonuç dizinindeki delta.tsv yalnız denetlenen satırları içerir.
+
+INLINE için iki x64 çıktısında çağrı, yordam gövdesi ve programın çıktısı
+denetlenir. Yorumlayıcılar ve web hedefleri gerçek bir yerel köprü olmadan
+bloğu çalıştırmaz. Eksik END INLINE tüm hedeflerde ayrıştırma hatasıdır.

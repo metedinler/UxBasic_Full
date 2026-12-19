@@ -72,6 +72,8 @@ def check(run):
     addresses = run / "addresses/six_engines/results.json"
     if addresses.exists():
         positives.extend(json.loads(addresses.read_text(encoding="utf-8"))["cases"])
+        inline = run / "addresses/inline/results.json"
+        positives.extend(json.loads(inline.read_text(encoding="utf-8"))["cases"])
     shell = run / "shell/six_engines/results.json"
     if shell.exists():
         positives.extend(json.loads(shell.read_text(encoding="utf-8"))["cases"])
