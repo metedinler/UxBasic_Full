@@ -121,3 +121,10 @@ için 66, önceki sözleşmeler için 102 kontrol geçti. Bu iki satırla
 birlikte 71 maddeden 47’sinde en az bir örnek doğrulandı. 24 madde
 halen eşleşmedi. Bu ölçümler yukarıdaki 490 satırlık koşudan sonraki
 derlemeye aittir. Tam dil ve profil kapsamı açık.
+
+### KAPSAM-218
+
+[DERIVE ve tutamaç regresyonları](R2_218_DERIVE.tsv) altı motorda
+90 yürütme ve 192 ret ile geçti. Düz TYPE için TOSTRING eklendi.
+DERIVE zaten örnekle eşleştiğinden bu ilerleme 490 satırın sayısını
+değiştirmedi. Ayrı S-227 koşusunda dizi alanı sorunları görüldü.

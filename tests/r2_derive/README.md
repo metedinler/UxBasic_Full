@@ -25,9 +25,23 @@ karşılaştırmaz.
 
 İlk uygulama düz tamsayı, F32, F64, BOOLEAN ve STRING alanları olan TYPE
 kayıtlarını kapsar. Dizi, iç içe kayıt ve işaretçi alanlarında türetme
-reddedilir. CLASS üyeleri, HASH, TOSTRING, JSON ve özel üye önceliği
+reddedilir. CLASS üyeleri, HASH, JSON ve özel üye önceliği
 açıktır. Genel bir CLONE işlevi eklenmedi.
 
 ```sh
 python tests/r2_numeric_surface/check_derive.py COMPILER RUN/derive
+```
+
+## Alanları metne dönüştürme
+
+`TYPE Point DERIVE TOSTRING` yazıldığında `p.ToString()` ifadesi
+[örnekteki](fmt_point.uxb) değerlerle `POINT(X=-7, Y=2.5, LABEL=sample)`
+döndürür. Tür ve alan adları büyük harflidir. Alanların sırası bildirim
+sırasıdır. Sayılar ve BOOLEAN, STR biçimini kullanır. Metin değerleri
+tırnak veya kaçış eklenmeden yazılır. Virgül içeren bir değeri geri
+okumak için bu gösterim kullanılmamalıdır.
+
+```sh
+python tests/r2_numeric_surface/check_format.py COMPILER RUN/format
+python tests/r2_record_return/check_six.py COMPILER RUN/record
 ```

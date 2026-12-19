@@ -15408,3 +15408,17 @@ metin üretimini içeriyor. Win64 SHA-256
 [Örnekler](../tests/r2_handle_types/README.md) boş değerle sınırlı.
 Canlı işlev, DLL, JS nesnesi ve externref edinimi, geri çağrı ve
 serbest bırakma açık. Bu dört madde 490 satırda çalıştı sayılmadı.
+
+### KAPSAM-218 — TYPE DERIVE TOSTRING ve kayıt başlatma
+
+Düz TYPE alanlarından bildirim sırasıyla metin üreten ToString eklendi.
+DIM ile aynı türden bir kayıt dönüşü alınırken eski çağrı ikinci kez
+işlenmiyor. Uyumsuz hedef türü reddediliyor. [Örnekler](../tests/r2_derive/README.md)
+ve [Win64 altı motor ölçümü](../docs/analiz/R2_218_DERIVE.tsv)
+TOSTRING 54/54, EQ ve CLONE 96/96, tutamaçlar 132/132.
+TOSTRING için 24 AST ve 20 MIR raporu da denetlendi.
+
+[Geniş S-227 koşusu](../tests/r2_record_return/check_six.py) 68/84
+yürütmede geçti. AST-x64 ve WASM sabit dizi alanları ile altı motorda
+iç içe kayıt dizilerinin tek ve iki boyutlu dönüşleri açık.
+Bu koşunun ret aşamasına geçilmedi. HASH, JSON ve CLASS türetimi açık.

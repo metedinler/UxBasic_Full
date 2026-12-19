@@ -1,8 +1,16 @@
-' G-008/G-023. Emit a typed BYVAL function before S-229 expands its two
-' record parameters. No new runtime ABI or bytewise record comparison.
-Private Function SemDeriveMethod(ByRef ps As ParseState, ByVal rec As Integer, ByVal isClone As Integer, ByRef generated As String, ByRef errText As String) As Integer
+' G-008/G-023. Bound fields, in declaration order. Formatting only
+' accepts scalar fields and never follows pointers or owner references.
+Private Function SemDeriveConcat(ByRef ps As ParseState, ByVal anchor As Integer, ByVal lhs As Integer, ByVal rhs As Integer) As Integer
+    If lhs < 0 Then Return rhs
+    Dim n As Integer = SemStaticNode(ps, anchor, "BINARY", "", "+")
+    ASTSetLeft ps.ast, n, lhs
+    ASTSetRight ps.ast, n, rhs
+    Return n
+End Function
+
+Private Function SemDeriveMethod(ByRef ps As ParseState, ByVal rec As Integer, ByVal behavior As String, ByRef generated As String, ByRef errText As String) As Integer
     Dim recName As String = UCase(ps.ast.nodes(rec).value)
-    Dim behavior As String = IIf(isClone, "CLONE", "EQ")
+    Dim isClone As Integer = (behavior = "CLONE")
     Dim stem As String = "_uxb_derive_" & LCase(behavior) & "_" & LTrim(Str(rec)) & "_"
     For suffix As Integer = 0 To ps.ast.count
         generated = stem & LTrim(Str(suffix))
@@ -15,13 +23,14 @@ Private Function SemDeriveMethod(ByRef ps As ParseState, ByVal rec As Integer, B
     Dim fn As Integer = SemStaticNode(ps, rec, "FUNCTION_STMT", generated)
     ps.ast.nodes(fn).role = "DERIVE_" & behavior
     Dim operands(0 To 1) As String
-    For k As Integer = 0 To IIf(isClone, 0, 1)
+    For k As Integer = 0 To IIf(behavior = "EQ", 1, 0)
         operands(k) = generated & IIf(k = 0, "_a", "_b")
         Dim param As Integer = SemStaticNode(ps, rec, "PARAM_DECL", operands(k))
         ASTAddChild ps.ast, param, SemStaticNode(ps, rec, "TYPE_REF", recName)
         ASTAddChild ps.ast, fn, param
     Next
-    ASTAddChild ps.ast, fn, SemStaticNode(ps, rec, "RETURN_TYPE", IIf(isClone, recName, "BOOLEAN"))
+    Dim resultType As String = IIf(isClone, recName, IIf(behavior = "TOSTRING", "STRING", "BOOLEAN"))
+    ASTAddChild ps.ast, fn, SemStaticNode(ps, rec, "RETURN_TYPE", resultType)
     Dim resultExpr As Integer = -1
     Dim fieldIdx As Integer = ps.ast.nodes(rec).firstChild
     Do While fieldIdx >= 0
@@ -37,7 +46,18 @@ Private Function SemDeriveMethod(ByRef ps As ParseState, ByVal rec As Integer, B
                 errText = "UXB_DERIVE_FIELD: " & behavior & " requires a supported scalar field at " & recName & "." & UCase(memberName)
                 Return 0
             End If
-            If isClone Then
+            If behavior = "TOSTRING" Then
+                Dim heading As String = IIf(resultExpr < 0, recName & "(", ", ") & UCase(memberName) & "="
+                resultExpr = SemDeriveConcat(ps, fieldIdx, resultExpr, SemStaticNode(ps, fieldIdx, "STRING", heading))
+                Dim obj As Integer = SemStaticNode(ps, fieldIdx, "IDENT", operands(0))
+                Dim fieldValue As Integer = SemRpChain(ps, fieldIdx, obj, memberName)
+                If fieldType <> "STRING" Then
+                    Dim convert As Integer = SemStaticNode(ps, fieldIdx, "CALL_EXPR", "str")
+                    ASTAddChild ps.ast, convert, fieldValue
+                    fieldValue = convert
+                End If
+                resultExpr = SemDeriveConcat(ps, fieldIdx, resultExpr, fieldValue)
+            ElseIf isClone Then
                 ' S-227 and S-229 expand this BYVAL return into owned fields.
                 If resultExpr < 0 Then resultExpr = SemStaticNode(ps, rec, "IDENT", operands(0))
             Else
@@ -62,6 +82,7 @@ Private Function SemDeriveMethod(ByRef ps As ParseState, ByVal rec As Integer, B
         errText = "UXB_DERIVE_EMPTY: no fields for " & recName
         Return 0
     End If
+    If behavior = "TOSTRING" Then resultExpr = SemDeriveConcat(ps, rec, resultExpr, SemStaticNode(ps, rec, "STRING", ")"))
     Dim ret As Integer = SemStaticNode(ps, rec, "RETURN_STMT")
     ASTAddChild ps.ast, ret, resultExpr
     ASTAddChild ps.ast, fn, ret
@@ -72,26 +93,29 @@ End Function
 Private Function SemNormalizeDerive(ByRef ps As ParseState, ByRef errText As String) As Integer
     Dim n As Integer = ps.ast.count
     Dim enabled As Integer = 0
-    Const deriveMask As Integer = AST_FLAG_DERIVE_EQ Or AST_FLAG_DERIVE_CLONE
+    Const deriveMask As Integer = AST_FLAG_DERIVE_EQ Or AST_FLAG_DERIVE_CLONE Or AST_FLAG_DERIVE_TOSTRING
     For r As Integer = 0 To n - 1
         If (ps.ast.nodes(r).flags And deriveMask) <> 0 AndAlso ps.ast.nodes(r).kindId = UXB_AST_KIND_TYPE_STMT Then enabled = 1: Exit For
     Next
     If enabled = 0 Then Return 1
     SemVcIndexRefresh
-    Dim generated(0 To n - 1) As String, copies(0 To n - 1) As String
+    Dim generated(0 To n - 1) As String, copies(0 To n - 1) As String, formats(0 To n - 1) As String
     For r As Integer = 0 To n - 1
         If ps.ast.nodes(r).kindId <> UXB_AST_KIND_TYPE_STMT OrElse (ps.ast.nodes(r).flags And deriveMask) = 0 Then Continue For
         If (ps.ast.nodes(r).flags And AST_FLAG_DERIVE_EQ) Then
-            If SemDeriveMethod(ps, r, 0, generated(r), errText) = 0 Then Return 0
+            If SemDeriveMethod(ps, r, "EQ", generated(r), errText) = 0 Then Return 0
+        End If
+        If (ps.ast.nodes(r).flags And AST_FLAG_DERIVE_TOSTRING) Then
+            If SemDeriveMethod(ps, r, "TOSTRING", formats(r), errText) = 0 Then Return 0
         End If
         If (ps.ast.nodes(r).flags And AST_FLAG_DERIVE_CLONE) Then
-            If SemDeriveMethod(ps, r, 1, copies(r), errText) = 0 Then Return 0
+            If SemDeriveMethod(ps, r, "CLONE", copies(r), errText) = 0 Then Return 0
         End If
     Next
     For i As Integer = 0 To n - 1
         Dim a As Integer = ps.ast.nodes(i).left, b As Integer = ps.ast.nodes(i).right
         If a < 0 Then Continue For
-        Dim invert As Integer = 0, isClone As Integer = 0
+        Dim invert As Integer = 0, isClone As Integer = 0, isFormat As Integer = 0
         Select Case ps.ast.nodes(i).kindNormalizedId
         Case UXB_AST_KIND_BINARY
             If ps.ast.nodes(i).op <> "=" AndAlso ps.ast.nodes(i).op <> "<>" Then Continue For
@@ -99,7 +123,8 @@ Private Function SemNormalizeDerive(ByRef ps As ParseState, ByRef errText As Str
         Case UXB_AST_KIND_CALL_EXPR
             Dim member As String = UCase(ps.ast.nodes(i).value)
             isClone = (Right(member, 6) = ".CLONE")
-            If isClone = 0 AndAlso Right(member, 3) <> ".EQ" Then Continue For
+            isFormat = (Right(member, 9) = ".TOSTRING")
+            If isClone = 0 AndAlso isFormat = 0 AndAlso Right(member, 3) <> ".EQ" Then Continue For
             b = ps.ast.nodes(i).firstChild
         Case Else
             Continue For
@@ -109,6 +134,15 @@ Private Function SemNormalizeDerive(ByRef ps As ParseState, ByRef errText As Str
         If recName = "" Then Continue For
         Dim rec As Integer = SemVcFindRecord(ps, recName)
         If rec < 0 OrElse rec >= n Then Continue For
+        If isFormat Then
+            If formats(rec) = "" Then Continue For
+            If b >= 0 Then
+                errText = "UXB_DERIVE_OPERAND: TOSTRING expects no argument"
+                Return 0
+            End If
+            SemTnToCall ps, i, formats(rec), a, -1
+            Continue For
+        End If
         If isClone Then
             If copies(rec) = "" Then Continue For
             If b >= 0 Then

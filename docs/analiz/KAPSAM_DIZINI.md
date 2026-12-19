@@ -223,4 +223,4 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-215 | R2-214, CLASS INVARIANT ve kurucu hataları | [15364](../../ai_koordinasyon/SORUN_TAKIP.md#L15364) |
 | KAPSAM-216 | R2-075, tekli kalıtımda BASE | [15380](../../ai_koordinasyon/SORUN_TAKIP.md#L15380) |
 | KAPSAM-217 | S-154 ve S-386, tutamaç türlerinin korunması | [15391](../../ai_koordinasyon/SORUN_TAKIP.md#L15391) |
-| KAPSAM-218 |  | [15404](../../ai_koordinasyon/SORUN_TAKIP.md#L15404) |
+| KAPSAM-218 | TYPE DERIVE TOSTRING ve kayıt başlatma | [15404](../../ai_koordinasyon/SORUN_TAKIP.md#L15404) · [15412](../../ai_koordinasyon/SORUN_TAKIP.md#L15412) |
