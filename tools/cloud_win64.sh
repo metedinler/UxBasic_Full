@@ -5,6 +5,14 @@ cd "$(dirname "$0")/.."
 source /workspace/scratch/uxbasic/activate
 export FB FBC="$D/fbc-win" UXB_NATIVE_RUNTIME_DIR="$D" UXB_TEST_LINK_RUNTIME=1
 export PATH="$D:$PATH"
+# publish_win64.py takes the same exclusive lock itself. Keep the other
+# operations out of its Wine prefix and binary slot until cleanup finishes.
+case ${1:-} in
+  prepare|numeric|run|test)
+    exec 9>>"$D/.publish.lock"
+    flock -n 9 || { echo "Win64 üretim alanı kullanımda" >&2; exit 75; } ;;
+esac
+export UXB_COMPILER_EXE="$D/uxb.exe"
 case ${1:-} in
   build)
     exec python3 -B tools/publish_win64.py "$D" ;;

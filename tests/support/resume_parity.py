@@ -27,8 +27,28 @@ def atomic(path, data):
     tmp.replace(path)
 
 
+def validate_result(report, source, record, args):
+    data = json.loads(report.read_text())
+    cases = data['cases']
+    expected_exe = {'path': str(args.exe.resolve()),
+                    'sha256': record['tools'][str(args.exe.absolute())]}
+    passed = sum(c['passed'] is True for c in cases)
+    if (data['compilerExecutable'] != expected_exe
+            or data['compilerSha256'] != record['tools'][str(args.compiler.absolute())]
+            or len(cases) != 6 or {c['engine'] for c in cases} !=
+            {'AST', 'MIR', 'AST-x64', 'MIR-x64', 'JS', 'WASM'}
+            or any(c['sourceSha256'] != record['inputs'][source.name]
+                   or c['source'] != str(source) or type(c['passed']) is not bool for c in cases)
+            or data['passed'] != passed or data['failed'] != 6 - passed):
+        raise ValueError('Eksik ya da tutarsız sonuç')
+    return passed != 6
+
+
 def batch(args):
     suite, out = args.suite.resolve(), args.out.resolve()
+    if Path(os.environ.get('UXB_COMPILER_EXE', args.exe)).resolve() != args.exe.resolve():
+        raise ValueError('Çalışan EXE ile --exe uyuşmuyor')
+    env = dict(os.environ, UXB_COMPILER_EXE=str(args.exe.resolve()))
     if out.is_relative_to(suite) or suite.is_relative_to(out):
         raise ValueError('Kaynak ve çıktı ağaçları ayrı olmalı')
     sources = sorted(suite.glob('*.uxb'))
@@ -81,17 +101,12 @@ def batch(args):
                 if source.stem in errors:
                     atomic(target / 'error.json', {source.stem: errors[source.stem]})
                     cmd.extend(['--runtime-errors', str(target / 'error.json')])
-                rc = subprocess.run(cmd).returncode
+                rc = subprocess.run(cmd, env=env).returncode
                 report = target / 'run/results.json'
                 if rc not in (0, 1) or not report.is_file():
                     raise RuntimeError(f'Koşu tamamlanmadı: {source}')
-                data = json.loads(report.read_text())
-                cases = data['cases']
-                if (len(cases) != 6 or {c['engine'] for c in cases} !=
-                        {'AST','MIR','AST-x64','MIR-x64','JS','WASM'} or
-                        any(c['sourceSha256'] != record['inputs'][source.name] for c in cases)
-                        or bool(rc) != any(not c['passed'] for c in cases)):
-                    raise ValueError('Eksik ya da tutarsız sonuç')
+                if validate_result(report, source, record, args) != bool(rc):
+                    raise ValueError('Sonuç ve çıkış kodu uyuşmuyor')
                 atomic(target / 'checkpoint.json', {'failed': bool(rc), 'source': source.name,
                                                      'files': inventory(target / 'run')})
                 marker.unlink()
@@ -99,6 +114,8 @@ def batch(args):
             entry = json.loads((target / 'checkpoint.json').read_text())
             if entry['source'] != source.name or entry['files'] != inventory(target / 'run'):
                 raise ValueError('Kayıtlı test kanıtı değişmiş')
+            if validate_result(target / 'run/results.json', source, record, args) is not entry['failed']:
+                raise ValueError('Kayıtlı başarı durumu sonuçla uyuşmuyor')
             failed += entry['failed']
         print(f"Toplam {len(sources)} program, yeni {new}, başarısız {failed}")
         return int(bool(failed))

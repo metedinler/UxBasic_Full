@@ -14820,3 +14820,26 @@ kanıtı olarak kullanılmadı.
   Kanıt eksiltme ve bozma kontrolleri 120/120 geçti. Son koşuda koruyucu
   11 süreci topladı. Zombi tabanı 536 olarak kaldı.
 - shell-ff411e90.zip SHA256 b654d6d726a0b764052b28fd90782dffb79a54222459520d30a54093ff2171a7.
+
+### Full 139 sonrası • Win64 kanıt bütünlüğü ve kesinti denetimi
+
+- Altı motor raporundaki compilerSha256 bulutta Wine başlatıcısına aitti.
+  EXE değişirken bu alan sabit kalabiliyordu. Gerçek EXE özeti ayrıca
+  kaydediliyor ve rapor birleştirmelerinde çalışma zamanı ile karşılaştırılıyor.
+  Rapor geçici dosyadan tek işlemde taşınıyor. Her devamda altı motor,
+  kaynak, araç özetleri ve başarı toplamları yeniden denetleniyor.
+- Yayın kilidi çalıştırma, test ve hazırlığı da kapsıyor. Derleme sırasında
+  ikinci iş 75 ile durdu. Sinyal ile kesilen derlemede iki süreç toplandı,
+  ff411e90 ile başlayan çalışan EXE değişmedi. Gözetici 4/4 ve kayıt
+  denetimi 3/3 geçti.
+- 2d1a9850 adayında yerel DECLARE 4/6, SQR 6/6. İlk örnekten sonra 75
+  ile durup devam eden koşu hatayı korudu. Sonraki tekrar sıfır yeni test
+  çalıştırdı, bir hatalı program bildirdi ve çıkış kodu 1 döndü.
+
+### F-027 • ASM/NASM yeniden ölçümü
+
+ff411e90 sürümünde .asm, .nasm, .s dosyaları için üç yol biçiminde
+gerçek Win64 bağlama ve işlev çağrısı 9/9, beklenen ret 2/2 geçti.
+IMPORT bildirimi ve bağımsız PRINT içeren iki örnekte dört Windows yolu
+çıktı üretti. JS ve WASM IMPORT_NATIVE nedeniyle dört kez reddetti.
+Bu örnekler içe aktarılan işlevi çağırmıyor. R2 .ASM ve .NASM açık.
