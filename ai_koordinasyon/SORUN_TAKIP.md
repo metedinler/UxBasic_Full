@@ -15137,3 +15137,17 @@ dolgu reddi geçti. İki boyutlu 2×3 veride 0, 1 ve -1 eksenleri,
 geçersiz eksen 2, hatalı şekil, hedefin korunması, boş liste ve aynı
 veriyi paylaşan kaynaklar sınandı. Genel tensör, grafem ve operatör
 bağlama çalışmaları açıktır.
+
+### KAPSAM-206 — Tarayıcı WebGPU sağlayıcısı
+
+[Gerçek Chromium deneyi](../tests/browser/check_webgpu.py) 156.0.8078.79
+sürümünde, yalıtılmış SwiftShader yapılandırmasıyla geçti. Üç elemanlı
+toplam [5,7,9] ve iki çalışma grubuna taşan 65 elemanlı toplam doğrulandı.
+Boş giriş, alt dizi (3,5), eşit olmayan uzunluk, cihaz sınırından büyük
+boyut ve Canvas2D tarafından kullanılan bağlam sınandı. Son hatadan sonra
+önceki aygıt korunuyor. WebGPU doğrulama katmanı hata vermedi.
+Geçici tamponlar finally içinde bırakılır. Alt diziler yalnız kendi bayt
+aralıklarını kopyalar. Anahtar tarayıcının test örneğine özeldir.
+
+Bu sağlayıcı testi R2-459 için kısmi kanıttır. BASIC dilinden bağlama,
+altı motor ve fiziksel GPU doğrulaması açık kalır.

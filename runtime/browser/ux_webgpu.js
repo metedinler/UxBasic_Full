@@ -14,27 +14,48 @@ ux.webgpu = {
 
   async init(canvas = null, options = {}) {
     assertWebGPU();
-    this.canvas = canvas || ux.canvas || document.getElementById("ux-canvas") || document.createElement("canvas");
-    if (!this.canvas.parentNode) document.body.appendChild(this.canvas);
-    this.adapter = await navigator.gpu.requestAdapter({powerPreference: options.powerPreference || "high-performance"});
-    if (!this.adapter) throw new Error("WebGPU adapter bulunamadı");
-    this.device = await this.adapter.requestDevice({requiredFeatures: options.requiredFeatures || []});
-    this.context = this.canvas.getContext("webgpu");
-    this.format = navigator.gpu.getPreferredCanvasFormat();
-    this.context.configure({device: this.device, format: this.format, alphaMode: "premultiplied"});
-    this.ready = true;
+    const target = canvas || (!ux.ctx && (ux.canvas || document.getElementById("ux-canvas"))) ||
+      document.createElement("canvas");
+    const context = target.getContext("webgpu");
+    if (!context) throw new Error("UXB_WEBGPU_CONTEXT_UNAVAILABLE");
+    const adapter = await navigator.gpu.requestAdapter({powerPreference: options.powerPreference || "high-performance"});
+    if (!adapter) throw new Error("WebGPU adapter bulunamadı");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const device = await adapter.requestDevice({requiredFeatures: options.requiredFeatures || []});
+    try {
+      context.configure({device, format, alphaMode: "premultiplied"});
+      if (!target.parentNode) document.body.appendChild(target);
+    } catch (error) {
+      device.destroy();
+      throw error;
+    }
+    this.device?.destroy();
+    Object.assign(this, {adapter, device, context, format, canvas: target, ready: true});
+    device.lost.then(() => { if (this.device === device) this.ready = false; });
     return this;
   },
 
-  async ensure() { if (!this.ready) await this.init(); return this; },
+  async ensure() {
+    if (!this.ready) {
+      this.pending ??= this.init().finally(() => { this.pending = null; });
+      await this.pending;
+    }
+    return this;
+  },
 
   createBuffer(data, usage) {
     const arr = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
-    const buffer = this.device.createBuffer({size: (arr.byteLength + 3) & ~3, usage, mappedAtCreation: true});
-    const dst = new Uint8Array(buffer.getMappedRange());
-    dst.set(new Uint8Array(arr.buffer || arr));
-    buffer.unmap();
-    return buffer;
+    const size = Math.ceil(arr.byteLength / 4) * 4;
+    const buffer = this.device.createBuffer({size, usage, mappedAtCreation: true});
+    try {
+      const dst = new Uint8Array(buffer.getMappedRange());
+      dst.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+      buffer.unmap();
+      return buffer;
+    } catch (error) {
+      buffer.destroy();
+      throw error;
+    }
   },
 
   async clear(r = 0, g = 0, b = 0, a = 1) {
@@ -47,36 +68,49 @@ ux.webgpu = {
   },
 
   async computeVectorAdd(a, b) {
-    await this.ensure();
     if (a.length !== b.length) throw new Error("computeVectorAdd length mismatch");
     const n = a.length;
-    const A = new Float32Array(a), B = new Float32Array(b), OUT = new Float32Array(n);
+    if (n === 0) return [];
+    await this.ensure();
+    const {limits} = this.device;
+    const bytes = n * Float32Array.BYTES_PER_ELEMENT;
+    if (!Number.isSafeInteger(n) || n < 0 || bytes > limits.maxStorageBufferBindingSize ||
+        bytes > limits.maxBufferSize || Math.ceil(n / 64) > limits.maxComputeWorkgroupsPerDimension) {
+      throw new RangeError("UXB_WEBGPU_VECTOR_SIZE");
+    }
     const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-    const bufA = this.createBuffer(A, usage), bufB = this.createBuffer(B, usage);
-    const bufOut = this.device.createBuffer({size: OUT.byteLength, usage});
-    const read = this.device.createBuffer({size: OUT.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
-    const shader = this.device.createShaderModule({code: `
-      @group(0) @binding(0) var<storage, read> a: array<f32>;
-      @group(0) @binding(1) var<storage, read> b: array<f32>;
-      @group(0) @binding(2) var<storage, read_write> out: array<f32>;
-      @compute @workgroup_size(64)
-      fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-        let i = gid.x;
-        if (i < ${n}u) { out[i] = a[i] + b[i]; }
-      }`});
-    const pipeline = this.device.createComputePipeline({layout: "auto", compute: {module: shader, entryPoint: "main"}});
-    const bind = this.device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
-      {binding: 0, resource: {buffer: bufA}}, {binding: 1, resource: {buffer: bufB}}, {binding: 2, resource: {buffer: bufOut}}
-    ]});
-    const encoder = this.device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end();
-    encoder.copyBufferToBuffer(bufOut, 0, read, 0, OUT.byteLength);
-    this.device.queue.submit([encoder.finish()]);
-    await read.mapAsync(GPUMapMode.READ);
-    const result = new Float32Array(read.getMappedRange().slice(0));
-    read.unmap();
-    return Array.from(result);
+    let bufA, bufB, bufOut, read;
+    try {
+      bufA = this.createBuffer(new Float32Array(a), usage);
+      bufB = this.createBuffer(new Float32Array(b), usage);
+      bufOut = this.device.createBuffer({size: bytes, usage});
+      read = this.device.createBuffer({size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+      const shader = this.device.createShaderModule({code: `
+        @group(0) @binding(0) var<storage, read> a: array<f32>;
+        @group(0) @binding(1) var<storage, read> b: array<f32>;
+        @group(0) @binding(2) var<storage, read_write> out: array<f32>;
+        @compute @workgroup_size(64)
+        fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+          let i = gid.x;
+          if (i < ${n}u) { out[i] = a[i] + b[i]; }
+        }`});
+      const pipeline = this.device.createComputePipeline({layout: "auto", compute: {module: shader, entryPoint: "main"}});
+      const bind = this.device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
+        {binding: 0, resource: {buffer: bufA}}, {binding: 1, resource: {buffer: bufB}}, {binding: 2, resource: {buffer: bufOut}}
+      ]});
+      const encoder = this.device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end();
+      encoder.copyBufferToBuffer(bufOut, 0, read, 0, bytes);
+      this.device.queue.submit([encoder.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      return Array.from(new Float32Array(read.getMappedRange()));
+    } finally {
+      read?.destroy();
+      bufOut?.destroy();
+      bufB?.destroy();
+      bufA?.destroy();
+    }
   },
 
   async drawRects(rects) {
