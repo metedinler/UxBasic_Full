@@ -1112,7 +1112,7 @@ End Sub
 ' array must not be passed for a scalar parameter. Before this only the AST interpreter
 ' checked the first at run time; MIR reported "array index not available", and passing
 ' an F64 array for I32[] or an array for a scalar parameter silently produced 0.
-Private Function SemValidateArrayArguments(ByRef ps As ParseState, ByRef errText As String) As Integer
+Private Function SemValidateArrayArguments(ByRef ps As ParseState, ByRef errText As String, arrayFormal() As Integer) As Integer
     Dim i As Integer
     For i = 0 To ps.ast.count - 1
         Dim k As Integer
@@ -1179,6 +1179,8 @@ Private Function SemValidateArrayArguments(ByRef ps As ParseState, ByRef errText
                     errText = "semantic: " & calleeName & " argument " & LTrim(Str(argPos)) & ": " & argName & " is not an array (parameter " & Trim(ps.ast.nodes(paramNode).value) & " is " & paramType & ")"
                     Return 0
                 End If
+                ' A T[] callee can REDIM the owner even via another parameter.
+                arrayFormal(argNode) = paramNode + 1
                 If UXBStep3TypeCanonical(argElemType) <> wantElem Then
                     errText = "semantic: " & calleeName & " argument " & LTrim(Str(argPos)) & ": array " & argName & " has element type " & argElemType & ", parameter " & Trim(ps.ast.nodes(paramNode).value) & " needs " & Left(paramType, Len(paramType) - 2)
                     Return 0
@@ -1996,6 +1998,37 @@ Private Function SemNormalizeIffCalls(ByRef ps As ParseState, ByRef errText As S
 End Function
 
 #include once "semantic_static_locals.fbs"
+' Propagate REDIM back to actual declarations through T[] forwarding.
+' Wait for the Step 3 symbol table so same-named locals remain independent.
+Private Sub SemMarkResizedArguments(ByRef ps As ParseState, arrayFormal() As Integer)
+    For decl As Integer = 0 To ps.ast.count - 1
+        If ps.ast.nodes(decl).kindId <> UXB_AST_KIND_REDIM_DECL Then Continue For
+        Dim owner As Integer = SemStaticRoutineOwner(ps, decl)
+        If owner < 0 Then Continue For
+        Dim formal As Integer = ps.ast.nodes(owner).firstChild
+        Do While formal >= 0
+            If ps.ast.nodes(formal).kindId = UXB_AST_KIND_PARAM_DECL AndAlso UCase(ps.ast.nodes(formal).value) = UCase(ps.ast.nodes(decl).value) Then
+                ps.ast.nodes(formal).flags Or= AST_FLAG_ARRAY_MAY_RESIZE
+                Exit Do
+            End If
+            formal = ps.ast.nodes(formal).nextSibling
+        Loop
+    Next
+    Dim changed As Integer
+    Do
+        changed = 0
+        For actual As Integer = 0 To UBound(arrayFormal)
+            If arrayFormal(actual) = 0 Then Continue For
+            If (ps.ast.nodes(arrayFormal(actual) - 1).flags And AST_FLAG_ARRAY_MAY_RESIZE) = 0 Then Continue For
+            Dim actualDecl As Integer = UXBStep3FindVisibleDeclAt(ps, ps.ast.nodes(actual).value, actual)
+            If actualDecl < 0 Then Continue For
+            If (ps.ast.nodes(actualDecl).flags And AST_FLAG_ARRAY_MAY_RESIZE) <> 0 Then Continue For
+            ps.ast.nodes(actualDecl).flags Or= AST_FLAG_ARRAY_MAY_RESIZE
+            changed = 1
+        Next
+    Loop While changed
+End Sub
+
 #include once "semantic_string_size.fbs"
 #include once "semantic_virtual_offset.fbs"
 #include once "semantic_mid_assignment.fbs"
@@ -2158,7 +2191,9 @@ Function SemanticAnalyze(ByRef ps As ParseState, ByRef errText As String, ByRef 
     If SemValidateTypeRefs(ps, errText) = 0 Then Return 0
     If SemValidateClassMixinDecoratorContracts(ps, errText) = 0 Then Return 0
     If SemValidateCallNodes(ps, errText) = 0 Then Return 0
-    If SemValidateArrayArguments(ps, errText) = 0 Then Return 0
+    Dim arrayFormal(Any) As Integer
+    ReDim arrayFormal(ps.ast.count)
+    If SemValidateArrayArguments(ps, errText, arrayFormal()) = 0 Then Return 0
     If SemValidateArrayBoundsCalls(ps, errText) = 0 Then Return 0
     If SemValidateEachSources(ps, errText) = 0 Then Return 0
     If SemValidateSpawnCalls(ps, errText) = 0 Then Return 0
@@ -2204,6 +2239,7 @@ Function SemanticAnalyze(ByRef ps As ParseState, ByRef errText As String, ByRef 
         Return 0
     End If
 
+    SemMarkResizedArguments ps, arrayFormal()
     If SemScalePointerOffsets(ps, errText) = 0 Then Return 0
     ' Keep STRPTR type checking and pointer arithmetic, then share SADD storage.
     For i As Integer = 0 To ps.ast.count - 1

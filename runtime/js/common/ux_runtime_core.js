@@ -777,6 +777,16 @@ function uxbGraphemeCount(value) {
     }
     return { lo, hi: lo + array.length - 1 };
   };
+  // A T[] borrows the live owner. All REFs of one generation share
+  // a view, so resizing through a formal invalidates only those views.
+  const arrayViews = new WeakMap();
+  const retireView = (array, reason) => {
+    const state = arrayViews.get(array);
+    if (state) {
+      state.stale = reason;
+      arrayViews.delete(array);
+    }
+  };
   const arrayIndex = (array, index) => {
     if (array && array.__uxbRefStale) return fail("UXB_REF_STALE", "invalid or expired REF generation: " + array.__uxbRefStale);
     const bounds = arrayBounds(array);
@@ -828,9 +838,7 @@ function uxbGraphemeCount(value) {
         const first = Math.max(lo, oldLo), last = Math.min(lo + n - 1, oldHi);
         for (let i = first; i <= last; i++) next[i-lo] = array[i-oldLo];
       }
-    // REF aliases keep the old array generation alive; REDIM returns a replacement.
-    if ((array.__uxbRefCount|0) > 0) { array.__uxbRefStale = 'stale REF after REDIM'; next.__uxbLower = lo; return next; }
-    // Preserve descriptor identity for forwarded array parameters.
+      retireView(array, 'stale REF after REDIM');
       array.length = n;
       for (let i = 0; i < n; i++) array[i] = next[i];
       array.__uxbLower = lo;
@@ -893,14 +901,31 @@ function uxbGraphemeCount(value) {
     },
     refAlias(array) {
       if (!Array.isArray(array)) return fail("UXB_REF_TARGET_MISSING", "REF requires an array");
-      array.__uxbRefCount = (array.__uxbRefCount|0) + 1; return array;
+      let state = arrayViews.get(array);
+      if (!state) {
+        state = { stale: null };
+        state.view = new Proxy(array, {
+          get(target, key) {
+            if (key === '__uxbRefStale') return state.stale;
+            if (state.stale) return fail("UXB_REF_STALE", "invalid or expired REF generation: " + state.stale);
+            return target[key];
+          },
+          set(target, key, value) {
+            if (state.stale) return fail("UXB_REF_STALE", "invalid or expired REF generation: " + state.stale);
+            target[key] = value;
+            return true;
+          }
+        });
+        arrayViews.set(array, state);
+      }
+      return state.view;
     },
     // S-765 (2026-12-12): ERASE(a) is an UNALLOCATED DIM: the variable gets a fresh empty array. The old
     // array object may still be held by a REF alias or a forwarded array parameter; emptying it makes every
     // later access through such a holder fail with "array index out of bounds" (as on the other engines)
     // instead of reading/writing storage the program has released.
     arrayRelease(array) {
-      if (Array.isArray(array)) { if (array.__uxbRefCount) array.__uxbRefStale = 'array index out of bounds after ERASE'; array.length = 0; }
+      if (Array.isArray(array)) { retireView(array, 'array index out of bounds after ERASE'); array.length = 0; }
       return 0;
     },
     // S-101: LBOUND/UBOUND of an array whose bounds exist only at run time (REDIM'd array,

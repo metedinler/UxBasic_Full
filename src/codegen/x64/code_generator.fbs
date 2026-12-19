@@ -3844,6 +3844,7 @@ Private Sub EmitFunctionEpilog(ByRef cg As X64CodegenContext, ByVal sourcePS As 
                         X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx)) & ", 0"
                         X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx) + 8) & ", 0"
                         X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx) + 16) & ", -1"
+                        X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx) + 24) & ", 0"
                         Continue For
                     End If
                     Dim initOwnerType As String
@@ -6259,7 +6260,7 @@ Private Function X64EmitClassRoutineNode(ByRef ps As ParseState, ByVal nodeIdx A
     Return GenerateRoutine(ps, nodeIdx, cg, errText, isFunction, routineName)
 End Function
 
-' S-529: DIM / REDIM [PRESERVE] of a dynamic scalar array (see x64_codegen_dynamic_class_arrays.fbs). DIM creates the three-qword
+' S-529: DIM / REDIM [PRESERVE] of a dynamic scalar array (see x64_codegen_dynamic_class_arrays.fbs). DIM creates the four-qword
 ' descriptor (global, or a frame slot of the routine that declares it) and allocates the first block; REDIM works on the
 ' descriptor that already exists and resizes it (PRESERVE keeps the overlapping elements).
 Private Function X64EmitSdaDeclaration(ByRef ps As ParseState, ByVal stmtNode As Integer, ByVal declNode As Integer, ByRef declName As String, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
@@ -6277,11 +6278,11 @@ Private Function X64EmitSdaDeclaration(ByRef ps As ParseState, ByVal stmtNode As
     End If
     If isRedim = 0 Or exists = 0 Then
         If cg.currentRoutineLabel = "" Then
-            X64EnsureGlobalSymbol(cg, declName, 3, 8)
+            X64EnsureGlobalSymbol(cg, declName, X64_SDA_WORDS, 8)
         Else
-            localOffset = X64EnsureLocalSlot(cg, declName, 3, 8)
+            localOffset = X64EnsureLocalSlot(cg, declName, X64_SDA_WORDS, 8)
             Dim sdaMapErr As String
-            If VarMappingAddLocalChecked(cg.localVars, cg.currentRoutineLabel, declName, localOffset, 3, sdaMapErr) = 0 Then
+            If VarMappingAddLocalChecked(cg.localVars, cg.currentRoutineLabel, declName, localOffset, X64_SDA_WORDS, sdaMapErr) = 0 Then
                 errText = sdaMapErr
                 Return 0
             End If
@@ -6308,6 +6309,7 @@ Private Function X64EmitSdaDeclaration(ByRef ps As ParseState, ByVal stmtNode As
         X64EmitText cg, "    xor edx, edx"
         X64EmitText cg, "    mov r8, -1"
         If X64DropRetiredFields(ps, cg, declName, 0, errText) = 0 Then Return 0
+        X64EmitText cg, "    inc qword [rcx + 24]"
         Dim resetFlags As ULongInt = 13835058055282163712ULL Or CULngInt(X64SdaStride(ps, declName))
         X64EmitText cg, "    mov r9, " & LTrim(Str(resetFlags))
         X64EmitCall0 cg, "__uxb_rt_array_resize"
@@ -7303,7 +7305,7 @@ Private Function X64EmitArrayEachRuntimeLoop(ByRef ps As ParseState, ByRef info 
     strideBytes = info.elementBytes
     If strideBytes <= 0 Then strideBytes = 8
 
-    ' Dynamic/REDIM arrays use a three-qword descriptor (data, lower, upper).
+    ' Dynamic arrays expose a descriptor prefix (data, lower, upper).
     ' FOR captures the descriptor through the runtime. DO reloads its data.
     Dim dynamicBounds As Integer = IIf(info.dynamicBounds <> 0, 1, 0)
     Dim dynamicLowerName As String = ""
@@ -9201,6 +9203,7 @@ Private Function X64EmitArrayArgBaseToRax(ByRef ps As ParseState, ByVal argNode 
     X64EmitText cg, "    mov qword [rsp + " & X64ToStr(descScratchOffset + 8) & "], r10"
     X64EmitText cg, "    mov r10, " & LTrim(Str(arrInfo.upperBound))
     X64EmitText cg, "    mov qword [rsp + " & X64ToStr(descScratchOffset + 16) & "], r10"
+    X64EmitText cg, "    mov qword [rsp + " & X64ToStr(descScratchOffset + 24) & "], 0"
     X64EmitText cg, "    lea rax, [rsp + " & X64ToStr(descScratchOffset) & "]"
     Return 1
 End Function
@@ -9313,7 +9316,7 @@ Private Function X64EmitRoutineCallRaw(ByRef ps As ParseState, ByVal nodeIdx As 
             If X64TryGetRoutineParamType(cg, calleeName, ai + methodPrependReceiver, atype) <> 0 Then
                 If Right(X64Upper(Trim(atype)), 2) = "[]" Then
                     arrayDescOffset(ai) = savedRspOffset + 8 + arrayDescBytes
-                    arrayDescBytes += 24
+                    arrayDescBytes += X64_SDA_WORDS * 8
                 End If
             End If
         Next ai
@@ -9824,17 +9827,34 @@ Private Function X64EmitCallNode(ByRef ps As ParseState, ByVal nodeIdx As Intege
             Dim sourceName As String = Trim(ps.ast.nodes(fieldArg).value)
             Dim info As UXBArrayMemoryInfo, infoError As String
             Dim sourceDecl As Integer = UXBStep3FindVisibleDeclAt(ps, sourceName, fieldArg)
-            If UXBArrayMemoryInfoForDecl(ps, sourceDecl, info, infoError) AndAlso info.found AndAlso info.dynamicBounds = 0 AndAlso X64SdaKind(ps, sourceName) = 0 Then
+            If UXBArrayMemoryInfoForDecl(ps, sourceDecl, info, infoError) AndAlso info.found Then
                 Select Case UCase(Trim(info.elementType))
                 Case "I8", "U8", "BYTE", "I16", "U16", "I32", "U32", "I64", "U64"
-                    ' Persist the view for the enclosing invocation, including copies.
-                    Dim viewSlot As Integer = X64EnsureLocalSlot(cg, X64NextLabel(cg, "ref_view"), 3, 8)
-                    If X64EmitAddrOfVar(cg, sourceName, errText) = 0 Then Return 0
-                    X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot) & ", rax"
-                    X64EmitText cg, "    mov r10, " & LTrim(Str(info.lowerBound))
-                    X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + 8) & ", r10"
-                    X64EmitText cg, "    mov r10, " & LTrim(Str(info.upperBound))
-                    X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + 16) & ", r10"
+                    ' S-113: a REF snapshots the current generation, unlike a
+                    ' T[] parameter which borrows the live descriptor itself.
+                    Dim viewSlot As Integer = X64EnsureLocalSlot(cg, X64NextLabel(cg, "ref_view"), 5, 8)
+                    If X64SdaKind(ps, sourceName) <> 0 Then
+                        If X64SdaDescriptorToReg(cg, sourceName, "rcx") = 0 Then
+                            errText = "AST-x64: missing REF array descriptor " & sourceName
+                            Return 0
+                        End If
+                        For wordIdx As Integer = 0 To 2
+                            X64EmitText cg, "    mov r10, [rcx + " & X64ToStr(wordIdx * 8) & "]"
+                            X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + wordIdx * 8) & ", r10"
+                        Next
+                        X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + 24) & ", rcx"
+                        X64EmitText cg, "    mov r10, [rcx + 24]"
+                        X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + 32) & ", r10"
+                    Else
+                        If info.dynamicBounds Then errText = "AST-x64: REF array bounds unavailable": Return 0
+                        If X64EmitAddrOfVar(cg, sourceName, errText) = 0 Then Return 0
+                        X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot) & ", rax"
+                        X64EmitText cg, "    mov r10, " & LTrim(Str(info.lowerBound))
+                        X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + 8) & ", r10"
+                        X64EmitText cg, "    mov r10, " & LTrim(Str(info.upperBound))
+                        X64EmitText cg, "    mov " & X64FormatRbpRef(viewSlot + 16) & ", r10"
+                        X64EmitText cg, "    mov qword " & X64FormatRbpRef(viewSlot + 24) & ", 0"
+                    End If
                     X64EmitText cg, "    lea rax, " & X64FormatRbpRef(viewSlot)
                     Return 1
                 End Select

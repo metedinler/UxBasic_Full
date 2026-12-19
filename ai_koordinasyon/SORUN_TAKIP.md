@@ -15139,8 +15139,38 @@ order-8a91d1f2.zip SHA256 b73b0169690d6b0ad0540d119de62200540f4c5981b5ba2a917367
 
 ### S-035 / S-113 / S-617 • Parametreyle büyütülen nesne dizisi
 
-**AÇIK**. tests/oop_redim/parameter_resize.uxb 5/6. MIR yorumlayıcısı
+**GİDERİLDİ VE DOĞRULANDI**. İlk ölçümde tests/oop_redim/parameter_resize.uxb 5/6. MIR yorumlayıcısı
 Grow dönüşünde 8 yazdıktan sonra _UXB_DCA_BIND_45_A için “invalid or
 expired REF generation” ile çıkış 13 veriyor. Beklenen satırlar 8, 47,
 8, 96. REDIM eski nesli geçersiz kılıyor. Çağıranın sahip olduğu dizi
 ile eski nesilde kalması gereken REF ayrımı sınanmalı.
+
+**Düzeltme ve doğrulama (S-035, S-068, S-101, S-113, S-617).**
+MIR yorumlayıcısı T[] parametresine dizi tutamacının kopyasını veriyordu.
+REDIM eski nesli geçersiz kılınca çağıranın tutamacı eski kaldı. Artık
+MIRFunction.paramArrayOwner dizisi T[] ile REF TO T ayrımını saklıyor.
+Kanonik MIR köprüsü ilkini çağıranın hücresine bağlıyor. AST de kopya
+sınırlar yerine aynı hücreyi kullanıyor. REDIM etkisi yordam çağrılarından
+geriye taşınıyor. Böylece güncel sınırlar sabit sayılmıyor. AST-x64
+yerel ve genel dinamik dizilerinde dördüncü sözcük nesil sayacı.
+JS ve WASM dizi sahibini korurken eski REF görünümünü geçersiz kılıyor.
+
+Win64 0.2.7 SHA256 ad9e6472b565394f49c12f016479d87eed2b5c0a0f5bf3e14d44cc53942bfb0d.
+Özgün parameter_resize altı motorda 8, 47, 8, 96 ve çıkış 0.
+tests/r2_array_owner 36/36, check_refs.py 48/48 ve
+tests/r2_x64_controlflow_array/check_regression.py 288/288.
+Bunların 48'i beklenen çalışma zamanı hatası. check_hosts.js ayrıca
+JS ve WASM çalışma zamanlarında 10.000'er yenileme döngüsü geçti.
+WASM görünüm tablosu her yenilemede başlangıç boyutuna döndü.
+Süreç sayacı 609 → 683 → 609, zombi tabanı 536 kaldı. Adlandırma,
+JS gömme ve sayısal IR denetimleri geçti.
+
+İlk üç örnek 9/18. Genişletilmiş ara koşular 26/36 ve 33/36.
+AST-x64 yerel dizinin çerçeve alanı üç sözcük kalınca doğru çıktının
+ardından çöktü. Ön ayırma ve kod üretimi artık X64_SDA_WORDS kullanıyor.
+Bir derleme tanım sırası yüzünden durdu. Yardımcı işlev tanım sonrasına
+taşındı. Başarısız ara ölçümler ve son kanıt owner-ad9e6472.zip
+SHA256 3dc5abbb58f25487bd982ca238997061bab30e30331dba77ea1b00334cdc786b.
+Bu kayıt yordamlar üzerinden sınanan dizi yollarını kapatır. Üye yordamlar,
+kaçan yerel REF ve genel S-030 yaşam sözleşmesi ayrıca sınanmalı.
+R2 tablosunda yeni eşleme yapılmadı.
