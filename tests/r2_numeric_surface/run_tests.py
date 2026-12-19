@@ -55,7 +55,7 @@ def main():
                       "sizeonce", "sizeroutine", "sizetry", "offset", "offset_memory",
                       "offset_auto", "offset_chain", "offset_branch", "offset_routine",
                       "offset_recursive", "offset_local_memory", "break_loop", "break_nested",
-                      "break_else", "break_inner", "break_each", "value_while", "value_each", "value_inner",
+                      "break_else", "break_inner", "break_each", "exit_qualified", "value_while", "value_each", "value_inner",
                       "value_paths", "value_nested", "pipe_block", "pipe_once", "pipe_text",
                       "pipe_nested", "pipe_outer_return", "pipe_loop", "pipe_finally", "pipe_multiloop",
                       "match_once", "match_text", "match_guard", "field_modes", "field_scope",

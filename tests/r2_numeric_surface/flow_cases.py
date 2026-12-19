@@ -188,6 +188,8 @@ for word in ("EXIT", "CONTINUE"):
     SYNTAX[word] += (key,)
     REJECTIONS[key] = (f"DO\n{word} WHILE\nLOOP UNTIL 1", f"{word} used outside matching loop")
 
+SYNTAX["EXIT"] += ("exit_qualified",)
+
 # S-805. Both CATCH spellings must expose the error fields.
 SYNTAX["TRY"] = ("catch_full", "try_no_handler")
 SYNTAX["CATCH"] = ("catch_full", "catch_short", "catch_fields", "catch_filters", "catch_nested", "catch_scalar", "catch_invalid", "catch_write")

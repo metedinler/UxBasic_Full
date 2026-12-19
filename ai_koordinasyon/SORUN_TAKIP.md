@@ -14756,3 +14756,32 @@ kullanıldı. Bu dosya erişilemeyen full139.exe ile karşılaştırılamadı.
   çıktı değiştiğinde kayıtların yeniden kullanımına izin verilmedi.
   Bu devam özelliği yalnız ayrı altı motor örnek koşucusuna ait.
   490 satırın sınıflandırması değiştirilmedi.
+
+### Full 139 sonrası • C-006, R2-83/84 ve sayısal denetim
+
+Döngü ELSE bayrağını kurarken WHILE_WEND metniyle seçim yapılıyordu.
+EXIT ve CONTINUE doğrulaması ise aynı hedefi ayrı bir sayısal yoldan
+buluyordu. Bu ayrışma **giderildi**. İki yol aynı FindLoopTarget
+işlevini kullanıyor. opNormalizedId, kindUpperId ve opUpperId ile mevcut
+kimlikler korundu. Sınıf metodu ve görev sınırları aşılmıyor.
+Yeni exit_qualified.uxb iç içe FOR içinden EXIT WHILE ve WHILE içinden
+EXIT DO sonrası ELSE kollarının atlandığını denetliyor. Değişiklikten
+önce de 6/6 geçti. Bu örnekte önceki bir davranış hatası iddia edilmiyor.
+
+- Win64 0.2.7 SHA256 867f1804339a29f862bf68c2cb218ff38c88f3fe87a644faf96649ad741ebfb9.
+  İki örnek yorumlama ve üretilen EXE ile doğrulandı. Sabit üretim
+  klasöründe önceki EXE değiştirildi. Ayrı olumsuz derleme deneyi
+  mevcut hedefi değiştirmedi ve geçmiş kaydı eklemedi.
+- Altı motor, 11 döngü programı 66/66. EXIT, CONTINUE, BREAK ve
+  VALUE için 11 geçersiz örnekte beklenen tanı ve sıfırdan farklı
+  çıkış kodu 66/66. Zaman aşımı yok. test_guard_linux.py 4/4 ve
+  validate_test_naming.ps1 geçti.
+- tools/audit_numeric_ir.py --strict --archive-baseline denetimi
+  0 etkin dispatch, 609 sağlama toplamı doğrulanmış tarihsel eşleşme
+  ve 25 diğer bulgu verdi. Arşiv listesi değiştirilmedi. Arşiv
+  ayrımı olmadan yapılan eski 610 bildirimlik taramada tek src
+  eşleşmesi bu değişiklikle kaldırıldı.
+- Full 139 taban derlemesinin AUTO task_shadow ve task_two
+  örnekleri AST-x64 ve MIR-x64 ile 4/4, check_shutdown.py 100/100
+  geçti. Bu örneklem aralıklı kapanışın kök nedenini kanıtlamadı.
+  AUTO sorunu açık.
