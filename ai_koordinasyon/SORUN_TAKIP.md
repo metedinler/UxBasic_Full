@@ -15057,3 +15057,20 @@ ve 15 DLL ayrımı var. 35 satır eşleşmedi. 455 satırın tamamı altı
 motorda çalıştırılabilir işlev anlamına gelmez. Rapor üreteci
 [--live seçeneğiyle](../tests/r2_win64_providers/README.md) önceki
 sonuçları okumadan çalışır.
+
+#### KAPSAM-200 ve KAPSAM-201 — S-594 ve S-595 karışım örnekleri
+
+MIXIN bloklarının alanları ve metotları bağlama ve yerleşim öncesinde
+tüketici sınıfa kopyalanır. Mevcut EXTENDS korunur. Önceki tek sınıflı
+MIXIN biçimi geriye dönük uyumluluk için ayrı kaldı. USES, açık şablon
+ister. İki nesne için bağımsız sayaçlar, iki şablon ve iki tüketici
+sınıf sınandı. İlk derleme 18 yürütme ve 24 beklenen ret verdi.
+
+PREFER, RENAME ve EXCLUDE doğrudan şablonun genel metotları üzerinde
+çalışıyor. Genişletilmiş testte 36/36 yürütme ve 60/60 belirli tanı
+doğrulandı. [Örnekler](../tests/r2_mixins/README.md) ve [beş satırlık
+ölçüm](../docs/analiz/R2_201.tsv) ayrı derleyici özetiyle kayıtlı.
+71 başlangıç satırının 41'i örnekle eşleşti. 30 satır açık.
+KAPSAM-199'daki derlemeyle karıştırılmadı. S-594 ve S-595 açık.
+Gerçek çoklu taban, elmas, SUPER ve BASE yolları, aşırı yükleme ve
+yeniden adlandırılan üyelerin şablon içindeki çağrıları doğrulanmadı.

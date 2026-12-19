@@ -1,0 +1,141 @@
+' Compose explicit MIXIN templates before binding implicit THIS or computing
+' layout. A class named in the legacy MIXIN form retains its old semantics.
+Private Function SemMixinIsMember(ByVal k As Integer) As Integer
+    Return k = UXB_AST_KIND_CLASS_FIELD OrElse k = UXB_AST_KIND_CLASS_METHOD_DECL
+End Function
+
+Private Function SemMixinPublicMethod(ByRef ps As ParseState, ByVal provider As Integer, ByVal memberName As String) As Integer
+    Dim item As Integer = ps.ast.nodes(provider).firstChild
+    Do While item >= 0
+        If ps.ast.nodes(item).kindId = UXB_AST_KIND_CLASS_METHOD_DECL AndAlso UCase(ps.ast.nodes(item).value) = memberName Then
+            Dim accessIdx As Integer = UXBAstFirstChildById(ps.ast, item, UXB_AST_KIND_CLASS_ACCESS, 1)
+            If accessIdx >= 0 AndAlso UCase(ps.ast.nodes(accessIdx).value) = "PUBLIC" Then Return 1
+        End If
+        item = ps.ast.nodes(item).nextSibling
+    Loop
+    Return 0
+End Function
+
+Private Function SemMixinRules(ByRef ps As ParseState, ByVal owner As Integer, ByRef errText As String) As Integer
+    Dim rule As Integer = ps.ast.nodes(owner).firstChild
+    Do While rule >= 0
+        If ps.ast.nodes(rule).role = "MIXIN_RULE" Then
+            Dim target As String = ps.ast.nodes(rule).value
+            Dim memberName As String = ps.ast.nodes(rule).symbolName
+            Dim choosing As Integer = (ps.ast.nodes(rule).op = "PREFER")
+            Dim hits As Integer = 0, found As Integer = 0
+            Dim ch As Integer = ps.ast.nodes(owner).firstChild
+            Do While ch >= 0
+                If ps.ast.nodes(ch).role = "MIXIN_RULE" Then
+                    If ch <> rule AndAlso ps.ast.nodes(ch).symbolName = memberName Then
+                        If ps.ast.nodes(ch).value = target OrElse (choosing AndAlso ps.ast.nodes(ch).op = "PREFER") Then
+                            errText = "UXB_RESOLUTION_CONFLICT: " & memberName
+                            Return 0
+                        End If
+                    End If
+                ElseIf ps.ast.nodes(ch).kindId = UXB_AST_KIND_CLASS_MIXIN_REF Then
+                    Dim provider As Integer = SemFindClassNode(ps, ps.ast.nodes(ch).value)
+                    If provider >= 0 AndAlso ps.ast.nodes(provider).role = "MIXIN_TEMPLATE" Then
+                        If SemMixinPublicMethod(ps, provider, memberName) Then
+                            hits += 1
+                            If UCase(ps.ast.nodes(ch).value) = target Then found = 1
+                        End If
+                    End If
+                End If
+                ch = ps.ast.nodes(ch).nextSibling
+            Loop
+            If found = 0 Then
+                errText = "UXB_RESOLUTION_TARGET_UNKNOWN: " & target & "." & memberName
+                Return 0
+            End If
+            If choosing AndAlso hits < 2 Then
+                errText = "UXB_RESOLUTION_CONFLICT: PREFER requires a conflict for " & memberName
+                Return 0
+            End If
+        End If
+        rule = ps.ast.nodes(rule).nextSibling
+    Loop
+    Return 1
+End Function
+
+Private Function SemMixinVisibleName(ByRef ps As ParseState, ByVal owner As Integer, ByVal provider As String, ByVal memberName As String) As String
+    Dim chosen As String = ""
+    Dim rule As Integer = ps.ast.nodes(owner).firstChild
+    Do While rule >= 0
+        If ps.ast.nodes(rule).role = "MIXIN_RULE" AndAlso ps.ast.nodes(rule).symbolName = UCase(memberName) Then
+            If ps.ast.nodes(rule).op = "PREFER" Then
+                chosen = ps.ast.nodes(rule).value
+            ElseIf provider = ps.ast.nodes(rule).value Then
+                ' EXCLUDE has no replacement. RENAME publishes the supplied spelling.
+                Return ps.ast.nodes(rule).typeName
+            End If
+        End If
+        rule = ps.ast.nodes(rule).nextSibling
+    Loop
+    If chosen <> "" AndAlso chosen <> provider Then Return ""
+    Return memberName
+End Function
+
+Private Function SemComposeMixins(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim originalCount As Integer = ps.ast.count
+    For owner As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(owner).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
+        If SemMixinRules(ps, owner, errText) = 0 Then Return 0
+        Dim isTemplate As Integer = (ps.ast.nodes(owner).role = "MIXIN_TEMPLATE")
+        Dim ch As Integer = ps.ast.nodes(owner).firstChild
+        Do While ch >= 0
+            Dim k As Integer = ps.ast.nodes(ch).kindId
+            If isTemplate Then
+                If k <> UXB_AST_KIND_CLASS_FLAG AndAlso SemMixinIsMember(k) = 0 Then
+                    errText = "semantic: MIXIN requires fields and methods only"
+                    Return 0
+                End If
+            ElseIf (k = UXB_AST_KIND_CLASS_MIXIN_REF AndAlso ps.ast.nodes(ch).role <> "MIXIN_RULE") OrElse k = UXB_AST_KIND_CLASS_BASE_REF Then
+                Dim requested As String = UCase(ps.ast.nodes(ch).value)
+                Dim provider As Integer = SemFindClassNode(ps, requested)
+                If provider >= 0 AndAlso ps.ast.nodes(provider).role = "MIXIN_TEMPLATE" Then
+                    If k = UXB_AST_KIND_CLASS_BASE_REF Then
+                        errText = "semantic: use MIXIN or USES instead of EXTENDS for " & requested
+                        Return 0
+                    End If
+                    Dim member As Integer = ps.ast.nodes(provider).firstChild
+                    Do While member >= 0
+                        Dim mk As Integer = ps.ast.nodes(member).kindId
+                        If SemMixinIsMember(mk) Then
+                            Dim visible As String = ps.ast.nodes(member).value
+                            If mk = UXB_AST_KIND_CLASS_METHOD_DECL Then
+                                visible = SemMixinVisibleName(ps, owner, requested, visible)
+                                If visible = "" Then
+                                    member = ps.ast.nodes(member).nextSibling
+                                    Continue Do
+                                End If
+                            End If
+                            Dim memberName As String = UCase(visible)
+                            Dim existing As Integer = ps.ast.nodes(owner).firstChild
+                            Do While existing >= 0
+                                Dim ek As Integer = ps.ast.nodes(existing).kindId
+                                If SemMixinIsMember(ek) OrElse ek = UXB_AST_KIND_CLASS_PROPERTY_DECL Then
+                                    If UCase(ps.ast.nodes(existing).value) = memberName Then
+                                        errText = "UXB_AMBIGUOUS_MEMBER: MIXIN member conflict " & requested & "." & memberName
+                                        Return 0
+                                    End If
+                                End If
+                                existing = ps.ast.nodes(existing).nextSibling
+                            Loop
+                            Dim copied As Integer = SemCtClone(ps, member)
+                            ps.ast.nodes(copied).value = visible
+                            ASTAddChild ps.ast, owner, copied
+                        End If
+                        member = ps.ast.nodes(member).nextSibling
+                    Loop
+                    ps.ast.nodes(ch).role = "COMPOSED"
+                ElseIf ps.ast.nodes(ch).role = "USES" Then
+                    errText = "semantic: USES requires a MIXIN template " & requested
+                    Return 0
+                End If
+            End If
+            ch = ps.ast.nodes(ch).nextSibling
+        Loop
+    Next owner
+    Return 1
+End Function
