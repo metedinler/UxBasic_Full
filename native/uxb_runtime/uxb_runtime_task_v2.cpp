@@ -223,7 +223,7 @@ int configured_worker_count() {
 // gorevi IC ICE calistirabilir (JOIN; FINALLY/yikici icinde bekleme). Ic gorev dis gorevin bekleyen istisnasini ezmesin
 // ve her gorev temiz durumla baslasin diye run_task durumu askiya alir, gorev bitince dis gorevinkini geri koyar.
 // Alan numaralari src/mir/mir_exc_fields.fbs tablosundadir (1..10).
-constexpr int64_t kExcInfoFields = 16;
+constexpr int64_t kExcInfoFields = 29; // UXB_EXC_FIELD_COUNT + reserved slot zero
 thread_local int64_t tl_excActive = 0;
 thread_local int64_t tl_excBits = 0;
 thread_local bool tl_excIsString = false;

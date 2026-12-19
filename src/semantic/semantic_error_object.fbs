@@ -29,6 +29,7 @@
 
 Private Function SemErrFieldSpecial(ByRef fieldUpper As String) As String
     Select Case fieldUpper
+    Case "SUPPRESSEDOMITTEDCOUNT": gUXBSuppressedUsed = 1: Return "__ERR_SUP_OMITTED"
     Case "CODE": Return "__ERR_CODE"
     Case "MESSAGE": Return "__ERR_MESSAGE"
     Case "LINE": Return "__ERR_LINE"
@@ -44,7 +45,7 @@ Private Function SemErrFieldSpecial(ByRef fieldUpper As String) As String
 End Function
 
 Private Function SemErrFieldList() As String
-    Return "Code, Name, Message, Line, Col, Source, Kind, Value, ValueText, ValueType, IsString, File, Engine"
+    Return "Code, Name, Message, Line, Col, Source, Kind, Value, ValueText, ValueType, IsString, File, Engine, Suppressed, SuppressedOmittedCount"
 End Function
 
 Dim Shared gSemErrNameUsed As Integer
@@ -138,6 +139,118 @@ End Function
 
 ' CATCH govdesinde e kullanimlarini indirger. Ayni adi tanimlayan ic CATCH ve ic rutin golgeler (inilmez).
 ' visited: left/right ve cocuk listesi ayni dugume iki yoldan ulasirsa tek ziyaret.
+' D30-23: a read-only projection over the bounded catch snapshot.
+Private Function SemErrItemFields(ByRef ps As ParseState, ByVal n As Integer, ByRef item As String, ByRef prefix As String, ByRef errText As String) As Integer
+    If n < 0 Then Return 1
+    Dim receiver As Integer = ps.ast.nodes(n).left
+    Select Case ps.ast.nodes(n).kindNormalizedId
+    Case UXB_AST_KIND_FIELD_EXPR
+        If SemErrIsIdent(ps, receiver) AndAlso UCase(ps.ast.nodes(receiver).value) = item Then
+            Dim member As String = UCase(ps.ast.nodes(n).value)
+            If SemErrIsWriteTarget(ps, n) OrElse (member <> "CODE" AndAlso member <> "MESSAGE") Then
+                errText = "semantic: ERROR.Suppressed read-only fields: Code, Message" & SemErrWhere(ps, n)
+                Return 0
+            End If
+            ps.ast.nodes(receiver).kind = "NUMBER"
+            ps.ast.nodes(receiver).value = "0"
+            ps.ast.nodes(receiver).parent = -1
+            ps.ast.nodes(n).left = -1
+            ps.ast.nodes(n).op = ""
+            ps.ast.nodes(n).kind = "IDENT"
+            ps.ast.nodes(n).value = prefix & member
+            Return 1
+        End If
+    Case UXB_AST_KIND_CATCH_PART, UXB_AST_KIND_FOR_EACH_STMT
+        If UCase(ps.ast.nodes(n).value) = item Then Return 1
+    Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER
+        If UCase(ps.ast.nodes(n).value) = item Then
+            errText = "semantic: ERROR.Suppressed item requires a field" & SemErrWhere(ps, n)
+            Return 0
+        End If
+    End Select
+    If SemErrItemFields(ps, receiver, item, prefix, errText) = 0 Then Return 0
+    If SemErrItemFields(ps, ps.ast.nodes(n).right, item, prefix, errText) = 0 Then Return 0
+    Dim c As Integer = ps.ast.nodes(n).firstChild
+    Do While c >= 0
+        If SemErrItemFields(ps, c, item, prefix, errText) = 0 Then Return 0
+        c = ps.ast.nodes(c).nextSibling
+    Loop
+    Return 1
+End Function
+
+Private Function SemErrSupName(ByVal id As Integer, ByRef snapshot As String, ByRef usedList As String) As String
+    Dim special As String = UXBExcFieldSpecialName(id)
+    If snapshot = "" Then Return special
+    If InStr(usedList, "|" & special & "|") = 0 Then usedList &= special & "|"
+    Return snapshot & Mid(special, 7)
+End Function
+
+Private Function SemErrLowerSuppressed(ByRef ps As ParseState, ByVal n As Integer, ByVal cp As Integer, ByRef varUpper As String, ByRef snapshot As String, ByRef usedList As String, ByRef errText As String) As Integer
+    Dim items As Integer = ps.ast.nodes(n).firstChild
+    If items < 0 Then Return 1
+    Dim src As Integer = ps.ast.nodes(items).firstChild
+    If src < 0 OrElse ps.ast.nodes(src).kindNormalizedId <> UXB_AST_KIND_FIELD_EXPR OrElse UCase(ps.ast.nodes(src).value) <> "SUPPRESSED" Then Return 1
+    Dim recv As Integer = ps.ast.nodes(src).left
+    If SemErrIsIdent(ps, recv) = 0 OrElse UCase(ps.ast.nodes(recv).value) <> varUpper Then Return 1
+    Dim body As Integer = ps.ast.nodes(items).nextSibling
+    If body < 0 OrElse ps.ast.nodes(src).nextSibling >= 0 OrElse ps.ast.nodes(body).nextSibling >= 0 OrElse ps.ast.nodes(n).op <> "" Then
+        errText = "semantic: expected FOR EACH item IN error.Suppressed" & SemErrWhere(ps, n)
+        Return 0
+    End If
+    Dim item As String = UCase(ps.ast.nodes(n).value)
+    Dim prefix As String = "_UXB_SUP" & Str(n) & "_"
+    If SemErrItemFields(ps, body, item, prefix, errText) = 0 Then Return 0
+    gUXBSuppressedUsed = 1
+    ps.ast.nodes(recv).kind = "NUMBER"
+    ps.ast.nodes(recv).value = "0"
+    ps.ast.nodes(src).kind = "NUMBER"
+    ps.ast.nodes(src).value = "0"
+    ps.ast.nodes(src).left = -1
+    ps.ast.nodes(src).op = ""
+    ps.ast.nodes(items).parent = -1
+    ps.ast.nodes(items).nextSibling = -1
+    ps.ast.nodes(body).parent = -1
+    ps.ast.nodes(n).kind = "FOR_STMT"
+    ps.ast.nodes(n).value = prefix & "INDEX"
+    ps.ast.nodes(n).firstChild = -1
+    ASTAddChild ps.ast, n, SemStaticNode(ps, n, "NUMBER", "1")
+    ASTAddChild ps.ast, n, SemStaticNode(ps, n, "IDENT", SemErrSupName(UXB_EXC_SUP_COUNT, snapshot, usedList))
+    ASTAddChild ps.ast, n, SemStaticNode(ps, n, "NUMBER", "1")
+    ' The FOR induction variable must be bound before evaluating its limits.
+    For k As Integer = 0 To 2
+        Dim decl As Integer = SemStaticNode(ps, n, "DIM_STMT")
+        Dim d As Integer = SemStaticNode(ps, n, "DIM_DECL", prefix & IIf(k = 2, "INDEX", IIf(k, "MESSAGE", "CODE")))
+        ASTAddChild ps.ast, d, SemStaticNode(ps, n, "TYPE_REF", IIf(k = 1, "STRING", "I64"))
+        ASTAddChild ps.ast, decl, d
+        ps.ast.nodes(decl).parent = cp
+        ps.ast.nodes(decl).nextSibling = ps.ast.nodes(cp).firstChild
+        ps.ast.nodes(cp).firstChild = decl
+    Next
+    Dim sel As Integer = SemStaticNode(ps, n, "SELECT_STMT")
+    ASTAddChild ps.ast, sel, SemStaticNode(ps, n, "IDENT", prefix & "INDEX")
+    For i As Integer = 0 To UXB_EXC_SUP_LIMIT - 1
+        Dim arm As Integer = SemStaticNode(ps, n, "CASE_BLOCK")
+        ASTAddChild ps.ast, arm, SemStaticNode(ps, n, "NUMBER", Str(i + 1))
+        For k As Integer = 0 To 1
+            Dim a As Integer = SemStaticNode(ps, n, "ASSIGN_STMT", "", "=")
+            ASTSetLeft ps.ast, a, SemStaticNode(ps, n, "IDENT", prefix & IIf(k, "MESSAGE", "CODE"))
+            ASTSetRight ps.ast, a, SemStaticNode(ps, n, "IDENT", SemErrSupName(UXB_EXC_SUP_FIRST + 2*i + k, snapshot, usedList))
+            ASTAddChild ps.ast, arm, a
+        Next
+        ASTAddChild ps.ast, sel, arm
+    Next
+    ASTAddChild ps.ast, n, sel
+    Dim c As Integer = ps.ast.nodes(body).firstChild
+    ps.ast.nodes(body).firstChild = -1
+    Do While c >= 0
+        Dim nx As Integer = ps.ast.nodes(c).nextSibling
+        ps.ast.nodes(c).nextSibling = -1
+        ASTAddChild ps.ast, n, c
+        c = nx
+    Loop
+    Return 1
+End Function
+
 Private Function SemErrRewriteTree(ByRef ps As ParseState, ByVal nodeIdx As Integer, ByRef varUpper As String, ByVal catchNode As Integer, visited() As Byte, ByRef snapPrefix As String, ByRef usedList As String, ByRef errText As String) As Integer
     If nodeIdx < 0 Or nodeIdx > UBound(visited) Then Return 1
     If visited(nodeIdx) <> 0 Then Return 1
@@ -148,6 +261,8 @@ Private Function SemErrRewriteTree(ByRef ps As ParseState, ByVal nodeIdx As Inte
     If kDecisionId = UXB_AST_KIND_CATCH_PART AndAlso UCase(Trim(ps.ast.nodes(nodeIdx).value)) = varUpper Then Return 1
 
     Select Case kDecisionId
+    Case UXB_AST_KIND_FOR_EACH_STMT
+        If SemErrLowerSuppressed(ps, nodeIdx, catchNode, varUpper, snapPrefix, usedList, errText) = 0 Then Return 0
     Case UXB_AST_KIND_FIELD_EXPR
         Dim recv As Integer = ps.ast.nodes(nodeIdx).left
         If SemErrIsIdent(ps, recv) <> 0 AndAlso UCase(Trim(ps.ast.nodes(recv).value)) = varUpper Then
@@ -348,6 +463,7 @@ Private Function SemErrLowerTry(ByRef ps As ParseState, ByVal tryNode As Integer
 End Function
 
 Private Function SemNormalizeErrorCatch(ByRef ps As ParseState, ByRef errText As String) As Integer
+    gUXBSuppressedUsed = 0
     gSemErrNameUsed = 0
     Dim originalCount As Integer = ps.ast.count
     Dim i As Integer

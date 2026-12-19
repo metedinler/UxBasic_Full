@@ -15071,3 +15071,30 @@ Başarısız denemeler dahil finally-9d828428.zip SHA256
 Bu aşamada FINALLY kaynaklı ikinci hatanın ERROR.Suppressed üzerinden
 erişimi sağlanmadı. Yıkıcı hataları, bellek tükenmesi ve sayısal metin
 dönüşümünün tüm sınır değerleri doğrulanmadı. R2 sayıları değişmedi.
+
+### D30-23 / S-734 • FINALLY hatalarının CATCH içinde okunması
+
+9d828428 ile denetim örneği 6/6 geçti. D30-23'teki FOR EACH item IN
+e.Suppressed ise 0/6 kaldı. Ortak anlam denetimi SUPPRESSED alanını
+tanımıyordu. Üstelik ana hata geri yüklenirken ek hata atılıyordu.
+İlk aday f54cc432 ile 6/36 geçti. Üretilen FOR sayacı tanımsızdı.
+Sayaç ve öğe alanlarının bağları CATCH girişine taşındı.
+
+Kısa ve AS ERROR biçimlerinde FOR EACH ile ek hataların Code ve
+Message alanlarını okuma ve SuppressedOmittedCount sorunu bu örneklerde
+giderildi. Mevcut sayısal MIR hata alanı tablosu genişletildi.
+İç içe FINALLY çıkışlarında ilk sekiz ek hata sırayla tutuluyor.
+Ek hatalar için sekiz sınırı TASKGROUP.JOIN ile aynı uygulama tercihidir.
+D30-23 yalnız taşmanın bildirilmesini şart koşuyor.
+
+Win64 0.2.7 SHA256 dc0d0dc8131cf9debc76a5677aaab4082bd26986e475c4c792754ac16067ca7a.
+tests/r2_suppressed 48/48, check_negative.py 30/30. Alt yordam, metin,
+boş liste, iç içe CATCH ve on ek hata ile taşma sınandı. Mevcut
+tests/r2_finally 42/42, check_regression.py 84/84, check_uncaught.py
+12/12, tests/r2_error_fields 13 alan için 12/12. Adlandırma ve sayısal
+IR denetimleri geçti. Regresyon koşusunda süreç sayacı 609 → 684 → 609,
+zombi tabanı 536 kaldı. Başarısız ara koşular dahil sup-dc0d0dc8.zip
+SHA256 7469d2713cc776aaf7d9dd23ce78c3d0d5df020f37809c43abc70e20764f052a.
+
+Ek öğelerde Code ve Message dışındaki alanlar, Cause, yıkıcı hataları,
+ek hataların kendi hata ağaçları ve bellek tükenmesi açık. R2 değişmedi.
