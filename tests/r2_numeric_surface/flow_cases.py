@@ -781,3 +781,7 @@ for fp_kind, examples in (
         "integer operands required",
     )
     SYNTAX[fp_kind] = (*examples, rejection)
+
+for option in ("SHELL", "CODEVAR", "OUTVAR", "ERRVAR", "TIMEOUT", "RUNPATH", "OUTPATH", "ERRPATH"):
+    sample = "shell_paths" if option.endswith("PATH") else "shell_capture"
+    SYNTAX[option] = (sample, "shell_bad_" + option.lower())

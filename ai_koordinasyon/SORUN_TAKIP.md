@@ -14800,3 +14800,23 @@ kuyruğu 6/6 yeniden geçti. Ayrıca AUTO ile task_shadow ve task_two
 iki x64 motorunda 4/4 ve kapanış 100/100 geçti. Aralıklı AUTO
 sorunu tekrar üretilemedi, açık kalıyor. Sonuçlar toplu 490 madde
 kanıtı olarak kullanılmadı.
+
+### Full 139 sonrası • F-024 eşzamanlı SHELL ve yedi seçenek
+
+- İlk örnekte dört Windows yolu geçti. JS çalışırken SHELL_RUNPATH
+  sağlayıcısını bulamadı. WASM aynı hedefi bağlayamadığı için üretimi durdurdu.
+  İki üretici de MIR seçenek çağrılarını sıradan yordamlar gibi işliyordu.
+  Düzeltildi. Sayısal servis kimlikli seçenekler her komut için toplanıp
+  sıfırlanıyor. Node sağlayıcısı açık izinle yükleniyor. Sağlayıcı yokken
+  iki hedefte de UXB_SHELL_HOST_REQUIRED ve çıkış 1 doğrulandı.
+- Win64 0.2.7 SHA256 ff411e90f8a853f9bca4a049937d5c837e7f723c7e768840b37c7022532d3276.
+  check_shell.py ile altı motorda 12/12 gerçek çıktı ve 48/48 tanı geçti.
+  Alt dizinde dosya oluşturma, iki akışı geri okuma, çıkış kodu 7,
+  değişkenlerin sonraki komuttan etkilenmemesi ve süre içinde bitiş sınandı.
+  Zaman aşımında süreç ağacı ve Node NOWAIT açık. Tarayıcıya yetki verilmedi.
+- R2 106, 154, 155, 299, 300, 351, 371, 407 güncellendi.
+  Önceki satırlarla toplam 412 örnek, 15 kaldırılmış özellik reddi ve
+  63 eşleşmemiş madde var. Tüm tablo bu derlemede yeniden koşulmadı.
+  Kanıt eksiltme ve bozma kontrolleri 120/120 geçti. Son koşuda koruyucu
+  11 süreci topladı. Zombi tabanı 536 olarak kaldı.
+- shell-ff411e90.zip SHA256 b654d6d726a0b764052b28fd90782dffb79a54222459520d30a54093ff2171a7.

@@ -11,6 +11,7 @@ python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin
 python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
 python tests/r2_numeric_surface/check_declare.py bin/uxb.exe build/r2-run/declare
 python tests/r2_numeric_surface/check_events.py bin/uxb.exe build/r2-run/events
+python tests/r2_numeric_surface/check_shell.py bin/uxb.exe build/r2-run/shell
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
@@ -479,3 +480,14 @@ sınamasında queue.cjs aynı sırayı ve INKEY bayraklarını denetler.
 Web uygulaması globalThis.uxbKeyInput nesnesinde eşzamanlı inkey(flags)
 ve getkey() sağlar. Kuyruk boşsa inkey sıfır döndürür. getkey bir tuş
 gelene kadar beklemelidir. Sağlayıcı yoksa GETKEY çalışma hatası verir.
+
+### SHELL ve Node izni
+
+`check_shell.py` yalnız güvenilen testler için çalıştırılmalıdır. Node alt
+süreçlerine `runtime/js/node/uxb_shell.cjs` sağlayıcısını yükleyerek işletim
+sistemi komutlarına izin verir. JS ve WASM varsayılan olarak bu yetkiye
+sahip değildir. Sağlayıcı eşzamanlı çalışır, NOWAIT isteğini reddeder.
+Her çalıştırmada boş bir sonuç dizini kullanın. Altı motorun her birinde
+iki programın çıktısı ve sekiz ayrı derleyici tanısı denetlenir. TIMEOUT
+örneği süre içinde tamamlanmayı kapsar. Süre aşımında süreç ağacının
+sonlandırılması bu örneğin kapsamı dışındadır.
