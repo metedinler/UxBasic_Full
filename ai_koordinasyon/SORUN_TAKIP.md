@@ -14876,3 +14876,24 @@ yüklemeyin. Tarayıcıda işletim sistemi yetkisi varsayılmıyor.
   414 örnek, 15 ret ve 61 eşleşmemiş satır bulunuyor. Bu birleştirilmiş
   sayı yeni bir 490 satır koşusu değildir. Üç dosya rolü ayrıca izleniyor.
   NOWAIT, tüm alt süreçlerin sonlandırılması ve görev içi EXECS açık.
+
+#### KAPSAM-189 — Kurtarma dalındaki yerel REF ömrü ve KAPSAM-174 kontrolü
+
+8bb79a38 üzerinde kurtarma dalının tests/r2_ref_lifetime örnekleri 25/36,
+sahip ve satır numarası içeren retler 24/72 verdi. d30b59e6 değişikliği
+uyarlandı. Yerel dizinin ömrü dönüş tipi dönüşümünden önce kontrol ediliyor.
+MIR bir kopyanın kaynağını ilk değerinin alındığı yerde arıyor. MIR-x64 aynı
+blokta daha sonra yapılan atamayı önceki okumanın kaynağı saymıyor.
+
+Yeni Win64 derlemesinde altı motor için 36/36 çıktı ve 72/72 tanı geçti.
+KAPSAM-174 için ref_fresh, ref_choice, ref_param_live, ref_other_live,
+ref_owner_copy, ref_local_access ve generation_errors.json içindeki beş
+geçersiz kuşak örneği 66/66. ref_safe_rebind, ref_inline_owner_switch,
+ref_managed_string_alias_copy ayrıca 18/18. Eşzamanlı değişiklikler,
+yetersiz bellek ve dış tanımlayıcılar önceki kayıttaki gibi açık.
+KAPSAM-187/188 aynı derlemede yeniden geçti.
+
+Kurtarma dalındaki edf51608 ve 76ae62a3 de incelendi. Ana dalın 17f82f30
+değişikliğiyle aynı alanlarda farklı uygulamalar içeriyor. Bu iki commit
+toplu olarak alınmadı. Ana dalda tests/host_policy/check_compiler.py
+13/13 geçti. Bu ölçüm bağımsız Daybreak taramasının yerini tutmaz.
