@@ -56,3 +56,7 @@ python tests/r2_numeric_surface/check_v5_layers.py bin/uxb.exe build/audit build
 * S-803 uyumluluk yolu AST yorumlayıcısı için MIR hücresi boş kalır.
   Diğer beş yol için aynı derlemenin kanonik MIR raporu okunur.
   Bu rapor tek başına hangi kod üreticisinin çalıştığını göstermez.
+
+KAPSAM-209 ile `check_v5_width.py`, yuvarlamanın hem sonucunu hem de
+`ISTYPE` ile ilk argümandan gelen türü sınar. F32, CSNG ve iç içe
+ROUND örnekleri ile eski D-035 olumlu ve olumsuz kaynakları da çalışır.

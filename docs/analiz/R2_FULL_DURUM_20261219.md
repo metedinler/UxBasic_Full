@@ -84,3 +84,10 @@ R2'deki bir satır için tek örneğin çalışması o özelliğin tüm davranı
   Fiziksel GPU, tüm ekran sürücüleri ve BASIC dilinden WebGPU çağrısı açık.
 * KAPSAM-176–184 için depo testleri bağımsız Daybreak tekrar taraması yerine geçmez.
   Genel sürüm yayımlanmadı.
+
+## Sonraki hedefli ölçüm
+
+KAPSAM-209, ROUND sonucunun ISTYPE ile sorgulanmasını ve F32/CSNG tür
+bilgisini düzeltti. Bu derlemede 366 hedefli kontrol, altı canlı CSV
+raporu, 204 AST ve 170 MIR karşılaştırması ile iki Chromium çizimi
+başarılı oldu. Tablo KAPSAM-207 sürümünün tam ölçümünü korur.

@@ -30,10 +30,15 @@ def verify(path):
 
 if __name__ == "__main__":
     compiler, out = (Path(arg).resolve() for arg in sys.argv[1:])
-    execute(compiler, out, SUITE, ("width", "round_cases", "grapheme_cases"),
-            {"bad_shift": "integer operands required"}, "R2 shifts and selectors")
+    execute(compiler, out, SUITE, ("width", "round_cases", "round_types", "grapheme_cases"),
+            {"bad_shift": "integer operands required",
+             "round_text": "ROUND takes a number, not text",
+             "round_mode_bad": "ROUND: unknown mode OUTSIDE"}, "R2 shifts and selectors")
     for engine in COMMANDS:
         path = out / "six_engines" / "width" / engine
         report, = path.rglob("type_infer_report.csv")
         verify(report)
         print("PASS registry", engine)
+    execute(compiler, out / "legacy_round", SUITE.parent / "kv_kapanis",
+            ("s_d035_round_all_engines",),
+            {"s_d035_round_negative": "ROUND takes a number"}, "D-035 legacy")

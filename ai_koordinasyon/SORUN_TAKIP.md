@@ -15219,3 +15219,21 @@ kontrolü ve beş çalışma zamanı hedefi geçti. Yeni Daybreak taraması yok.
 deneyi bunların dışında ayrı tutuldu. Önceki 71 maddeden 43'ü bu ölçümde
 eşleşti. [Kapsam dizini](../docs/analiz/KAPSAM_DIZINI.md) kaynak satırlarını
 ve tarihsel işlem başlıklarını gösterir.
+
+### KAPSAM-209 — D-035, ROUND ve ISTYPE
+
+ROUND(f, EVEN) doğru değeri verirken ISTYPE(ROUND(f, EVEN), F32)
+anlamsal çözümlemede tipi belirleyemiyordu. İlk argümanın sayısal türü
+erken sorguda korunuyor. F32 ve CSNG çağrıları F32 olarak tanınıyor.
+F32 ve F64 değişkenleri, I32, iç içe çağrılar, beş kip, yanlış kip ve
+metin girdisi [genişletilmiş sınamada](../tests/r2_numeric_surface/check_v5_width.py)
+yer alıyor.
+
+Win64 derleyici SHA-256
+`3a3b91f57a7c51b14e57cc547f08781c4f7686913cf191a1b9284031fd984621`.
+Altı motorlu hedefli koşu 366/366 geçti. Kaydırma ve seçiciler 42,
+eski D-035 12, v5 78, sayısal 30, koleksiyon 90, bağlanma 18, eski
+işlemler 66 ve Canvas ortak örnekleri 30 kontrol. Ayrıca altı CSV
+raporu, 204 AST ve 170 MIR karşılaştırması, iki Chromium çizim ölçümü
+ve 11 bozuk kanıt reddi geçti. 490 satırın son toplu koşusu KAPSAM-207
+derlemesidir. KAPSAM-209 için tam koşu olarak sunulmaz.
