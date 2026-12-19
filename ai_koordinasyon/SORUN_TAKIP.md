@@ -15098,3 +15098,24 @@ SHA256 7469d2713cc776aaf7d9dd23ce78c3d0d5df020f37809c43abc70e20764f052a.
 
 Ek öğelerde Code ve Message dışındaki alanlar, Cause, yıkıcı hataları,
 ek hataların kendi hata ağaçları ve bellek tükenmesi açık. R2 değişmedi.
+
+### S-030 / S-615 / S-617 • Hata veren yıkıcıdan sonra alan ve hücre temizliği
+
+P1, D30-23, R2 127 ve 129. Bu hata yolu **giderildi ve doğrulandı**.
+dc0d0dc8 ile DELETE geçici değişkeni boşalttı ancak THROW sonraki
+atamayı atladı. Nesne alanı 0/6, dizi hücresi 0/6 boşaldı.
+SemNormalizeDeleteFieldTargets içinde atama artık FINALLY içinde.
+Yıkıcı çalışırken hedef görünür kalır ve dizi indeksi bir kez alınır.
+
+Win64 0.2.7 SHA256 3ab4c393288b9178b0b491572ce6a8e4699e0205aa81910d770114ef7b8c15ee.
+tests/r2_destructor 30/30, yakalanmayan hata ve silinmiş nesneye
+başka başvurudan erişim 24/24, eski DELETE örnekleri 126/126.
+Süreç sayacı son iki grupta 609 → 668 → 609, zombi tabanı 536.
+İlk denemede THROW 7 ile beklenen 72 uyuşmadığı için 12 hatalı
+ölçüm oluştu. Test girdisi düzeltildi. İlk koşu dahil kanıt
+dtor-3ab4c393.zip SHA256 79d3fe28798a74beda8a458858e25c1f67ab05410701fabca66b09b8c32c0d97.
+
+Ek deneme 17/18. RETURN ve EXIT DO geçti. İki yıkıcılı ordered
+örneğinde MIR-x64 derlemesi “array not declared: ARR” hatası verdi.
+Erişim 41. blokta, DIM 97. blokta. Bu ayrı sorun açık. S-030 bütünü
+ve kalıtım zincirindeki çoklu yıkıcı hataları açık. R2 sayıları değişmedi.
