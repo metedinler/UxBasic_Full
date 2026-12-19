@@ -21,3 +21,7 @@ bash tools/cloud_win64.sh test python3 -B tests/r2_destructor/check_regression.p
 
 Kalıtım zincirinde birden çok yıkıcının hata vermesi ve bellek tükenmesi
 bu testlerin kapsamı dışındadır.
+
+`transfer` alt dizini RETURN ve EXIT DO sırasında oluşan yıkıcı hatalarını
+ve iki ayrı FINALLY içindeki yıkıcıların hata sırasını sınar. İlk komutu
+`--suite tests/r2_destructor/transfer` ve ayrı bir sonuç diziniyle çalıştırın.

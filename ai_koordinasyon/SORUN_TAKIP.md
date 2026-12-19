@@ -15119,3 +15119,28 @@ Ek deneme 17/18. RETURN ve EXIT DO geçti. İki yıkıcılı ordered
 örneğinde MIR-x64 derlemesi “array not declared: ARR” hatası verdi.
 Erişim 41. blokta, DIM 97. blokta. Bu ayrı sorun açık. S-030 bütünü
 ve kalıtım zincirindeki çoklu yıkıcı hataları açık. R2 sayıları değişmedi.
+
+### S-203 • Blok sırası değişen sabit dizi bildirimi
+
+Önceki ordered hatası **giderildi ve doğrulandı**. Ön tarama yalnız
+LIVE_DESCRIPTOR işaretli DIM komutlarını kaydediyordu. Artık MIR-x64
+bütün dizi DIM komutlarında aynı sayısal opcode ve aynı yerleşim
+hesabını kullanıyor. Sabit dizi için tanımlayıcı önceden kaydedilir,
+bellek ayırma kodu DIM yerinde bir kez üretilir. ordered programında
+41. blok erişimi derlendi, 97. blokta calloc ve 0..2 sınırları korundu.
+
+Win64 0.2.7 SHA256 8a91d1f248b0ac0230dc5517c005b93866e81d09beb5e741553c08ec73f59706.
+tests/r2_destructor/transfer 18/18, doğrudan yıkıcı örnekleri 30/30.
+tests/r2_x64_controlflow_array/check_regression.py 287/288, MIR-x64
+48/48. Üç sınır dışı erişim altı motorda çalışma zamanında reddedildi.
+Bozuk DIM için altı hedefte çıkış 1 ve “DIM: missing ) in array bounds”.
+Süreç sayacı 609 → 669 → 609. Sayısal IR ve adlandırma denetimleri geçti.
+order-8a91d1f2.zip SHA256 b73b0169690d6b0ad0540d119de62200540f4c5981b5ba2a917367fa16008ba5.
+
+### S-035 / S-113 / S-617 • Parametreyle büyütülen nesne dizisi
+
+**AÇIK**. tests/oop_redim/parameter_resize.uxb 5/6. MIR yorumlayıcısı
+Grow dönüşünde 8 yazdıktan sonra _UXB_DCA_BIND_45_A için “invalid or
+expired REF generation” ile çıkış 13 veriyor. Beklenen satırlar 8, 47,
+8, 96. REDIM eski nesli geçersiz kılıyor. Çağıranın sahip olduğu dizi
+ile eski nesilde kalması gereken REF ayrımı sınanmalı.

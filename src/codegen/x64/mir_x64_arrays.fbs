@@ -611,7 +611,7 @@ Private Function MIRX64EmitLiveResize(ByRef ins As MIRIRInstruction, ByRef cg As
     Return 1
 End Function
 
-Function MIRX64EmitDimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String) As Integer
+Function MIRX64EmitDimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Context, ByRef errText As String, ByVal declareOnly As Integer = 0) As Integer
     If ins.operandCount < 3 Then
         errText = "MIR x64 arrays: DIM array requires var, lower, upper operands"
         Return 0
@@ -622,8 +622,23 @@ Function MIRX64EmitDimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Con
     Dim overrideBytes As Integer = 0
     If ins.operandCount > 3 Then overrideBytes = ValInt(ins.operands(3))
     If ins.operandCount > 4 Then overrideType = ins.operands(4)
-    If ins.operandCount >= 6 AndAlso ins.operands(5) = "UNALLOCATED" Then
-        If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
+    Dim unallocated As Integer = (ins.operandCount >= 6 AndAlso ins.operands(5) = "UNALLOCATED")
+    Dim live As Integer = (ins.operandCount >= 6 AndAlso ins.operands(5) = "LIVE_DESCRIPTOR")
+    If unallocated = 0 AndAlso live = 0 AndAlso MIRX64IsFrameArray(cg, ins.operands(0)) = 0 AndAlso MIRX64IsIntegerLiteral(ins.operands(1)) AndAlso MIRX64IsIntegerLiteral(ins.operands(2)) Then
+        ' Fixed global bounds and element width must be available at every
+        ' use, even when its block is emitted before the allocation site.
+        Dim oldCount As Integer = cg.arrayCount
+        If MIRX64EnsureArraySlot(cg, ins.operands(0), ValInt(ins.operands(1)), ValInt(ins.operands(2)), arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
+        If cg.arrayCount > oldCount Then cg.arrays(arrIdx).fixedInitPending = 1
+        If declareOnly OrElse cg.arrays(arrIdx).fixedInitPending = 0 Then Return 1
+        cg.arrays(arrIdx).fixedInitPending = 0
+        If MIRX64EmitArrayAlloc(cg, cg.arrays(arrIdx).labelText, cg.arrays(arrIdx).byteLength, errText) = 0 Then Return 0
+        MIRX64EmitArrayDescriptorBounds cg, cg.arrays(arrIdx).labelText, cg.arrays(arrIdx).lowerBound, cg.arrays(arrIdx).upperBound
+        Return 1
+    End If
+    If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
+    If declareOnly Then Return 1
+    If unallocated Then
         MIRX64EnsureMemoryModeHelpers cg
         If MIRX64EmitArrayBasePtrToReg(cg, arrIdx, "rcx", errText) = 0 Then Return 0
         MIRX64Emit cg, "    call __uxb_memref_release"
@@ -639,17 +654,8 @@ Function MIRX64EmitDimArray(ByRef ins As MIRIRInstruction, ByRef cg As MIRX64Con
         MIRX64Emit cg, "    add rsp, 32"
         Return 1
     End If
-    If MIRX64IsFrameArray(cg, ins.operands(0)) <> 0 Then
-        ' A lexical DIM can run again in the same invocation. Reuse the
-        ' existing resize path so the previous block/STRING owners retire.
-        If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
-        Return MIRX64EmitLiveResize(ins, cg, arrIdx, 0, errText)
-    End If
-    If (ins.operandCount > 5 AndAlso ins.operands(5) = "LIVE_DESCRIPTOR") Or MIRX64IsIntegerLiteral(ins.operands(1)) = 0 Or MIRX64IsIntegerLiteral(ins.operands(2)) = 0 Then
-        If MIRX64EnsureArraySlot(cg, ins.operands(0), 0, 0, arrIdx, errText, overrideBytes, overrideType, 1) = 0 Then Return 0
-        Return MIRX64EmitLiveResize(ins, cg, arrIdx, 0, errText)
-    End If
-    Return MIRX64EnsureArraySlot(cg, ins.operands(0), ValInt(ins.operands(1)), ValInt(ins.operands(2)), arrIdx, errText, overrideBytes, overrideType)
+    ' Repeated lexical DIM retires the previous block and STRING owners.
+    Return MIRX64EmitLiveResize(ins, cg, arrIdx, 0, errText)
 End Function
 
 ' S-035: real REDIM / REDIM PRESERVE for native x64. Operand shape
