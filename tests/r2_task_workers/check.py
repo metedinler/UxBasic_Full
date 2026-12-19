@@ -28,6 +28,15 @@ elif sys.argv[3:] in (["--node-cancellation"], ["--cancellation"]):
     if sys.argv[3] == "--node-cancellation":
         engines = ["JS", "WASM"]
     expected = {"running": [("SPIN", [1])]}
+elif sys.argv[3:] == ["--mixed"]:
+    fixtures = suite.parent / "task_model"
+    expected = {
+        "mixed_float": [("SCALE", [2.25, -3])],
+        "mixed_negative_length": [("PREFIX", ["abcdef", -1])],
+        "mixed_text": [("PREFIX", ["abcdef", 3]), ("SCORE", [39, "abc"])],
+        "mixed_wide": [("ADDOFFSET", ["9007199254740993", -2])],
+        "task_of_string_f64": [("HALVER", [3]), ("NAMER", [7])],
+    }
 elif sys.argv[3:] == ["--wide"]:
     fixtures = suite / "wide"
     expected = {
@@ -50,7 +59,7 @@ elif sys.argv[3:] == ["--shell"]:
         "thread_text_reuse": [("ECHOTEXT", [""]), ("ECHOTEXT", ["İzmir🙂"])],
     }
 elif sys.argv[3:]:
-    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --shell]")
+    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --mixed | --shell]")
 env = os.environ.copy()
 if sys.argv[3:] == ["--shell"]:
     # Only the trusted subprocesses in this explicit mode may invoke the OS.

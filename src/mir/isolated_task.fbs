@@ -23,28 +23,42 @@ Private Function UXBTaskLocal(ByRef fn As MIRFunction, ByVal raw As String) As I
     Return 0
 End Function
 
+Private Function UXBTaskSlotAllowed(ByVal tid As Integer, ByVal slotType As Integer, ByVal webWorker As Integer) As Integer
+    If webWorker = 0 Then Return tid = slotType
+    Select Case tid
+    Case UXB_TID_I32, UXB_TID_I64, UXB_TID_F64, UXB_TID_STRING
+        Return 1
+    End Select
+    Return 0
+End Function
+
+Private Function UXBTaskLaneName(ByVal key As String) As Integer
+    key = UCase(Trim(key))
+    Return Left(key, Len("__SLOTLANE_THREAD_")) = "__SLOTLANE_THREAD_" OrElse _
+           Left(key, Len("__SLOTLANE_PARALEL_")) = "__SLOTLANE_PARALEL_"
+End Function
+
 Private Function UXBTaskIsolated(ByRef fn As MIRFunction, ByVal webWorker As Integer = 0) As Integer
-    If Left(UCase(fn.name), Len("__SLOTLANE_THREAD_")) <> "__SLOTLANE_THREAD_" AndAlso _
-       Left(UCase(fn.name), Len("__SLOTLANE_PARALEL_")) <> "__SLOTLANE_PARALEL_" Then Return 0
+    If UXBTaskLaneName(fn.name) = 0 Then Return 0
     If fn.paramVarCount > UXB_TASK_ARG_LIMIT Then Return 0
     Dim slotType As Integer = UXB_TID_I32
     Select Case UXBMIRTypeId(fn.returnType)
-    Case UXB_TID_STRING
+    Case UXB_TID_STRING, UXB_TID_F64
         If webWorker = 0 Then Return 0
-        slotType = UXB_TID_STRING
+        slotType = UXBMIRTypeId(fn.returnType)
     Case UXB_TID_I64: slotType = UXB_TID_I64
     Case UXB_TID_I32, UXB_TID_VOID
     Case Else
         Return 0
     End Select
     For i As Integer = 0 To fn.paramVarCount - 1
-        If UXBMIRTypeId(fn.paramVarTypes(i)) <> slotType Then Return 0
+        If UXBTaskSlotAllowed(UXBMIRTypeId(fn.paramVarTypes(i)), slotType, webWorker) = 0 Then Return 0
         If i <= UBound(fn.paramByRef) AndAlso fn.paramByRef(i) <> 0 Then Return 0
     Next
     For i As Integer = 0 To fn.localVarCount - 1
         If i > UBound(fn.localVarTypes) Then Return 0
         Dim localType As Integer = UXBMIRTypeId(fn.localVarTypes(i))
-        If localType <> slotType AndAlso (webWorker = 0 OrElse localType <> UXB_TID_STRING) Then Return 0
+        If UXBTaskSlotAllowed(localType, slotType, webWorker) = 0 Then Return 0
     Next
     For b As Integer = 0 To fn.blockCount - 1
         For i As Integer = 0 To fn.blocks(b).instructionCount - 1
@@ -63,20 +77,32 @@ Private Function UXBTaskIsolated(ByRef fn As MIRFunction, ByVal webWorker As Int
                 Select Case UXBExactOpcodeId(ins->operands(0))
                 Case UXB_OPID_LEFT
                     If ins->operandCount <> 3 Then Return 0
-                Case UXB_OPID_LEN
+                Case UXB_OPID_LEN, UXB_OPID_STR
                     If ins->operandCount <> 2 Then Return 0
                 Case Else
-                    If ins->operands(0) <> "_UXB_EXECS_STDOUT" OrElse ins->operandCount <> 2 Then Return 0
+                    If ins->operandCount <> 2 Then Return 0
+                    Select Case ins->operands(0)
+                    Case "_UXB_EXECS_STDOUT", "_UXB_TA_LEFT_LENGTH_I"
+                    Case Else
+                        Return 0
+                    End Select
                 End Select
                 For arg As Integer = 1 To ins->operandCount - 1
                     If UXBTaskLocal(fn, ins->operands(arg)) = 0 Then Return 0
                 Next
+            Case UXB_OPID_FADD, UXB_OPID_FSUB, UXB_OPID_FMUL
+                If webWorker = 0 OrElse ins->operandCount <> 2 Then Return 0
+                If UXBTaskLocal(fn, ins->operands(0)) = 0 OrElse UXBTaskLocal(fn, ins->operands(1)) = 0 Then Return 0
+            Case UXB_OPID_CAST, UXB_OPID_MIR_CAST
+                If webWorker = 0 OrElse ins->operandCount <> 1 OrElse UXBTaskLocal(fn, ins->operands(0)) = 0 Then Return 0
             Case UXB_OPID_JMP
                 Continue For
             Case UXB_OPID_JZ, UXB_OPID_JNZ
                 If ins->operandCount <> 2 OrElse UXBTaskLocal(fn, ins->operands(0)) = 0 Then Return 0
             Case UXB_OPID_STORE_VAR, UXB_OPID_LOAD_VAR, UXB_OPID_RET, UXB_OPID_ADD, UXB_OPID_SUB, UXB_OPID_MUL, UXB_OPID_NEG, _
                  UXB_OPID_EQ, UXB_OPID_NE, UXB_OPID_LT, UXB_OPID_LE, UXB_OPID_GT, UXB_OPID_GE
+                ' The text length check may raise in this worker's private instance.
+                If webWorker AndAlso ins->opcodeId = UXB_OPID_LOAD_VAR AndAlso ins->operandCount = 1 AndAlso UCase(ins->operands(0)) = "__MIR_EXC_ACTIVE" Then Continue For
                 For a As Integer = 0 To ins->operandCount - 1
                     If UXBTaskLocal(fn, ins->operands(a)) = 0 Then Return 0
                 Next

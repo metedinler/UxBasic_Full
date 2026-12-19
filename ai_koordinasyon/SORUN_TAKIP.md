@@ -14926,3 +14926,40 @@ kullanan I32 görevidir. Genel karma imzalar, başka sağlayıcılar ve tüm
 S-146 kapsamı açık. Yeni R2 satırı sayılmadı. Önceki başarısız koşu
 dahil raporlar ve dosya özetleri task-3b8442c9.zip içinde.
 SHA256 d174832e394ad65229c1734bf106691e3569c2da79a9ac3cfa441435474d48c2.
+
+### S-146 / S-149 • Karma görevler ve S-160 metin dönüşünde hata yolu
+
+İlk ölçümde mixed_float, mixed_text, mixed_wide ve task_of_string_f64
+örneklerinde 16/24 sonuç eşleşti. Sekiz web çalıştırması başarısız oldu.
+İşçi seçimi her parametrenin dönüş türüyle aynı olmasını istiyordu.
+JS ve WASM artık her parametreyi kendi MIR tür kimliğiyle taşıyor.
+WASM F64 girdisinin bitlerini i64 yuvasında koruyor. Çıktı işçinin
+paylaşılan tamponundaki ayrı F64 alanına yazılıyor ve tamamlanma
+bildiriminden sonra okunuyor. STRING tanıtıcısı işçide yeniden üretiliyor.
+
+de418dee ile 18/24 geçti. Kalan altı sonuç için semantik MIR'de FMUL,
+MIR_CAST ve değişken LEFT uzunluğunun denetimi incelendi. Web işçisi
+yerel işlemleri ve derleyicinin _UXB_TA_LEFT_LENGTH_I çağrısını kabul
+ediyor. İşçi çıkışında açık kalan istisna başarısız görev üretiyor.
+490f09dd ile beş örneğin web çalıştırmaları 10/10 geçti. Olumsuz
+denetimde 54/66 alındı. İki yeni test adın büyük harfli biçimini
+bekliyordu. Kayıtlarda küçük harfli checkslots ile doğru parametreler
+reddedildi. Testler tanı kodu, ad ve #1 veya #2 konumunu denetliyor.
+
+Negatif uzunluk denemesi ilk ölçümde 3/6 geçti. Web işçileri başlamadı.
+MIR-x64 ise görev hatasını kaydettikten sonra süreç çıkış kodu 1'i
+STRING adresi olarak __uxb_rt_str_temp üzerinden strlen'e gönderdi.
+Wine hata izi ile program.asm aynı yolu gösterdi. Artık hatalı STRING
+görevi boş gösterici döndürüyor. MAIN çıkış kodu korunuyor.
+
+Bu beş örnekteki sorunlar giderildi. Win64 0.2.7 SHA256
+5e25cfde4f5ace67d41f49d15d10aba73cd3bd6a6c56e4e8093d84f5ec4e9ac3.
+UXB_TASK_WORKERS=2 ile tests/r2_task_workers/check.py --mixed 30/30
+(negatif uzunlukta ERROR dahil), --shell 30/30 ve sağlayıcısız ret 4/4,
+temel 30/30, --wide 12/12, --many 12/12. check_negative.py 66/66.
+Gerçek JS/WASM işçi kimlikleri ve girdileri doğrulandı. Gözetici 11 süreç
+topladı. Süreç sayacı 609 → 684 → 609, zombi tabanı 536 kaldı.
+Adlandırma ve sayısal IR denetimleri geçti. Genel görev kapsamı açık.
+R2 sayıları değişmedi. Başarısız ara ölçümleri de içeren kanıt paketi
+mixed-5e25cfde.zip SHA256
+b570ccb30eec4c9bc4d95fa3e95cb72287c3616b620f38175dbe392c73dc3b8c.

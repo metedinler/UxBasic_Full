@@ -16,7 +16,13 @@ text_task = """THREAD CopyText(content AS STRING) AS STRING
 RETURN content
 END THREAD
 DIM t AS TASK OF STRING = SPAWN CopyText"""
+mixed = """THREAD CheckSlots(x AS F64, labelText AS STRING) AS F64
+RETURN x
+END THREAD
+DIM t AS TASK OF F64 = SPAWN CHECKSLOTS"""
 cases = {
+    "mixed_first": (mixed + '("bad","ok")', "UXB_TASK_ARGUMENT: SPAWN checkslots #1:"),
+    "mixed_second": (mixed + "(2.25,7)", "UXB_TASK_ARGUMENT: SPAWN checkslots #2:"),
     "text_arity": (text_task + "()", "UXB_TASK_ARITY: SPAWN"),
     "text_variable": ("DIM numberArg AS I32 = 42\n" + text_task + "(numberArg)", "UXB_TASK_ARGUMENT: SPAWN"),
     "text_type": (text_task + "(42)", "UXB_TASK_ARGUMENT: SPAWN"),

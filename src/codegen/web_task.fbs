@@ -28,12 +28,27 @@ End Function
 
 
 #include once "../mir/isolated_task.fbs"
+Private Function UXBWebTaskSignatureAllowed(ByRef ins As MIRIRInstruction) As Integer
+    If ins.operandCount < 5 OrElse ins.operandCount > 5 + UXB_TASK_ARG_LIMIT Then Return 0
+    Dim tag As String = ins.operands(4)
+    If Len(tag) < 2 OrElse Left(tag, 1) <> Chr(34) OrElse Right(tag, 1) <> Chr(34) Then Return 0
+    If Len(tag) = 2 Then Return 1
+    Return UXBTaskSlotAllowed(UXBMIRTypeId(Mid(tag, 2, Len(tag) - 2)), 0, 1)
+End Function
+
 Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     Dim s As String
     s &= "const __uxbLanes=new Map();" & Chr(10)
     For i As Integer = 0 To m.functionCount - 1
         If UXBTaskIsolated(m.functions(i), 1) Then
-            s &= "__uxbLanes.set('" & m.functions(i).name & "',{argc:" & Str(m.functions(i).paramVarCount) & ",stringResult:" & IIf(UXBMIRTypeId(m.functions(i).returnType) = UXB_TID_STRING, "true", "false") & ",wide:" & IIf(UXBMIRTypeId(m.functions(i).returnType) = UXB_TID_I64, "true", "false") & "});" & Chr(10)
+            Dim argTypes As String = ""
+            For j As Integer = 0 To m.functions(i).paramVarCount - 1
+                If j > 0 Then argTypes &= ","
+                argTypes &= Str(UXBMIRTypeId(m.functions(i).paramVarTypes(j)))
+            Next
+            Dim resultId As Integer = UXBMIRTypeId(m.functions(i).returnType)
+            s &= "__uxbLanes.set('" & m.functions(i).name & "',{types:[" & argTypes & "],stringResult:" & IIf(resultId = UXB_TID_STRING, "true", "false") & _
+                 ",floatResult:" & IIf(resultId = UXB_TID_F64, "true", "false") & ",wide:" & IIf(resultId = UXB_TID_I64, "true", "false") & "});" & Chr(10)
         End If
     Next
     s &= "const __uxbTasks=new Map();" & Chr(10)
@@ -42,13 +57,19 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  if(typeof require!=='function' || typeof process==='undefined' || !process.versions?.node) return null;" & Chr(10)
     s &= "  return require('worker_threads');" & Chr(10)
     s &= "}" & Chr(10)
-    s &= "function __uxbTaskSpawn(lane,args,filename,decode=String){" & Chr(10)
+    s &= "function __uxbTaskSpawn(lane,args,filename,decode=String,decodeFloat=Number){" & Chr(10)
     s &= "  const wt=__uxbThreads();" & Chr(10)
     s &= "  if(!wt || !filename) throw Error('UXB_TASK_WORKER_UNAVAILABLE');" & Chr(10)
     s &= "  if(!__uxbLanes.has(lane)) throw Error('UXB_TASK_LANE_UNSUPPORTED');" & Chr(10)
-    s &= "  const {argc,wide,stringResult}=__uxbLanes.get(lane); args=args.slice(0,argc).map(stringResult?decode:wide?BigInt:Number);" & Chr(10)
-    s &= "  if(!stringResult && !wide && args.some(v=>v!==(v|0))) throw Error('UXB_TASK_ARGUMENT_RANGE');" & Chr(10)
-    s &= "  const state=new Int32Array(new SharedArrayBuffer(16));" & Chr(10)
+    s &= "  const {types,wide,stringResult,floatResult}=__uxbLanes.get(lane);" & Chr(10)
+    s &= "  args=types.map((type,i)=>{" & Chr(10)
+    s &= "    const v=args[i];" & Chr(10)
+    s &= "    if(type===" & Str(UXB_TID_STRING) & ") return decode(v);" & Chr(10)
+    s &= "    if(type===" & Str(UXB_TID_I64) & ") return BigInt(v);" & Chr(10)
+    s &= "    if(type===" & Str(UXB_TID_F64) & ") return decodeFloat(v);" & Chr(10)
+    s &= "    const n=Number(v); if(n!==(n|0)) throw Error('UXB_TASK_ARGUMENT_RANGE'); return n;" & Chr(10)
+    s &= "  });" & Chr(10)
+    s &= "  const state=new Int32Array(new SharedArrayBuffer(floatResult?24:16));" & Chr(10)
     s &= "  const channel=stringResult?new wt.MessageChannel():null;" & Chr(10)
     s &= "  channel?.port1.unref();" & Chr(10)
     s &= "  const worker=new wt.Worker(filename,{workerData:{uxbLane:lane,args,state,port:channel?.port2},transferList:channel?[channel.port2]:[]});" & Chr(10)
@@ -56,7 +77,7 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  const fail=()=>{if(Atomics.compareExchange(state,0,0,-1)===0) Atomics.notify(state,0);};" & Chr(10)
     s &= "  worker.once('error',fail);" & Chr(10)
     s &= "  worker.once('exit',()=>{fail(); const t=__uxbTasks.get(id); if(t){t.worker=null;if(Atomics.load(state,0)<0)t.port?.close();}});" & Chr(10)
-    s &= "  __uxbTasks.set(id,{state,worker,wide,port:channel?.port1});" & Chr(10)
+    s &= "  __uxbTasks.set(id,{state,worker,wide,floatResult,port:channel?.port1});" & Chr(10)
     s &= "  return id;" & Chr(10)
     s &= "}" & Chr(10)
     s &= "function __uxbTaskJoin(id,waitOnly=false){" & Chr(10)
@@ -71,6 +92,7 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "  if(waitOnly) return 0;" & Chr(10)
     s &= "  if(Atomics.load(s,0)===-2) throw Error('CANCELLED');" & Chr(10)
     s &= "  if(Atomics.load(s,0)<0) throw Error('UXB_TASK_WORKER_FAILED');" & Chr(10)
+    s &= "  if(task.floatResult) return new Float64Array(s.buffer,16)[0];" & Chr(10)
     s &= "  if(task.port){" & Chr(10)
     s &= "    if(task.value===undefined){" & Chr(10)
     s &= "      const packet=__uxbThreads().receiveMessageOnPort(task.port);" & Chr(10)
@@ -117,7 +139,9 @@ Private Function UXBWebTaskRuntime(ByRef m As MIRModule) As String
     s &= "    Atomics.compareExchange(state,0,0,ok);" & Chr(10)
     s &= "    Atomics.notify(state,0);" & Chr(10)
     s &= "  };" & Chr(10)
-    s &= "  Promise.resolve().then(()=>table[uxbLane](...(port?args.map(encode):args))).then(v=>{" & Chr(10)
+    s &= "  const {types,floatResult}=__uxbLanes.get(uxbLane);" & Chr(10)
+    s &= "  Promise.resolve().then(()=>table[uxbLane](...args.map((v,i)=>types[i]===" & Str(UXB_TID_STRING) & "?encode(v):v))).then(v=>{" & Chr(10)
+    s &= "    if(floatResult){new Float64Array(state.buffer,16)[0]=Number(v);return finish(1,0);}" & Chr(10)
     s &= "    if(port){port.postMessage(decode(v));port.close();return finish(1,0);}" & Chr(10)
     s &= "    if(__uxbLanes.get(uxbLane).wide) return finish(1,BigInt(v)); v=Number(v);" & Chr(10)
     s &= "    if(!Number.isInteger(v) || v!==(v|0)) throw Error('UXB_TASK_RESULT_RANGE');" & Chr(10)
