@@ -149,6 +149,10 @@ def main():
     report = {'compiler': str(compiler), 'compilerSha256': digest(compiler),
               'suite': str(suite), 'engines': opts.engines, 'positiveExecutionOnly': True,
               'cases': [], 'passed': 0, 'failed': 0}
+    # On Linux the CLI may be a stable Wine wrapper. Record the actual
+    # compiler separately without breaking consumers that check the wrapper.
+    executable = Path(os.environ.get('UXB_COMPILER_EXE', compiler)).resolve(strict=True)
+    report['compilerExecutable'] = {'path': str(executable), 'sha256': digest(executable)}
     runtime_dir = os.environ.get('UXB_NATIVE_RUNTIME_DIR')
     runtime_dll = Path(runtime_dir).resolve() / 'uxb_runtime.dll' if runtime_dir else None
     if runtime_dll and any(e in opts.engines for e in ('MIR-x64', 'AST-x64')):
@@ -158,6 +162,9 @@ def main():
         report['nativeRuntime'] = {'directory': str(runtime_dll.parent),
                                   'dllSha256': digest(runtime_dll),
                                   'importLibrarySha256': digest(implib)}
+        if executable != compiler:
+            # Existing evidence joins compare nativeRuntime as a whole.
+            report['nativeRuntime']['compilerExeSha256'] = report['compilerExecutable']['sha256']
         numeric_libs = []
         for module, label in (("bigfp", "bigNumber"), ("fp80", "fp80"), ("fp128", "fp128")):
             library = runtime_dll.parent / f'libuxb_{module}.dll.a'
@@ -339,7 +346,11 @@ def main():
             resources = report.setdefault('resources', {'start': initial_resources, 'samples': []})
             resources['samples'].append(dict(latest, cases=len(report['cases'])))
             report['compact'] = opts.compact
-            (out / 'results.json').write_text(json.dumps(report, ensure_ascii=True, indent=2), encoding='utf8')
+            if digest(executable) != report['compilerExecutable']['sha256'] or digest(compiler) != report['compilerSha256']:
+                raise RuntimeError('Compiler changed during execution')
+            pending = out / 'results.json.tmp'
+            pending.write_text(json.dumps(report, ensure_ascii=True, indent=2), encoding='utf8')
+            pending.replace(out / 'results.json')
     if opts.compact and runtime_cache is not None:
         shutil.rmtree(runtime_cache)
     print(f"Total {len(report['cases'])}; PASS {report['passed']}; FAIL {report['failed']}", flush=True)

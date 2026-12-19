@@ -1,5 +1,6 @@
 """Windows host provider checks and frontend rejections on all six routes."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,13 +23,32 @@ INVALID = {
 
 def check(compiler, dest):
     dest.mkdir(parents=True)
-    host = dest / "windows"
+    host = dest / "six_engines"
+    provider = HERE.parents[1] / "runtime/js/node/uxb_shell.cjs"
+    env = dict(os.environ, NODE_OPTIONS=f'--require="{provider}"')
     subprocess.run([sys.executable, six.__file__, "--compiler", compiler, "--suite", HERE,
-                    "--out", host, "--exact-lines", "--engines", *list(ROUTES)[:4]], check=True)
-    for engine in list(ROUTES)[:4]:
+                    "--out", host, "--exact-lines", "--engines", *ROUTES], check=True, env=env)
+    for engine in ROUTES:
+        eol = os.linesep.encode() if engine in ("JS", "WASM") else b"\r\n"
         folder = host / "options" / engine
-        if (folder / "out.txt").read_bytes() != b"UXB_OK\r\n" or (folder / "err.txt").read_bytes():
+        if (folder / "out.txt").read_bytes() != b"UXB_OK" + eol or (folder / "err.txt").read_bytes():
             raise ValueError(f"Wrong redirected bytes on {engine}")
+
+    # Use finite shell builtins, without child processes or network dependencies.
+    for group, engines, command in [
+        ("win", list(ROUTES)[:4], "for /L %i in (1,1,500000) do @set x=%i"),
+        ("node", ["JS", "WASM"], "for /L %i in (1,1,500000) do @set x=%i" if os.name == "nt"
+         else "i=0; while [ $i -lt 500000 ]; do i=$((i+1)); done"),
+    ]:
+        suite = dest / group
+        (suite / "expected").mkdir(parents=True)
+        (suite / "expired.uxb").write_text(
+            f'DIM rc AS I32\nSHELL "{command}" TIMEOUT 5 CODEVAR rc\nPRINT rc\n'
+            'SHELL "exit 7" CODEVAR rc\nPRINT rc\n', encoding="utf-8")
+        (suite / "expected/expired.txt").write_text("124\n7\n", encoding="utf-8")
+        subprocess.run([sys.executable, six.__file__, "--compiler", compiler, "--suite", suite,
+                        "--out", dest / (group + "_timeout"), "--exact-lines", "--engines",
+                        *engines], check=True, env=env)
 
     raw = six.run([compiler, "mir", HERE / "options.uxb", "--mir-json-out", "options.mir.json"], dest, 30)
     if raw["exitCode"] or raw["timedOut"]:

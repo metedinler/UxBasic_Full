@@ -68,6 +68,9 @@ def check(run):
     events = run / "events/six_engines/results.json"
     if events.exists():
         positives.extend(json.loads(events.read_text(encoding="utf-8"))["cases"])
+    shell = run / "shell/six_engines/results.json"
+    if shell.exists():
+        positives.extend(json.loads(shell.read_text(encoding="utf-8"))["cases"])
     keyboard = run / "keyboard/six_engines/results.json"
     if keyboard.exists():
         positives.extend(json.loads(keyboard.read_text(encoding="utf-8"))["cases"])

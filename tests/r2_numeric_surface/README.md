@@ -11,6 +11,7 @@ python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin
 python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
 python tests/r2_numeric_surface/check_declare.py bin/uxb.exe build/r2-run/declare
 python tests/r2_numeric_surface/check_events.py bin/uxb.exe build/r2-run/events
+python tests/r2_numeric_surface/check_shell.py bin/uxb.exe build/r2-run/shell
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
@@ -479,3 +480,57 @@ sınamasında queue.cjs aynı sırayı ve INKEY bayraklarını denetler.
 Web uygulaması globalThis.uxbKeyInput nesnesinde eşzamanlı inkey(flags)
 ve getkey() sağlar. Kuyruk boşsa inkey sıfır döndürür. getkey bir tuş
 gelene kadar beklemelidir. Sağlayıcı yoksa GETKEY çalışma hatası verir.
+
+### SHELL ve Node izni
+
+`check_shell.py` yalnız güvenilen testler için çalıştırılmalıdır. Node alt
+süreçlerine `runtime/js/node/uxb_shell.cjs` sağlayıcısını yükleyerek işletim
+sistemi komutlarına izin verir. JS ve WASM varsayılan olarak bu yetkiye
+sahip değildir. Sağlayıcı eşzamanlı çalışır, NOWAIT isteğini reddeder.
+Her çalıştırmada boş bir sonuç dizini kullanın. Altı motorun her birinde
+SHELL ve EXECS çıktıları ile hatalı çağrıların tanıları denetlenir. TIMEOUT
+örneği süre içinde tamamlanmayı kapsar. Ayrıca
+`python tests/r2_shell_win64/check_options.py DERLEYICI YENI_DIZIN`
+ile süre aşımının 124 verdiği ve sonraki çağrının bağımsız olduğu
+doğrulanır. Bu sınama alt süreç ağacının sonlandırılmasını kapsamaz.
+
+### DECLARE ve dış yordam denetimi
+
+`check_declare.py` beş yerel örneği ve iki hatalı bildirimi altı motorda
+sınar. `Calibrate` ve `PrintAlias` adlarının içindeki harfler bağlantı
+niteliği sayılmaz. Ayrıca JS ve WASM için gerçek LIB, ALIAS ve birlikte
+kullanıldıkları bildirimlerde DECLARE_EXTERNAL tanısı aranır.
+
+
+### EXECS
+
+`EXECS(komut)` tek bir metin alır ve komutun standart çıktısını STRING
+olarak döndürür. Standart hata akışı bu metne eklenmez. Çıkış kodu ve
+zaman sınırı için SHELL seçeneklerini kullanın. Komut işletim sisteminin
+kabuğuna iletildiği için güvenilmeyen girdileri komut olarak vermeyin.
+
+`check_shell.py` JS ve WASM çıktılarını sağlayıcı kaldırıldıktan sonra
+yeniden çalıştırır. Her ikisinde de UXB_SHELL_HOST_REQUIRED beklenir.
+Yeni raporlar Node sağlayıcısının SHA256 özetini de içerir.
+
+Bağımsız koşunun ardından aynı derleyici kurulu iken
+`python tests/r2_numeric_surface/check_shell_coverage.py build/r2-run/shell`
+komutu yalnızca ölçülen satırları `shell_delta.tsv` içine yazar. Her
+kanıt sırayla eksik ve başarısız kabul edilerek etkilenen satırlar
+kontrol edilir. Genel kapsam tablosu bu komutla değiştirilmez.
+
+`shell_tasks` açık S-146 sınırlarını ayrıca üretir. Güvenilen testlerle
+Node sağlayıcısı etkin durumdayken aşağıdaki komut kullanılabilir.
+
+```bash
+D=/workspace/scratch/uxbasic
+NODE_OPTIONS="--require=$PWD/runtime/js/node/uxb_shell.cjs" UXB_TASK_WORKERS=2 \
+  python3 -B tests/support/run_six_engine_parity.py \
+  --compiler "$D/compiler" --suite tests/r2_numeric_surface/shell_tasks \
+  --out "$D/shell-tasks" --exact-lines --timeout 15
+```
+
+`thread_identity` komut çalıştırmadan STRING görev imzasını sınar.
+`thread_capture` aynı imzayla EXECS çağırır. `thread_numeric` tamsayı
+imzası kullanıp metin sonucunu görev içinde denetler. Bu üç örneğin
+web hedeflerindeki hataları başarı olarak kabul edilmez.

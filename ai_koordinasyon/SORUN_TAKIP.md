@@ -14850,3 +14850,29 @@ Farklı çalışma dizini ve süre aşımı için ek testler gerekli.
 
 Aynı Win64 adayında 13 derleyici güvenlik kontrolü, dosya rolleri ve
 internal_type_literals ile radix örnekleri (12/12) yeniden geçti.
+
+#### KAPSAM-187 devamı ve KAPSAM-188 — Altı motorda SHELL ve EXECS
+
+Full Windows x64 derleyicisi Wine üzerinde çalıştı. AST, MIR, AST-x64,
+MIR-x64, JS ve WASM için aynı beklenen çıktılar kullanıldı. Kurtarma dalının
+c527de8d, 6ec241f1 ve 70a94ad4 değişiklikleri ana dalın iki alanlı MIR
+çağrısına uyarlandı. JS ve WASM komutları yalnız açıkça yüklenen ana makine
+sağlayıcısıyla yürütüyor. Güvenilmeyen kaynaklar için Node sağlayıcısını
+yüklemeyin. Tarayıcıda işletim sistemi yetkisi varsayılmıyor.
+
+- tests/r2_shell_win64/check_options.py ile yedi seçenek birlikte 6/6,
+  dosya baytları ve MIR argüman sayıları doğru. Hatalı türler 42/42.
+  Alt süreç başlatmayan sonlu kabuk döngüsüyle süre aşımı 6/6.
+  TIMEOUT 5 sonunda kod 124, sonraki bağımsız çağrıda 7 alındı.
+- tests/r2_numeric_surface/check_shell.py ile 48/48 yürütme, 72/72 ret.
+  Farklı RUNPATH, stdout ve stderr dosyaları, EXECS ifadesinin tek kez
+  değerlendirilmesi, yerel adlarla çakışma ve kısa devre sınandı.
+  Sağlayıcı kaldırılınca aynı JS ve WASM çıktılarıyla 10/10 kontrol geçti.
+- check_shell_coverage.py ile dokuz R2 satırı ve 240 kanıt bozma kontrolü
+  doğrulandı. [Dokuz satır](../docs/analiz/R2_187_188.tsv).
+  DECLARE denetimleri 42/42, web dış yordam sınırı 6/6, derleyici
+  politika kontrolleri 13/13. KAPSAM-174 tekrar koşusu 66/66.
+- Eski 404 örnek ve 15 ret üzerine TYPE_ERROR ve bu dokuz örnek eklenince
+  414 örnek, 15 ret ve 61 eşleşmemiş satır bulunuyor. Bu birleştirilmiş
+  sayı yeni bir 490 satır koşusu değildir. Üç dosya rolü ayrıca izleniyor.
+  NOWAIT, tüm alt süreçlerin sonlandırılması ve görev içi EXECS açık.
