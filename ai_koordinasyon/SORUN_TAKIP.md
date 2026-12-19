@@ -15491,3 +15491,14 @@ koruyor. Tek grafem olmayan dolgu, atama yapılmadan hata veriyor.
 derleme reddiyle geçti. WSTRING grubunda ayrıca 18 yürütme, 7 ret geçti.
 Bunlar kütüphane işlevleri. Uzun birleştirici dizilerin işlem süresi ve
 metin operatörlerinin anlamı ayrıca değerlendirilmeli.
+
+#### KAPSAM-222 toplu doğrulaması
+
+[Aynı derleme matrisi](../docs/analiz/R2_FULL_222.tsv) önceki 490
+satırla tek tek karşılaştırıldı. Yalnız DECORATOR ve WHILE LET
+eşlemesi eklendi. 430 çalışan örnek, 15 kaldırılmış yazım, 3 araç
+rolü, 3 x64, 15 DLL ve 2 tarayıcı satırında doğrulama var. Eski
+71 maddeden 49'unda kanıt var, 22 madde açık. Ana grupta 1704
+yürütme ve 3642 beklenen ret geçti. Aynı derlemenin ek koşularında
+klavye 6/6, DLL 64 yürütme ve 128 beklenen ret, Canvas iki tarayıcı
+hedefiyle geçti. Bu tablo sonraki derlemelerin sonuçlarını içermez.

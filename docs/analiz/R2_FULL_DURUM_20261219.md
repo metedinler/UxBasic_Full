@@ -1,10 +1,10 @@
 # UXBasic Full Windows x64 doğrulama durumu
 
-[490 satırlık matris](R2_FULL_218.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
+[490 satırlık matris](R2_FULL_222.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
 
-## KAPSAM-218 ölçümü
+## KAPSAM-222 ölçümü
 
-KAPSAM-217 ve TOSTRING içeren, S-227 ilk değer düzeltmesinden önceki
+S-227, DECORATOR ve WHILE LET düzeltmelerini içeren
 Win64 derlemesinde altı motorun 1704 yürütme ve 3642 beklenen tanı kontrolü
 geçti. Aynı testlerde yazılan 48 dosyanın içeriği de doğrulandı.
 Win64 derleyici ve üretilen PE dosyaları Wine, web çıktıları Node,
@@ -13,17 +13,17 @@ uyumluluk sütununda izlenir.
 
 | Sınıf | Satır | Kapsadığı davranış |
 | --- | ---: | --- |
-| SAMPLE_PASS | 428 | Aynı örnek altı motorda çalıştı |
+| SAMPLE_PASS | 430 | Aynı örnek altı motorda çalıştı |
 | REMOVED_PASS | 15 | Kaldırılmış yazım altı motorda reddedildi |
 | TOOL_PASS | 3 | Dosya rolü ve yanlış giriş türü |
 | DLL_PASS | 15 | Dört Windows yolu çalıştı, iki web yolu sağlayıcı gereksinimini bildirdi |
 | x64 | 3 | İki x64 yolu çalıştı, diğer dört yol reddetti |
 | BROWSER_PASS | 2 | Aynı örnekte tarayıcı bağlantısı ve piksel ölçümü, dört yerel profilde ret |
-| UNMAPPED | 24 | Altı profil için eşleşmiş kanıt yok |
+| UNMAPPED | 22 | Altı profil için eşleşmiş kanıt yok |
 
-466 satırda sınama kanıtı var. Hedefe bağlı satırlar tüm profillerde
-çalışan bir komut gibi sayılamaz. 71 maddelik eski açık listede 47 satır
-rapora bağlandı. WEBGPU yalnız kütüphane düzeyinde ölçüldü ve 24 açık
+468 satırda sınama kanıtı var. Hedefe bağlı satırlar tüm profillerde
+çalışan bir komut gibi sayılamaz. 71 maddelik eski açık listede 49 satır
+rapora bağlandı. WEBGPU yalnız kütüphane düzeyinde ölçüldü ve 22 açık
 satırdan biri olarak kaldı.
 
 **Ek gruplar** ana koşudan ayrı raporlanır. Aynı kaynak birden fazla
@@ -44,12 +44,12 @@ test grubunda kullanılabildiğinden sonuçlar genel toplama eklenmedi.
 Klavye koşusu ayrı çalıştı ve 6/6 temiz kapandı. SWI-Prolog sağlayıcısı için
 UXB_SWIPL, kurulu swipl.exe yolunu gösterdi. Sağlayıcı testleri 64/64 geçti.
 Win64 derleyici SHA-256 özeti
-`72b95bf5feb959586e7ff4d7153a48f80a736074af2ad65fb9b98ffbd6ccfc87`.
+`5125fe73f3109ed15498f64c15d0192cf3f70109865341be304a0a7e495763d4`.
 
 ```bash
 python tests/r2_numeric_surface/check_canvas.py COMPILER CANVAS
 python tests/r2_numeric_surface/check_canvas_integrity.py CANVAS
-python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_218.tsv
+python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_222.tsv
 ```
 
 RUN ve PROVIDERS aynı derlemenin [ana koşu](../../tests/r2_numeric_surface/README.md)
@@ -64,12 +64,15 @@ R2'deki bir satır için tek örneğin çalışması o özelliğin tüm davranı
 | --- | --- | --- |
 | Sahiplik ve üretim | BORROWED, OWNED | Sahipten kısa ömürlü kullanım, geçersiz aktarım reddi ve üretilen üye çakışması |
 | Tür ve çağrı sınırları | VARIANT, FUNCTION_PTR, DLL_HANDLE, JS_OBJECT, WASM_EXTERNREF | Tür doğrulama, uygun sağlayıcıyla gerçek çağrı, yanlış imza ve geçersiz ömür reddi |
-| Sınıf ve sözleşmeler | ADAPT, DECORATOR, INJECT | Kalıtım yolu, üye seçimi, yordam öncesi ve sonrası durum, eksik veya çelişen tanım |
-| İterasyon ve akış | FOR AWAIT, WHILE LET, YIELD, STREAM, STREAM OF T, OBSERVABLE, OBSERVABLE OF T, TABLE, TABLE OF T | Bir kez değerlendirme, boş ve hatalı akış, erken çıkış, iptal sonrası sahiplik |
+| Sınıf ve sözleşmeler | ADAPT, INJECT | Kalıtım yolu, üye seçimi, yordam öncesi ve sonrası durum, eksik veya çelişen tanım |
+| İterasyon ve akış | FOR AWAIT, YIELD, STREAM, STREAM OF T, OBSERVABLE, OBSERVABLE OF T, TABLE, TABLE OF T | Bir kez değerlendirme, boş ve hatalı akış, erken çıkış, iptal sonrası sahiplik |
 | Eşzamanlılık | ACTOR CLASS, TASKSCOPE, DATA_PARALLEL | Gerçek işçi, iptal, hata yayılımı, kapsamdan çıkışta bekleme ve veri tutarlılığı |
 | Sağlayıcılar | SERVER, WEBGPU | Dil üzerinden gerçek sağlayıcıya ulaşma ve sağlayıcı olmadığında açık ret |
 
 ## R2 dışındaki ve kısmi işler
+
+* WHILE LET ölçümü OPTION OF I32 ile sınırlı. DECORATOR, CLASS
+  üzerindeki sabit değerli etiketleri kapsıyor.
 
 * [EFFECTS](R2_210_EFFECTS.tsv) için dinamik alıcılar, kapanışlar ve tüm sağlayıcı etkileri açık.
 * KAPSAM-174 için geçerli ve geçersiz REF örnekleri bulunuyor. Eşzamanlı yeniden
@@ -137,8 +140,7 @@ KAPSAM-218 sonunda kalan 16 yürütme hatası giderildi.
 
 [DECORATOR](R2_220_DECORATOR.tsv) için 48/48 kontrol geçti.
 Sınıf etiketleriyle birlikte 71 maddenin 48'inde bağımsız örnek var.
-23 maddeye henüz örnek bağlanmadı. Üstteki tek derleme matrisi bu
-ayrı ölçümü içermiyor. İlk ölçümde işaretli sayı reddi görüldü.
+23 maddeye henüz örnek bağlanmadı. Bu ölçüm KAPSAM-222 koşusunda tekrarlandı. İlk ölçümde işaretli sayı reddi görüldü.
 Düzeltme sonrası örnek ve tanılar aynı derleyici ile yeniden çalıştırıldı.
 
 ### KAPSAM-220 yeniden ölçümü
