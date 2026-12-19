@@ -23,7 +23,7 @@ def rows(path):
         return list(csv.DictReader(stream, delimiter="\t"))
 
 
-def write(delta, run, dest):
+def write(delta, run, dest, *, live=False):
     module = load(delta / "six_engines/results.json")
     native = load(run / "native/results.json")
     for field, key in (("compilerExecutable", "sha256"), ("nativeRuntime", "dllSha256"),
@@ -60,13 +60,29 @@ def write(delta, run, dest):
     if diagnostics:
         raise ValueError(diagnostics)
 
-    # Revalidate the measured subset instead of trusting an editable TSV.
-    from check_full_delta import SELECTED, verify
-    verify(delta)
-    baseline = rows(DOCS / "R2_20261217.tsv")
-    current = {r["Öğe"]: r for r in rows(delta / "delta.tsv")}
-    if len(baseline) != 490 or len(current) != len(SELECTED) or current.keys() & set(LIBRARIES.values()) != {"MATH"}:
-        raise ValueError("Unexpected coverage inputs")
+    # Never use historical results to fill holes in a fresh run.
+    if live:
+        from coverage import write_coverage
+        from check_coverage import check
+        check(delta)
+        write_coverage(delta)
+        baseline = rows(delta / "r2.tsv")
+        current = {r["Öğe"]: r for r in baseline if r["Test"]}
+        if len(baseline) != 490 or len({r["Öğe"] for r in baseline}) != 490:
+            raise ValueError("Missing or duplicate R2 rows")
+        if any(r[e] in ("FAIL", "INCOMPLETE") for r in baseline for e in COMMANDS):
+            raise ValueError("Incomplete run")
+        if module["failed"] or not all(c["passed"] for c in load(delta / "results.json")["checks"]):
+            raise ValueError("Failed execution or diagnostic")
+    else:
+        from check_full_delta import SELECTED, verify
+        verify(delta)
+        baseline = rows(DOCS / "R2_20261217.tsv")
+        current = {r["Öğe"]: r for r in rows(delta / "delta.tsv")}
+        if len(baseline) != 490 or len(current) != len(SELECTED):
+            raise ValueError("Unexpected coverage inputs")
+    if current.keys() & set(LIBRARIES.values()) != {"MATH"}:
+        raise ValueError("Unexpected provider overlap")
     programs = {name: stem for stem, name in LIBRARIES.items()}
     with dest.open("w", encoding="utf8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
@@ -75,17 +91,29 @@ def write(delta, run, dest):
             name = base["Öğe"]
             row = current.get(name, base)
             values = [row[engine] for engine in COMMANDS]
-            evidence = ("KAPSAM-198" if name == "STRINGX" else "KAPSAM-195") if name in current else "R2_20261217"
+            if live:
+                evidence = "FULL_RUN" if name in current else "-"
+            elif name in current:
+                evidence = "KAPSAM-198" if name == "STRINGX" else "KAPSAM-195"
+            else:
+                evidence = "R2_20261217"
             stem = row["Test"]
             if name in programs and name not in current:
-                evidence = "KAPSAM-197"
+                evidence = "WIN64_PROVIDER_RUN" if live else "KAPSAM-197"
                 stem = programs[name]
                 values = ["DLL_REQUIRED" if e in ("JS", "WASM") else "DLL_PASS" for e in COMMANDS]
-            if name in current or name in programs:
+            if not live and (name in current or name in programs):
                 if base["AST"] != "UNMAPPED" or row["R2"] != base["R2"]:
                     raise ValueError(f"Unexpected baseline for {name}")
             writer.writerow([row["R2"], name, row["Tür"], stem, *values, evidence, programs.get(name, "-")])
 
 
 if __name__ == "__main__":
-    write(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--live", action="store_true", help="Only fresh evidence, no historical baseline")
+    parser.add_argument("suite", type=Path)
+    parser.add_argument("providers", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    write(args.suite.resolve(), args.providers.resolve(), args.output.resolve(), live=args.live)

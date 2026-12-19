@@ -15035,3 +15035,25 @@ gelen ayraçlar, Türkçe metin ve çakışan aramayı içerir. Her test,
 kaldırılmış biçim, 3 araç, 3 x64 ayrımı ve 15 DLL örneği bulunuyor.
 71 satırdan 36'sı eşleşti. 35 satır açık. Bu dökümde tarihsel temel
 ölçüm ile yeniden çalıştırılan örneklerin kaynağı ayrı gösterildi.
+
+#### KAPSAM-199 — Altı motorun tarihsel sonuç taşımayan R2 koşusu
+
+Kaynak dc6bdb72, Windows x64 çıktıları Wine64, JS ve WASM Node üzerinde.
+Derleyici SHA-256 `3ec29c343fc40629517395610795cd2744ee91d938bcf5b4442f91883d8a01c3`.
+Çalışma zamanı SHA-256 `5bd8bc01c5e110a20b83366b6315557ede824e9cb6eb94768dfd4c38c3cd6e7c`.
+AST ve AST-x64 uyumluluk yolları ayrı sütundadır.
+
+Ana koşuda 284 program × 6 motor için 1.704/1.704 beklenen yürütme
+sonucu ve 3.642/3.642 olumsuz denetim geçti. Dosya çıktılarında 48
+bayt karşılaştırması da doğru. Ek denetimlerde EVENT/SLOT 216, DECLARE
+48, WSTRING 18 yürütme ve 7 ret, dosya türleri 212, dışa aktarma 72,
+klavye 6, VAL 11 iç çağrı ve 66 doğrudan kullanım reddi doğrulandı.
+Araç kanıtlarında 36, kabuk kanıtlarında 240 değiştirme deneyi geçti.
+
+[Gerçek koşu](../docs/analiz/R2_FULL_199.tsv) 440 satırı ana testlerden,
+15 satırı aynı derleyiciyle ölçülen Win64 sağlayıcılarından topladı.
+419 altı motor örneği, 15 kaldırılmış biçim, 3 araç rolü, 3 x64 ayrımı
+ve 15 DLL ayrımı var. 35 satır eşleşmedi. 455 satırın tamamı altı
+motorda çalıştırılabilir işlev anlamına gelmez. Rapor üreteci
+[--live seçeneğiyle](../tests/r2_win64_providers/README.md) önceki
+sonuçları okumadan çalışır.

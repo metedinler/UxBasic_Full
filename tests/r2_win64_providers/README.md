@@ -77,3 +77,18 @@ wine64 "$d/onnx_version.exe" 1.29.0
 Sürüm denetiminde onnxruntime.dll, Protobuf, RE2, ONNX, libstdc++ ve
 eşleşen Abseil DLL sürümleri Windows arama yolunda olmalıdır. Test edilen
 MSYS2 paketlerinde ONNX Runtime için 2605 ve Protobuf için 2608 gerekti.
+
+### Geçmiş raporu kullanmadan ölçme
+
+tests/r2_numeric_surface/README.md içindeki altı motorlu ana koşuyu ve
+ek kontrolleri çalıştırın. Wine üzerinde check_keyboard.sh betiğini de
+çalıştırın. Aynı derleyici, çalışma zamanı ve içe aktarma kitaplığı ile
+sağlayıcıları ölçtükten sonra aşağıdaki komutu kullanın.
+
+```sh
+python tests/r2_win64_providers/report.py --live build/r2-run build/providers build/full-live.tsv
+```
+
+FULL_RUN ana ölçümü, WIN64_PROVIDER_RUN ayrı sağlayıcı grubunu gösterir.
+Eşleşmeyen satırlar UNMAPPED kalır. Tarihsel TSV okunmaz. Bu kipte
+eksik veya başarısız eşleştirilmiş kontroller raporu durdurur.
