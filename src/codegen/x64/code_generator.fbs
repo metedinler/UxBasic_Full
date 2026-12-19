@@ -1668,7 +1668,7 @@ Private Function X64EmitStoreIndexedLocalXmm(ByRef ps As ParseState, ByRef cg As
     Dim localOffset As Integer
     Dim slotCount As Integer
     If X64TryFindLocalInfo(cg, varName, localOffset, slotCount) = 0 Then Return 0
-    If X64SdaKind(ps, varName) <> 0 Then
+    If X64SdaKind(ps, varName) <> 0 OrElse X64HasRefSlot(cg, varName) Then
         If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
         If X64EmitSdaElementAddr(ps, cg, varName) = 0 Then Return 0
         X64EmitText cg, IIf(X64SdaStride(ps, varName) = 4, "    movss [rcx], xmm0", "    movsd [rcx], xmm0")
@@ -1712,7 +1712,7 @@ Private Function X64EmitStoreIndexedGlobalXmm(ByRef ps As ParseState, ByRef cg A
     Dim labelText As String
     Dim slotCount As Integer
     If X64TryFindGlobalInfo(cg, varName, labelText, slotCount) = 0 Then Return 0
-    If X64SdaKind(ps, varName) <> 0 Then
+    If X64SdaKind(ps, varName) <> 0 OrElse X64HasRefSlot(cg, varName) Then
         If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
         If X64EmitSdaElementAddr(ps, cg, varName) = 0 Then Return 0
         X64EmitText cg, IIf(X64SdaStride(ps, varName) = 4, "    movss [rcx], xmm0", "    movsd [rcx], xmm0")
@@ -1756,7 +1756,7 @@ Private Function X64EmitLoadIndexedLocalXmm(ByRef ps As ParseState, ByRef cg As 
     Dim baseOffset As Integer
     Dim slotCount As Integer
     If X64TryFindLocalInfo(cg, varName, baseOffset, slotCount) = 0 Then Return 0
-    If X64SdaKind(ps, varName) <> 0 Then
+    If X64SdaKind(ps, varName) <> 0 OrElse X64HasRefSlot(cg, varName) Then
         If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
         If X64EmitSdaElementAddr(ps, cg, varName) = 0 Then Return 0
         X64EmitText cg, IIf(X64SdaStride(ps, varName) = 4, "    movss xmm0, [rcx]", "    movsd xmm0, [rcx]")
@@ -1802,7 +1802,7 @@ Private Function X64EmitLoadIndexedGlobalXmm(ByRef ps As ParseState, ByRef cg As
     Dim labelText As String
     Dim slotCount As Integer
     If X64TryFindGlobalInfo(cg, varName, labelText, slotCount) = 0 Then Return 0
-    If X64SdaKind(ps, varName) <> 0 Then
+    If X64SdaKind(ps, varName) <> 0 OrElse X64HasRefSlot(cg, varName) Then
         If X64EmitExprToRax(ps, indexExpr, cg, errText) = 0 Then Return 0
         If X64EmitSdaElementAddr(ps, cg, varName) = 0 Then Return 0
         X64EmitText cg, IIf(X64SdaStride(ps, varName) = 4, "    movss xmm0, [rcx]", "    movsd xmm0, [rcx]")
@@ -3844,6 +3844,7 @@ Private Sub EmitFunctionEpilog(ByRef cg As X64CodegenContext, ByVal sourcePS As 
                         X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx)) & ", 0"
                         X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx) + 8) & ", 0"
                         X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx) + 16) & ", -1"
+                        If gX64LocalSlots(textIdx) = 4 Then X64EmitText cg, "    mov qword " & X64FormatRbpRef(gX64LocalOffsets(textIdx) + 24) & ", 0"
                         Continue For
                     End If
                     Dim initOwnerType As String
@@ -6262,6 +6263,21 @@ End Function
 ' S-529: DIM / REDIM [PRESERVE] of a dynamic scalar array (see x64_codegen_dynamic_class_arrays.fbs). DIM creates the three-qword
 ' descriptor (global, or a frame slot of the routine that declares it) and allocates the first block; REDIM works on the
 ' descriptor that already exists and resizes it (PRESERVE keeps the overlapping elements).
+Private Function X64ReleaseArray(ByRef ps As ParseState, ByRef cg As X64CodegenContext, ByRef declName As String, ByRef errText As String) As Integer
+    If X64SdaDescriptorToReg(cg, declName, "rcx") = 0 Then
+        errText = "x64-codegen: unallocated array descriptor missing: " & declName
+        Return 0
+    End If
+    X64EmitText cg, "    xor edx, edx"
+    X64EmitText cg, "    mov r8, -1"
+    If X64DropRetiredFields(ps, cg, declName, 0, errText) = 0 Then Return 0
+    Dim resetFlags As ULongInt = 13835058055282163712ULL Or CULngInt(X64SdaStride(ps, declName))
+    X64EmitText cg, "    mov r9, " & LTrim(Str(resetFlags))
+    X64EmitCall0 cg, "__uxb_rt_array_resize"
+    X64AdvanceVersion cg, declName
+    Return 1
+End Function
+
 Private Function X64EmitSdaDeclaration(ByRef ps As ParseState, ByVal stmtNode As Integer, ByVal declNode As Integer, ByRef declName As String, ByRef cg As X64CodegenContext, ByRef errText As String) As Integer
     Dim isRedim As Integer = IIf(ps.ast.nodes(declNode).kindId = UXB_AST_KIND_REDIM_DECL Or ps.ast.nodes(stmtNode).kindId = UXB_AST_KIND_REDIM_STMT, 1, 0)
     Dim keepOld As Integer = IIf(isRedim <> 0 And ps.ast.nodes(stmtNode).opNormalizedId = UXB_OP_LEGACY_PRESERVE, 1, 0)
@@ -6277,11 +6293,11 @@ Private Function X64EmitSdaDeclaration(ByRef ps As ParseState, ByVal stmtNode As
     End If
     If isRedim = 0 Or exists = 0 Then
         If cg.currentRoutineLabel = "" Then
-            X64EnsureGlobalSymbol(cg, declName, 3, 8)
+            X64EnsureGlobalSymbol(cg, declName, 4, 8)
         Else
-            localOffset = X64EnsureLocalSlot(cg, declName, 3, 8)
+            localOffset = X64EnsureLocalSlot(cg, declName, 4, 8)
             Dim sdaMapErr As String
-            If VarMappingAddLocalChecked(cg.localVars, cg.currentRoutineLabel, declName, localOffset, 3, sdaMapErr) = 0 Then
+            If VarMappingAddLocalChecked(cg.localVars, cg.currentRoutineLabel, declName, localOffset, 4, sdaMapErr) = 0 Then
                 errText = sdaMapErr
                 Return 0
             End If
@@ -6301,17 +6317,7 @@ Private Function X64EmitSdaDeclaration(ByRef ps As ParseState, ByVal stmtNode As
         unallocatedChild = ps.ast.nodes(unallocatedChild).nextSibling
     Loop
     If unallocatedBounds <> 0 Then
-        If X64SdaDescriptorToReg(cg, declName, "rcx") = 0 Then
-            errText = "x64-codegen: unallocated array descriptor missing: " & declName
-            Return 0
-        End If
-        X64EmitText cg, "    xor edx, edx"
-        X64EmitText cg, "    mov r8, -1"
-        If X64DropRetiredFields(ps, cg, declName, 0, errText) = 0 Then Return 0
-        Dim resetFlags As ULongInt = 13835058055282163712ULL Or CULngInt(X64SdaStride(ps, declName))
-        X64EmitText cg, "    mov r9, " & LTrim(Str(resetFlags))
-        X64EmitCall0 cg, "__uxb_rt_array_resize"
-        Return 1
+        Return X64ReleaseArray(ps, cg, declName, errText)
     End If
     Return X64SdaResize(ps, cg, declNode, declName, keepOld, errText)
 End Function
@@ -6450,6 +6456,9 @@ Private Function X64EmitDimStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer
                 hasInitExpr = 1
                 Dim initExpr As Integer
                 initExpr = ps.ast.nodes(subNode).left
+                Dim bindResult As Integer = X64BindNamedRef(ps, cg, declName, initExpr, errText)
+                If bindResult < 0 Then Return 0
+                If bindResult > 0 Then Exit Do
                 Dim declType As String
                 declType = ""
                 If X64FindDeclaredTypeName(ps, declName, declType) <> 0 Then
@@ -9233,6 +9242,10 @@ Private Sub X64ReleaseCallText(ByRef cg As X64CodegenContext, ByVal firstText As
 End Sub
 
 Private Function X64EmitRoutineArgToRax(ByRef ps As ParseState, ByVal argNode As Integer, ByRef cg As X64CodegenContext, ByRef paramType As String, ByRef errText As String, ByVal descScratchOffset As Integer = -1) As Integer
+    If argNode >= 0 AndAlso ps.ast.nodes(argNode).kindId = UXB_AST_KIND_IDENTIFIER AndAlso Left(UCase(paramType), 7) = "REF TO " Then
+        Dim refArg As String = ps.ast.nodes(argNode).value
+        If X64HasRefSlot(cg, refArg) Then Return X64RefMetadata(cg, refArg, "rax")
+    End If
     If Right(X64Upper(Trim(paramType)), 2) = "[]" Then Return X64EmitArrayArgBaseToRax(ps, argNode, cg, errText, descScratchOffset)
     Dim textOffset As Integer
     If X64TypeNameIsStringLike(paramType) <> 0 Then
@@ -9818,6 +9831,13 @@ Private Function X64EmitCallNode(ByRef ps As ParseState, ByVal nodeIdx As Intege
     Dim calleeName As String
     calleeName = Trim(ps.ast.nodes(nodeIdx).value)
     If calleeName = "" Then calleeName = "__uxb_unknown_call"
+    If UCase(calleeName) = "ERASE" AndAlso X64ChildCount(ps, nodeIdx) = 1 Then
+        Dim eraseArg As Integer = X64ChildAt(ps, nodeIdx, 0)
+        If eraseArg >= 0 AndAlso ps.ast.nodes(eraseArg).kindId = UXB_AST_KIND_IDENTIFIER Then
+            Dim eraseKey As String = ps.ast.nodes(eraseArg).value
+            If X64SdaKind(ps, eraseKey) Then Return X64ReleaseArray(ps, cg, eraseKey, errText)
+        End If
+    End If
     If UCase(calleeName) = "REF" AndAlso X64ChildCount(ps, nodeIdx) = 1 Then
         Dim fieldArg As Integer = X64ChildAt(ps, nodeIdx, 0)
         If fieldArg >= 0 AndAlso ps.ast.nodes(fieldArg).kindId = UXB_AST_KIND_IDENTIFIER Then
@@ -10267,6 +10287,10 @@ End Function
 Private Function X64ExprIsStringLike(ByRef ps As ParseState, ByVal exprNode As Integer, ByRef cg As X64CodegenContext) As Integer
     Dim refElem As String
     If X64InlineRefElementType(ps, exprNode, refElem) Then Return X64TypeNameIsStringLike(refElem)
+    If exprNode >= 0 AndAlso exprNode < ps.ast.count AndAlso ps.ast.nodes(exprNode).kindId = UXB_AST_KIND_CALL_EXPR Then
+        Dim refKey As String = ps.ast.nodes(exprNode).value
+        If X64HasRefSlot(cg, refKey) Then Return X64ArrayElemIsStringLike(cg, refKey)
+    End If
     Dim taskSym As String, taskType As String, taskRecv As Integer, taskArgs As Integer
     If X64TaskMemberInfo(ps, exprNode, cg, taskSym, taskType, taskRecv, taskArgs) <> 0 Then Return X64TypeNameIsStringLike(taskType)
     If exprNode < 0 Or exprNode >= ps.ast.count Then Return 0
@@ -11085,6 +11109,8 @@ Private Function X64EmitAssignStmt(ByRef ps As ParseState, ByVal nodeIdx As Inte
 
     If lhsKindId = UXB_AST_KIND_IDENTIFIER Or lhsKindId = UXB_AST_KIND_LONG_IDENTIFIER Then
         lhsName = Trim(ps.ast.nodes(lhs).value)
+        Dim bindResult As Integer = X64BindNamedRef(ps, cg, lhsName, rhs, errText)
+        If bindResult <> 0 Then Return IIf(bindResult > 0, 1, 0)
     ElseIf X64TryExtractIndexedTarget(ps, lhs, lhsName, lhsIndexExpr) <> 0 Then
         If InStr(lhsName, ".") > 0 Then
             lhsKindId = UXB_AST_KIND_FIELD_EXPR

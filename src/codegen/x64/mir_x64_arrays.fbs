@@ -438,30 +438,58 @@ Private Function MIRX64OwnsVersion(ByRef cg As MIRX64Context, ByVal idx As Integ
     Return cg.arrays(idx).isParam = 0 OrElse MIRX64IsFrameArray(cg, cg.arrays(idx).nameText) <> 0
 End Function
 
+Private Function MIRX64CheckedArrayArgument(ByRef cg As MIRX64Context, ByRef key As String, ByVal reg As String, ByRef errText As String) As Integer
+    Dim ownerOff As Integer, snapOff As Integer
+    If MIRX64FindLocalOffset(cg, MIRX64FrameArraySlotName(key, "REF_OWNER"), ownerOff) = 0 Then Return MIRX64EmitArrayDescriptorAddrToReg(cg, key, reg, errText)
+    If MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(key), snapOff) = 0 Then Return 0
+    Dim bad As String = MIRX64NextLabel(cg, "expired_argument")
+    Dim good As String = MIRX64NextLabel(cg, "valid_argument")
+    MIRX64Emit cg, "    mov " & reg & ", " & MIRX64RbpRef(ownerOff)
+    MIRX64Emit cg, "    test " & reg & ", " & reg
+    MIRX64Emit cg, "    jz " & bad
+    MIRX64Emit cg, "    mov r11, " & MIRX64RbpRef(snapOff)
+    MIRX64Emit cg, "    cmp r11, [" & reg & " + 24]"
+    MIRX64Emit cg, "    je " & good
+    MIRX64Emit cg, bad & ":"
+    If MIRX64EmitArrayAllocErrorExit(cg, "invalid or expired REF generation", errText) = 0 Then Return 0
+    MIRX64Emit cg, good & ":"
+    Return 1
+End Function
+
 Private Function MIRX64TransferVersion(ByRef cg As MIRX64Context, ByRef ins As MIRIRInstruction, ByRef errText As String) As Integer
     Dim dstOff As Integer, srcOff As Integer, ai As Integer
     If MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(ins.result), dstOff) = 0 Then Return 1
+    Dim dstOwner As Integer, srcOwner As Integer
+    If MIRX64FindLocalOffset(cg, MIRX64FrameArraySlotName(ins.result, "REF_OWNER"), dstOwner) = 0 Then Return 0
     If MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(ins.operands(0)), srcOff) Then
-        MIRX64Emit cg, "    mov r10, " & MIRX64RbpRef(srcOff)
+        If MIRX64FindLocalOffset(cg, MIRX64FrameArraySlotName(ins.operands(0), "REF_OWNER"), srcOwner) = 0 Then Return 0
+        MIRX64Emit cg, "    mov r10, " & MIRX64RbpRef(srcOwner)
+        MIRX64Emit cg, "    mov r11, " & MIRX64RbpRef(srcOff)
     ElseIf MIRX64FindArrayIndex(cg, ins.operands(0), ai) AndAlso MIRX64OwnsVersion(cg, ai) Then
         If MIRX64EmitArrayDescriptorAddrToReg(cg, ins.operands(0), "r10", errText) = 0 Then Return 0
-        MIRX64Emit cg, "    mov r10, [r10 + 24]"
+        MIRX64Emit cg, "    mov r11, [r10 + 24]"
     Else
-        MIRX64Emit cg, "    mov r10, -1"
+        MIRX64Emit cg, "    xor r10d, r10d"
+        MIRX64Emit cg, "    mov r11, -1"
     End If
-    MIRX64Emit cg, "    mov " & MIRX64RbpRef(dstOff) & ", r10"
+    MIRX64Emit cg, "    mov " & MIRX64RbpRef(dstOwner) & ", r10"
+    MIRX64Emit cg, "    mov " & MIRX64RbpRef(dstOff) & ", r11"
     Return 1
 End Function
 
 Private Function MIRX64EmitRefAliasElementAddress(ByRef cg As MIRX64Context, ByVal arrIdx As Integer, ByRef indexOperand As String, ByRef regName As String, ByRef errText As String) As Integer
     If MIRX64LoadOperandToReg(cg, indexOperand, "rax", errText) = 0 Then Return 0
-    If MIRX64EmitArrayBoundsCheck(cg, arrIdx, "rax", errText) = 0 Then Return 0
-    If cg.arrays(arrIdx).isParam <> 0 Then
-        ' rdx = descriptor address (set by the bounds check)
-        MIRX64Emit cg, "    sub rax, qword [rdx + 8]"
-    Else
-        MIRX64Emit cg, "    sub rax, qword [rel " & cg.arrays(arrIdx).labelText & " + 8]"
-    End If
+    ' r10 is the actual descriptor captured on this execution path.
+    Dim bad As String = MIRX64NextLabel(cg, "ref_bounds")
+    Dim good As String = MIRX64NextLabel(cg, "ref_in_range")
+    MIRX64Emit cg, "    cmp rax, [r10 + 8]"
+    MIRX64Emit cg, "    jl " & bad
+    MIRX64Emit cg, "    cmp rax, [r10 + 16]"
+    MIRX64Emit cg, "    jle " & good
+    MIRX64Emit cg, bad & ":"
+    If MIRX64EmitArrayAllocErrorExit(cg, "array index out of bounds " & cg.arrays(arrIdx).nameText, errText) = 0 Then Return 0
+    MIRX64Emit cg, good & ":"
+    MIRX64Emit cg, "    sub rax, [r10 + 8]"
     MIRX64Emit cg, "    imul rax, " & MIRX64ToStr(cg.arrays(arrIdx).elementBytes)
     MIRX64Emit cg, "    add r11, rax"
     MIRX64Emit cg, "    mov " & regName & ", r11"
@@ -480,6 +508,11 @@ Function MIRX64EmitArrayAddressToReg(ByRef cg As MIRX64Context, ByRef arrayName 
         Dim validRef As String = MIRX64NextLabel(cg, "ref_valid")
         Dim snapOff As Integer
         If MIRX64OwnsVersion(cg, arrIdx) AndAlso MIRX64FindLocalOffset(cg, MIRX64RefSnapshot(arrayName), snapOff) Then
+            Dim ownerOff As Integer
+            If MIRX64FindLocalOffset(cg, MIRX64FrameArraySlotName(arrayName, "REF_OWNER"), ownerOff) = 0 Then Return 0
+            MIRX64Emit cg, "    mov r10, " & MIRX64RbpRef(ownerOff)
+            MIRX64Emit cg, "    test r10, r10"
+            MIRX64Emit cg, "    jz " & invalidRef
             MIRX64Emit cg, "    mov rax, " & MIRX64RbpRef(snapOff)
             MIRX64Emit cg, "    cmp rax, [r10 + 24]"
             MIRX64Emit cg, "    jne " & invalidRef

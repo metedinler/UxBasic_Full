@@ -14711,3 +14711,23 @@ ve INKEY için Full 139 kanıtı eksik kaldı. R2_20261217.tsv son tam
 sınıflandırma olan 137'yi koruyor. Buluttaki full139-evidence.zip
 içinde 15.035 dosya doğrulandı. GitHub Win64 CI çalışması 50237162976
 başarısız. Adım listesi boş ve günlük isteği 404 döndü.
+
+#### KAPSAM-174 • Windows x64 ve ELF64 doğrulaması, 19 Aralık 2026
+
+Durum: adlandırılmış dizi, koşullu bağ ve çağrıya giriş düzeltildi.
+AST-x64 artık REF ile kullanılan tek boyutlu skaler dizi için tanımlayıcı
+ve kuşak saklıyor. MIR-x64, çalıştırılan atamanın sahibini kopyalıyor.
+ELF64 ve MIR-x64 çağrıdan önce kuşağı denetliyor. AST-x64 REF parametresi
+başvuru verisi üzerinden erişiyor. ERASE eski bağı geçersiz kılıyor.
+
+tests/r2_ptr_ref/generation_errors.json ile 6 olumlu ve 5 olumsuz program,
+AST, MIR, AST-x64, MIR-x64, JS, WASM ve ELF64 üzerinde 77/77 geçti.
+Windows hedefleri MinGW ve NASM ile üretildi ve Wine üzerinde çalıştı.
+Koşullu seçim 41, 93, 41 döndürdü. ref_param_live 99 yazdı.
+ref_param_bad geçersiz kuşak tanısı verdi. Her iki depodaki kaynaklardan
+derlenen araçlar kullanıldı. İlk altı hedef Full, ELF64 Linux.
+
+Kalan sınırlar: Çağrı sürerken başka bir bağ üzerinden yeniden boyutlandırma,
+eşzamanlı erişim, ödünç alınmış üç alanlı dış tanımlayıcılar ve başarısız
+ayırma sonrası eski bağın korunması bu testlerle kanıtlanmadı. Bu alanlar
+doğrulanana kadar genel yaşam süresi maddesi açık kalıyor.
