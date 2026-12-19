@@ -14888,7 +14888,7 @@ Bu örnekler içe aktarılan işlevi çağırmıyor. R2 .ASM ve .NASM açık.
   execs-a49d9c78.zip SHA256 62c4993e334d7e4f46d7df1b908d889a25fbb944801a6becc53e15345089cd37.
   Ara ikililerin yalnız özetleri manifest.json içinde tutuldu.
 
-### S-146 • Web görevlerinde STRING ve EXECS açık
+### S-146 • Web görevlerinde STRING ve EXECS (aşağıdaki üç örnek giderildi)
 
 tests/r2_numeric_surface/shell_tasks altındaki üç program Windows
 yollarında 12/12 geçti. JS ve WASM 0/6. thread_identity ve thread_capture
@@ -14898,3 +14898,31 @@ için iki motorda UXB_TASK_LANE_UNSUPPORTED alındı. isolated_task.fbs
 içindeki UXBTaskIsolated yalnız sayısal yerel değişken ve sınırlı işlem
 kümesini kabul ediyor. İşçiler arası metin taşıma ve izinli sağlayıcı
 çağrısı doğrulanmadan bu örnekler kapanmayacak.
+
+**Düzeltme ve yeniden ölçüm** — Metin parametresi ve sonucu olan
+görevlerde Node işçisine değerin kopyası gönderiliyor. WASM alıcı örnekte
+kendi metin tanımlayıcısını oluşturuyor. Sonuç MessageChannel ile
+iletilip ilk okumada saklanıyor. Sonraki JOIN aynı değeri döndürüyor.
+Sayısal görevler önceki SharedArrayBuffer yolunda. Web için izin verilen
+yerel metin işlemleri ile EXECS eklendi. Yerel Win64 işçi seçim kuralı
+değişmedi. Node komut sağlayıcısı açıkça yüklenmedikçe işçi komut çalıştıramaz.
+
+9cc77aa9 sürümünde önceki altı web hatası giderildi. İlk olumsuz
+kontrol 42/48 geçti. SPAWN yalnız sayısal parametrelerde atama
+uyumunu denetlediği için altı motor da STRING bekleyen göreve 42
+aktarımını kabul ediyordu. Metin parametreleri de atama denetimine alındı.
+
+Win64 0.2.7 SHA256 3b8442c92baabf830ba7382ebac1b8760c33367e543c62b1cd9e968d94c342dd.
+UXB_TASK_WORKERS=2 ile tests/r2_task_workers/check.py --shell
+30/30, temel 30/30, --wide 12/12 ve --many 12/12. Gerçek işçi
+kimlikleri ve girdileri kontrol edildi. Unicode ve boş metin, yeniden
+okuma, grup bekleme, yinelenen ADD ve biten görevi iptal etme geçti.
+Sağlayıcı kapalı dört deneme beklendiği gibi reddedildi.
+check_negative.py 54/54 geçti. Zombi tabanı 536 kaldı. İşlem sayacı
+609 ile başlayıp 609 ile bitti. Gözetici 11 süreç topladı.
+
+Kapsam aynı türde metin parametreleri ve metin sonucu ile yerel metin
+kullanan I32 görevidir. Genel karma imzalar, başka sağlayıcılar ve tüm
+S-146 kapsamı açık. Yeni R2 satırı sayılmadı. Önceki başarısız koşu
+dahil raporlar ve dosya özetleri task-3b8442c9.zip içinde.
+SHA256 d174832e394ad65229c1734bf106691e3569c2da79a9ac3cfa441435474d48c2.

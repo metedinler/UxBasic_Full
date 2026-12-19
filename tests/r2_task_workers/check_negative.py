@@ -12,7 +12,14 @@ prefix = """THREAD Sum(x AS I64, y AS I64) AS I64
 RETURN x + y
 END THREAD
 DIM t AS TASK OF I64 = SPAWN Sum"""
+text_task = """THREAD CopyText(content AS STRING) AS STRING
+RETURN content
+END THREAD
+DIM t AS TASK OF STRING = SPAWN CopyText"""
 cases = {
+    "text_arity": (text_task + "()", "UXB_TASK_ARITY: SPAWN"),
+    "text_variable": ("DIM numberArg AS I32 = 42\n" + text_task + "(numberArg)", "UXB_TASK_ARGUMENT: SPAWN"),
+    "text_type": (text_task + "(42)", "UXB_TASK_ARGUMENT: SPAWN"),
     "missing": (prefix + "(1)", "UXB_TASK_ARITY: SPAWN"),
     "extra": (prefix + "(1,2,3)", "UXB_TASK_ARITY: SPAWN"),
     "text": (prefix + '("bad",1)', "UXB_TASK_ARGUMENT: SPAWN"),

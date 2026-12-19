@@ -40,9 +40,23 @@ elif sys.argv[3:] == ["--many"]:
         "eleven": [("WEIGHTED", list(range(1, 12)))],
         "eleven_wide": [("WEIGHTED", [str(i) for i in range(1, 11)] + ["-9007199254740993"])],
     }
+elif sys.argv[3:] == ["--shell"]:
+    fixtures = suite.parent / "r2_numeric_surface/shell_tasks"
+    expected = {
+        "thread_capture": [("INVOKE", ["echo TASK"])],
+        "thread_identity": [("PLAIN", ["TASK"])],
+        "thread_numeric": [("RUNONCE", [41])],
+        "thread_text_group": [("ECHOTEXT", ["first"]), ("ECHOTEXT", ["second"])],
+        "thread_text_reuse": [("ECHOTEXT", [""]), ("ECHOTEXT", ["İzmir🙂"])],
+    }
 elif sys.argv[3:]:
-    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many]")
+    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --shell]")
 env = os.environ.copy()
+if sys.argv[3:] == ["--shell"]:
+    # Only the trusted subprocesses in this explicit mode may invoke the OS.
+    host = suite.parents[1] / "runtime/js/node/uxb_shell.cjs"
+    env["NODE_OPTIONS"] = f'--require="{host.as_posix()}"'
+
 env["NODE_OPTIONS"] = env.get("NODE_OPTIONS", "") + f' --require="{(suite / "trace.cjs").as_posix()}"'
 subprocess.run([sys.executable, suite.parent / "support/run_six_engine_parity.py",
                 "--compiler", compiler, "--suite", fixtures, "--out", output, "--only", *expected,
@@ -63,3 +77,19 @@ for stem, calls in expected.items():
         if actual != [("__SLOTLANE_" + kind + "_" + fn, args) for fn, args in calls]:
             raise ValueError(f"Worker input mismatch in {folder}: {actual}")
         print("PASS workers", stem, engine, sorted(ids))
+
+if sys.argv[3:] == ["--shell"]:
+    # A worker receives the preload only when the parent opts in. Check the
+    # same generated artifacts again without either preload or a test stub.
+    env.pop("NODE_OPTIONS", None)
+    for stem in ("thread_capture", "thread_numeric"):
+        for engine, script in (("JS", "program.js"), ("WASM", "run_wasm.js")):
+            folder = output / stem / engine
+            result = subprocess.run(["node", script], cwd=folder, env=env, timeout=15,
+                                    capture_output=True, text=True)
+            (folder / "denied.json").write_text(json.dumps({
+                "exitCode": result.returncode, "stdout": result.stdout, "stderr": result.stderr,
+            }, indent=2), encoding="utf-8")
+            if result.returncode <= 0 or "UXB_TASK_WORKER_FAILED" not in result.stderr + result.stdout:
+                raise ValueError(f"Expected worker failure without shell host: {stem}/{engine}")
+            print("PASS no host", stem, engine)

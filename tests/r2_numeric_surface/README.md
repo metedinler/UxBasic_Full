@@ -517,18 +517,29 @@ komutu yalnızca ölçülen satırları `shell_delta.tsv` içine yazar. Her
 kanıt sırayla eksik ve başarısız kabul edilerek etkilenen satırlar
 kontrol edilir. Genel kapsam tablosu bu komutla değiştirilmez.
 
-`shell_tasks` açık S-146 sınırlarını ayrıca üretir. Güvenilen testlerle
-Node sağlayıcısı etkin durumdayken aşağıdaki komut kullanılabilir.
+### S-146 ve metin görevleri
+
+Bu komut güvenilen testler için Node komut sağlayıcısını ve işçi izini
+yalnız alt süreçlerde etkinleştirir. Her motor programı gerçekten çalıştırır.
+JS ve WASM için işçi kimlikleri ve iletilen değerler dosyalardan denetlenir.
+Sağlayıcı gerektiren iki örnek yetki olmadan ayrıca çalıştırılır.
 
 ```bash
 D=/workspace/scratch/uxbasic
-NODE_OPTIONS="--require=$PWD/runtime/js/node/uxb_shell.cjs" UXB_TASK_WORKERS=2 \
-  bash tools/cloud_win64.sh test python3 -B tests/support/run_six_engine_parity.py \
-  --compiler "$D/compiler" --suite tests/r2_numeric_surface/shell_tasks \
-  --out "$D/shell-tasks" --exact-lines --timeout 15
+UXB_TASK_WORKERS=2 bash tools/cloud_win64.sh test python3 -B tests/r2_task_workers/check.py \
+  "$D/compiler" "$D/shell-tasks" --shell
+bash tools/cloud_win64.sh test python3 -B tests/r2_task_workers/check_negative.py \
+  "$D/compiler" "$D/task-rejections"
 ```
 
-`thread_identity` komut çalıştırmadan STRING görev imzasını sınar.
-`thread_capture` aynı imzayla EXECS çağırır. `thread_numeric` tamsayı
-imzası kullanıp metin sonucunu görev içinde denetler. Bu üç örneğin
-web hedeflerindeki hataları başarı olarak kabul edilmez.
+`thread_identity` ve `thread_capture` metin parametresi ve sonucu kullanır.
+`thread_numeric` bir I32 görevi içinde EXECS sonucunu denetler.
+`thread_text_reuse` boş ve Unicode metinlerin kaynak değiştikten sonra
+ters sırayla ve tekrar okunmasını sınar. `thread_text_group` gruba
+yinelenen ekleme, toplu bekleme, tamamlanmış görevi iptal etme ve
+sonucu yeniden okuma yollarını kapsar.
+
+Web işçileri STRING sonucu için STRING parametreleri kabul eder. Genel
+karma imza desteği bu testlerin kapsamı dışındadır. WASM metin adresleri
+işçinin kendi belleğine aittir. İş parçacıkları yalnız metin değerlerini
+paylaşır. Node mesaj kanalı sonucu taşır ve ilk okumada kapanır.
