@@ -15280,3 +15280,25 @@ yordam, CHECK ve iki hatalı metin türü dahildir. Win64 derleyici SHA-256
 İşaretli dinamik üs için F64 seçimi 53 anlamlı bitin ötesinde tam sayı
 kesinliği sağlamaz. Özel geniş tipler, sıfırın negatif kuvveti ve tüm
 hassasiyet sınırları bu örneklerle doğrulanmadı.
+
+### KAPSAM-212 — D-026, işaretli tamsayı ile U64 sıralaması
+
+Eski ölçümde altı motor da I64 türündeki -1 değerini U64 üst sınırına
+eşit saydı. Artık işaret önce sınanıyor. Negatif olmayan değerler kayıpsız
+U64 olarak karşılaştırılıyor. Her iki operand sırası için gerektiğinde birer
+tipli yordam üretiliyor. Yan etkili ifadeler yinelenmiyor, ANDALSO kısa
+devresi korunuyor. Aritmetikte örtük I64 ve U64 toplamı hâlâ reddediliyor.
+
+[Karşılaştırma tablosu](../docs/analiz/R2_212_KARSILASTIRMA.tsv) altı motorda
+24 yürütme ve 18 beklenen ret içeriyor. I8, I16, I32 ve I64 ile U64,
+altı ilişki işleci, işaret sınırı, 2^63, 2^64-1, CHECK ve yordam çağrıları
+sınandı. 24 AST ve 20 MIR raporunda üretilen yordamların imzaları denetlendi.
+54 eski işlem ve tür kontrolü ile 12 değişken üs yürütmesi de geçti.
+Win64 derleyici SHA-256
+`54d486e2566e861c76edcfd353f420eec3bcf953007e7e7a11ba603f0d55c692`.
+Özel sayı tipleri ve erken çözümlemede türü henüz bilinmeyen ifadeler
+için kapsam açık. Test komutu aşağıdadır.
+
+```sh
+python tests/r2_numeric_surface/check_mixed_compare.py COMPILER RUN/compare
+```

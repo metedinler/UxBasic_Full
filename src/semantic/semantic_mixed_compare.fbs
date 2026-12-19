@@ -1,0 +1,86 @@
+' D-026: arithmetic has no implicit signed/U64 common type. Comparisons
+' still have an exact order, including the full unsigned high half. Generate
+' one typed function per operand order so expressions keep their evaluation
+' order and are never copied, even in conditional or short-circuit contexts.
+Private Function SemCmpAdd(ByRef ps As ParseState, ByVal owner As Integer, ByVal k As String, ByVal valueText As String = "") As Integer
+    Dim child As Integer = ASTNewNode(ps.ast, k, valueText, "", 0, 0)
+    ASTAddChild ps.ast, owner, child
+    Return child
+End Function
+
+Private Sub SemCmpReturn(ByRef ps As ParseState, ByVal owner As Integer, ByVal resultValue As Integer)
+    Dim stmt As Integer = SemCmpAdd(ps, owner, "RETURN_STMT")
+    SemCmpAdd ps, stmt, "NUMBER", LTrim(Str(resultValue))
+End Sub
+
+Private Function SemCmpBuild(ByRef ps As ParseState, ByVal unsignedFirst As Integer) As String
+    Dim nameStem As String = IIf(unsignedFirst, "_uxb_cmp_us_", "_uxb_cmp_su_")
+    Dim fresh As String
+    For suffix As Integer = 0 To ps.ast.count
+        fresh = nameStem & LTrim(Str(suffix))
+        Dim collision As Integer = 0
+        For i As Integer = 0 To ps.ast.count - 1
+            If LCase(ps.ast.nodes(i).value) = fresh Then collision = 1: Exit For
+        Next
+        If collision = 0 Then Exit For
+    Next
+    Dim routine As Integer = SemCmpAdd(ps, ps.rootNode, "FUNCTION_STMT", fresh)
+    Dim signedName As String = fresh & "_s", unsignedName As String = fresh & "_u"
+    For p As Integer = 0 To 1
+        Dim isUnsigned As Integer = IIf(p = 0, unsignedFirst, Not unsignedFirst)
+        Dim param As Integer = SemCmpAdd(ps, routine, "PARAM_DECL", IIf(isUnsigned, unsignedName, signedName))
+        SemCmpAdd ps, param, "TYPE_REF", IIf(isUnsigned, "U64", "I64")
+    Next
+    SemCmpAdd ps, routine, "RETURN_TYPE", "I32"
+    Dim smaller As Integer = IIf(unsignedFirst, 1, -1)
+    ' Test sign before the conversion. Only nonnegative values reach U64.
+    For stage As Integer = 0 To 2
+        Dim branch As Integer = SemCmpAdd(ps, routine, "IF_STMT")
+        Dim cmp As Integer = ASTNewNode(ps.ast, "BINARY", "", IIf(stage = 2, "=", "<"), 0, 0)
+        ASTAddChild ps.ast, branch, cmp
+        Dim lhs As Integer = ASTNewNode(ps.ast, "IDENT", signedName, "", 0, 0)
+        Dim rhs As Integer
+        If stage = 0 Then
+            rhs = ASTNewNode(ps.ast, "NUMBER", "0", "", 0, 0)
+        Else
+            SemTnWrap ps, lhs, "U64"
+            rhs = ASTNewNode(ps.ast, "IDENT", unsignedName, "", 0, 0)
+        End If
+        ASTSetLeft ps.ast, cmp, lhs
+        ASTSetRight ps.ast, cmp, rhs
+        SemCmpReturn ps, branch, IIf(stage = 2, 0, smaller)
+    Next
+    SemCmpReturn ps, routine, -smaller
+    Return fresh
+End Function
+
+Private Sub SemNormalizeMixedComparisons(ByRef ps As ParseState)
+    Dim helpers(0 To 1) As String
+    Dim originalCount As Integer = ps.ast.count
+    For i As Integer = 0 To originalCount - 1
+        If ps.ast.nodes(i).kindNormalizedId <> UXB_AST_KIND_BINARY Then Continue For
+        Select Case ps.ast.nodes(i).op
+        Case "=", "<>", "<", ">", "<=", ">="
+        Case Else: Continue For
+        End Select
+        Dim a As Integer = ps.ast.nodes(i).left, b As Integer = ps.ast.nodes(i).right
+        If a < 0 OrElse b < 0 Then Continue For
+        Dim lt As String, rt As String
+        If SemTnPlainClass(ps, a, lt) <> "INT" OrElse SemTnPlainClass(ps, b, rt) <> "INT" Then Continue For
+        If UXBSignedWithU64(lt, rt) = 0 Then Continue For
+        ' A contextual nonnegative literal already has the same ordering.
+        Dim signedIdx As Integer = IIf(lt = "U64", b, a)
+        If ps.ast.nodes(signedIdx).kindNormalizedId = UXB_AST_KIND_NUMBER AndAlso _
+           Left(ps.ast.nodes(signedIdx).value, 1) <> "-" Then Continue For
+        Dim orderIndex As Integer = IIf(lt = "U64", 1, 0)
+        If helpers(orderIndex) = "" Then helpers(orderIndex) = SemCmpBuild(ps, orderIndex <> 0)
+        Dim ln As Integer = ps.ast.nodes(i).lineNo, cn As Integer = ps.ast.nodes(i).colNo
+        Dim cmp As Integer = ASTNewNode(ps.ast, "CALL_EXPR", helpers(orderIndex), "", ln, cn)
+        ps.ast.nodes(a).nextSibling = -1
+        ps.ast.nodes(b).nextSibling = -1
+        ASTAddChild ps.ast, cmp, a
+        ASTAddChild ps.ast, cmp, b
+        ASTSetLeft ps.ast, i, cmp
+        ASTSetRight ps.ast, i, ASTNewNode(ps.ast, "NUMBER", "0", "", ln, cn)
+    Next
+End Sub
