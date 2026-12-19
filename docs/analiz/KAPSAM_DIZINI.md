@@ -227,4 +227,4 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-219 | Dizi alanlı TYPE dönüşü | [15437](../../ai_koordinasyon/SORUN_TAKIP.md#L15437) |
 | KAPSAM-220 | CLASS DECORATOR | [15452](../../ai_koordinasyon/SORUN_TAKIP.md#L15452) |
 | KAPSAM-221 | WHILE LET ve OPTION OF I32 | [15466](../../ai_koordinasyon/SORUN_TAKIP.md#L15466) |
-| KAPSAM-222 | için | [15477](../../ai_koordinasyon/SORUN_TAKIP.md#L15477) |
+| KAPSAM-222 | Metin parametreleri ve grafem kaydırma | [15477](../../ai_koordinasyon/SORUN_TAKIP.md#L15477) · [15481](../../ai_koordinasyon/SORUN_TAKIP.md#L15481) |

@@ -155,3 +155,12 @@ KAPSAM-218 ile bayt düzeyinde aynı kaldı.
 [WHILE LET](R2_221_WHILE_LET.tsv) için 60 yürütme ve 96 ret geçti.
 OPTION OF I32 örneğiyle eski 71 maddeden 49'u ayrı ölçümlerde
 kanıtlandı. Bu sayıya henüz eşleşmeyen 22 satır dahil değil.
+
+### KAPSAM-222
+
+[Unicode grafemler](R2_222_GRAFEM.tsv) için 54/54 kontrol geçti.
+FOR EACH ve DO EACH metin parametrelerinde düzeltildi. StringX
+kütüphanesindeki iki işlev altı motorda aynı grafemleri taşıdı.
+Sınamalar birleştirici işaret, bayrak, emoji, Hangul, Hint yazısı,
+CRLF, geçersiz dolgu ve I64 uzaklık sınırlarını içeriyor.
+Kütüphane ölçümü 490 satıra ek bir komut olarak sayılmadı.

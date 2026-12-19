@@ -15477,3 +15477,17 @@ için 24 rapor denemesi de geçti. Aynı derlemede v5 uyumluluğu ve
 iki doğrudan AST dışa aktarımı doğrulandı. Derleme KAPSAM-222 için
 metin parametresi düzeltmesini de içeriyor. RESULT, ELSE LET ve
 diğer yük türleri bu ölçümün dışında.
+
+### KAPSAM-222 — Metin parametreleri ve grafem kaydırma
+
+AST yorumlayıcısında STRING ve WSTRING yordam parametresinin tür adı
+DIM bildiriminden farklı saklanıyordu. Bu yüzden EACH tüm metni tek
+öğe olarak işleyebiliyordu. Parametreler de aynı dolaşım yolunu kullanıyor.
+
+[StringX örnekleri](../tests/r2_graphemes/README.md) Unicode 17 grafem
+sınırlarını kullanıyor. RollGraphemes ve ShiftGraphemes kaynak metni
+koruyor. Tek grafem olmayan dolgu, atama yapılmadan hata veriyor.
+[Altı motor](../docs/analiz/R2_222_GRAFEM.tsv) 42 yürütme ve 12 beklenen
+derleme reddiyle geçti. WSTRING grubunda ayrıca 18 yürütme, 7 ret geçti.
+Bunlar kütüphane işlevleri. Uzun birleştirici dizilerin işlem süresi ve
+metin operatörlerinin anlamı ayrıca değerlendirilmeli.
