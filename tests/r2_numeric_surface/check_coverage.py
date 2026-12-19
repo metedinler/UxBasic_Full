@@ -90,6 +90,9 @@ def check(run):
     while_let = run / "while_let/six_engines/results.json"
     if while_let.exists():
         positives.extend(json.loads(while_let.read_text(encoding="utf8"))["cases"])
+    streams = run / "stream/six_engines/results.json"
+    if streams.exists():
+        positives.extend(json.loads(streams.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

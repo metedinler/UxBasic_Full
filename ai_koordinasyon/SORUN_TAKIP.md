@@ -15518,3 +15518,19 @@ ret ile geçti. Eski MATCH ve OPTION örnekleri 24/24 geçti. İç içe
 WHILE LET ve koşullu MATCH için doğrudan AST denetimi de düzeltildi.
 19/19 ayrı AST dışa aktarımı geçti. Derlemede sonlu I32 akışları da
 var. RESULT, ifade biçimi ve erişilemeyen kol uyarısı açık.
+
+### KAPSAM-224 — Sonlu STREAM OF I32 ve YIELD
+
+D30-24 [Sayilar örneği](../tests/r2_stream/README.md) için üst sınır
+oluşturma sırasında bir kez yakalanıyor. Her turda sıra numarası
+ilerliyor ve YIELD ifadesi çağrılıyor. Tüm elemanlar saklanmıyor.
+BREAK, boş akış ve üretici hatası sonrasında ikinci okuma
+UXB_STREAM_CONSUMED ile reddediliyor. Sınır 2147483647 olduğunda
+ilk iki eleman alınıp kalanlar hesaplanmadan çıkılıyor.
+
+[Altı motor](../docs/analiz/R2_224_STREAM.tsv) 48 yürütme ve 102 ret,
+ayrı AST dışa aktarımı 8/8 geçti. 387, 388 ve 467 aynı 150 kontrole
+dayanıyor. Her satırda bir motorun olumlu veya olumsuz kanıtını
+eksiltme ve bozma denemeleri yapıldı. 72 deneme beklenen biçimde
+başarıyı engelledi. Bu kapsam tek I32 parametresi, 1 TO n ve tek
+YIELD ile sınırlı. Genel üretici, iptal ve FINALLY ile kapatma açık.

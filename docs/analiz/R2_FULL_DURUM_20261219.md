@@ -173,3 +173,11 @@ Kütüphane ölçümü 490 satıra ek bir komut olarak sayılmadı.
 MATCH önceden açık değer aralığıyla eşleştiği için yeni satır
 eklenmedi. Ayrı AST komutu için 10 WHILE LET ve OPTION, 9 MATCH
 örneği doğrulandı.
+
+### KAPSAM-224
+
+[Sonlu akış ve YIELD](R2_224_STREAM.tsv) için aynı 150 kontrol
+STREAM, STREAM OF T ve YIELD satırlarını I32 örneğiyle sınadı.
+Ayrı ölçümlerde eski listenin 52/71 maddesine örnek bağlandı.
+19 satır eşleşme bekliyor. Üstteki tek derleme tablosu bu üç
+satırı henüz içermiyor.

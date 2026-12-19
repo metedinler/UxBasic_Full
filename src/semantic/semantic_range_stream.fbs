@@ -1,0 +1,141 @@
+' D30-24. A single tail YIELD on a finite range needs only the captured
+' bound, a consumed bit and a cursor. No array, worker or eager evaluation.
+Private Function SemStreamDim(ByRef ps As ParseState, ByVal origin As Integer, ByVal nm As String, ByVal valueNode As Integer, ByVal roleText As String) As Integer
+    Dim stmt As Integer = SemStaticNode(ps, origin, "DIM_STMT")
+    Dim slot As Integer = SemStaticNode(ps, origin, "DIM_DECL", nm)
+    ps.ast.nodes(slot).role = roleText
+    ASTAddChild ps.ast, slot, SemStaticNode(ps, origin, "TYPE_REF", "I32")
+    Dim init As Integer = SemStaticNode(ps, origin, "INIT_EXPR")
+    ASTSetLeft ps.ast, init, valueNode
+    ASTAddChild ps.ast, slot, init
+    ASTAddChild ps.ast, stmt, slot
+    Return stmt
+End Function
+
+Private Function SemStreamConsumer(ByRef ps As ParseState, ByVal src As Integer, ByVal generator As String, ByVal flag As String, ByVal bound As String, ByRef errText As String) As Integer
+    Dim items As Integer = ps.ast.nodes(src).parent
+    If items < 0 OrElse ps.ast.nodes(items).kindId <> UXB_AST_KIND_EACH_ITEMS OrElse _
+        ps.ast.nodes(items).firstChild <> src OrElse ps.ast.nodes(src).nextSibling >= 0 Then
+        errText = "UXB_STREAM_USE: expected one stream in DO EACH or FOR EACH"
+        Return 0
+    End If
+    Dim block As Integer = ps.ast.nodes(items).parent
+    Dim body As Integer = ps.ast.nodes(items).nextSibling
+    If block < 0 OrElse body < 0 OrElse ps.ast.nodes(body).nextSibling >= 0 OrElse _
+        (ps.ast.nodes(block).flags And AST_FLAG_EACH_STATIC) OrElse ps.ast.nodes(block).op <> "" Then
+        errText = "UXB_STREAM_USE: expected a single item without STATIC or ELSE"
+        Return 0
+    End If
+    Dim original As String = UCase(ps.ast.nodes(block).value)
+    Dim itemName As String = PatternLocal(ps, "ITEM", block)
+    Dim cursorName As String = PatternLocal(ps, "CURSOR", block)
+    If SemStaticRename(ps, body, original, itemName, -1, errText) = 0 Then
+        errText = "UXB_STREAM_BINDING: duplicate item binding"
+        Return 0
+    End If
+    Dim first As Integer = ps.ast.nodes(body).firstChild
+    SemFhMakeBlock ps, block, ""
+    ps.ast.nodes(block).value = ""
+    ps.ast.nodes(block).role = "STREAM_CONSUMER"
+    ps.ast.nodes(items).firstChild = -1
+    ps.ast.nodes(items).nextSibling = -1
+    ps.ast.nodes(src).value = flag
+    ps.ast.nodes(src).symbolName = UCase(flag)
+    ASTAddChild ps.ast, block, SemFhThrowIf(ps, block, src, "<>", "UXB_STREAM_CONSUMED")
+    ASTAddChild ps.ast, block, SemFhAssign(ps, block, SemStaticNode(ps, block, "IDENT", flag), SemFhNumber(ps, block, 1))
+    ASTAddChild ps.ast, block, SemStreamDim(ps, block, cursorName, SemFhNumber(ps, block, 0), "STREAM_POSITION")
+    ' Check before increment so the largest I32 bound never needs n+1.
+    ps.ast.nodes(body).firstChild = -1
+    ps.ast.nodes(body).kind = "DO_STMT"
+    ps.ast.nodes(body).op = "WHILE_WEND"
+    ps.ast.nodes(body).role = "STREAM_RESUME"
+    ASTAddChild ps.ast, body, SemFhCompare(ps, block, "<", SemStaticNode(ps, block, "IDENT", cursorName), SemStaticNode(ps, block, "IDENT", bound))
+    Dim plusOne As Integer = SemFhCompare(ps, block, "+", SemStaticNode(ps, block, "IDENT", cursorName), SemFhNumber(ps, block, 1))
+    ASTAddChild ps.ast, body, SemFhAssign(ps, block, SemStaticNode(ps, block, "IDENT", cursorName), plusOne)
+    Dim resumeCall As Integer = SemStaticNode(ps, block, "CALL_EXPR", generator)
+    ASTAddChild ps.ast, resumeCall, SemStaticNode(ps, block, "IDENT", bound)
+    ASTAddChild ps.ast, resumeCall, SemStaticNode(ps, block, "IDENT", cursorName)
+    ASTAddChild ps.ast, body, SemStreamDim(ps, block, itemName, resumeCall, "STREAM_ITEM")
+    Do While first >= 0
+        Dim following As Integer = ps.ast.nodes(first).nextSibling
+        ps.ast.nodes(first).nextSibling = -1
+        ASTAddChild ps.ast, body, first
+        first = following
+    Loop
+    ASTAddChild ps.ast, block, body
+    Return 1
+End Function
+
+Private Function SemNormalizeRangeStreams(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim lastOriginal As Integer = ps.ast.count - 1
+    Dim numType As String
+    For i As Integer = 0 To lastOriginal
+        If ps.ast.nodes(i).role = "STREAM_YIELD" Then
+            If SemTnPlainClass(ps, ps.ast.nodes(i).firstChild, numType) <> "INT" OrElse numType <> "I32" Then
+                errText = "UXB_STREAM_YIELD_TYPE: expected I32"
+                Return 0
+            End If
+        End If
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_TYPE_REF OrElse ps.ast.nodes(i).role <> "STREAM_OF_I32" Then Continue For
+        Dim slot As Integer = ps.ast.nodes(i).parent
+        Dim stmt As Integer = ps.ast.nodes(slot).parent
+        Dim init As Integer = ps.ast.nodes(i).nextSibling
+        If ps.ast.nodes(slot).kindId <> UXB_AST_KIND_DIM_DECL OrElse stmt < 0 OrElse ps.ast.nodes(stmt).kindId <> UXB_AST_KIND_DIM_STMT OrElse _
+            ps.ast.nodes(stmt).op <> "" OrElse ps.ast.nodes(slot).op <> "" OrElse ps.ast.nodes(slot).firstChild <> i OrElse _
+            ps.ast.nodes(stmt).firstChild <> slot OrElse ps.ast.nodes(slot).nextSibling >= 0 OrElse init < 0 Then
+            errText = "UXB_STREAM_INIT: expected one initialized DIM"
+            Return 0
+        End If
+        Dim ctor As Integer = ps.ast.nodes(init).left
+        Dim fn As Integer = -1
+        If ctor >= 0 AndAlso ps.ast.nodes(ctor).kindId = UXB_AST_KIND_CALL_EXPR AndAlso ps.ast.nodes(ctor).left < 0 Then fn = SemTnFindRoutine(ps, ps.ast.nodes(ctor).value)
+        If fn < 0 OrElse ps.ast.nodes(fn).role <> "STREAM_RANGE_GENERATOR" Then
+            errText = "UXB_STREAM_INIT: expected a range generator call"
+            Return 0
+        End If
+        Dim arg As Integer = ps.ast.nodes(ctor).firstChild
+        If arg < 0 OrElse ps.ast.nodes(arg).nextSibling >= 0 OrElse SemTnPlainClass(ps, arg, numType) <> "INT" OrElse numType <> "I32" Then
+            errText = "UXB_STREAM_ARGUMENT: expected one I32 bound"
+            Return 0
+        End If
+        Dim flag As String = PatternLocal(ps, "CONSUMED", slot)
+        Dim bound As String = PatternLocal(ps, "LIMIT", slot)
+        Dim generator As String = PatternLocal(ps, "NEXT", fn)
+        Dim nm As String = UCase(ps.ast.nodes(slot).value)
+        For j As Integer = 0 To lastOriginal
+            If UCase(ps.ast.nodes(j).value) <> nm Then Continue For
+            Select Case ps.ast.nodes(j).kindId
+            Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER, UXB_AST_KIND_CALL_EXPR
+                If SemFhFindVarDecl(ps, j) <> slot Then Continue For
+                If j < i OrElse SemStaticRoutineOwner(ps, j) <> SemStaticRoutineOwner(ps, slot) OrElse ps.ast.nodes(j).kindId <> UXB_AST_KIND_IDENTIFIER Then
+                    errText = "UXB_STREAM_USE: expected local consumption after declaration"
+                    Return 0
+                End If
+                If SemStreamConsumer(ps, j, generator, flag, bound, errText) = 0 Then Return 0
+            End Select
+        Next
+        ps.ast.nodes(ctor).value = "i32"
+        ps.ast.nodes(ctor).symbolName = "I32"
+        ps.ast.nodes(ctor).role = "STREAM_CAPTURE"
+        ps.ast.nodes(slot).value = bound
+        ps.ast.nodes(slot).symbolName = UCase(bound)
+        ps.ast.nodes(slot).typeName = "I32"
+        ps.ast.nodes(i).value = "I32"
+        SemFhInsertAfter ps, stmt, SemStreamDim(ps, slot, flag, SemFhNumber(ps, slot, 0), "STREAM_CONSUMED_FLAG")
+    Next
+    For fn As Integer = 0 To lastOriginal
+        If ps.ast.nodes(fn).role <> "STREAM_RANGE_GENERATOR" Then Continue For
+        Dim nm As String = UCase(ps.ast.nodes(fn).value)
+        For j As Integer = 0 To lastOriginal
+            If UCase(ps.ast.nodes(j).value) <> nm Then Continue For
+            Select Case ps.ast.nodes(j).kindId
+            Case UXB_AST_KIND_CALL_EXPR, UXB_AST_KIND_CALL_STMT, UXB_AST_KIND_IDENTIFIER
+                errText = "UXB_STREAM_CONTEXT: initialize a STREAM OF I32 first"
+                Return 0
+            End Select
+        Next
+        ps.ast.nodes(fn).value = PatternLocal(ps, "NEXT", fn)
+        ps.ast.nodes(fn).symbolName = UCase(ps.ast.nodes(fn).value)
+    Next
+    Return 1
+End Function
