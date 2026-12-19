@@ -15332,3 +15332,20 @@ doğruladı. Win64 derleyicinin SHA-256 özeti
 `1966a20a2bb456c792fbce65da3fbc25fcdfcb1d894f9e8667867b8d9f210bcd`.
 ADIM25 tür düzeyinde toplu kanıt toplar. Her düğümü ayrı denetleme
 işi bu testin ötesinde henüz tamamlanmadı.
+
+### KAPSAM-214 — R2-128, TYPE DERIVE EQ ve CLONE
+
+G-008 ve G-023 kapsamında [TYPE örnekleri](../tests/r2_derive/README.md)
+için karşılaştırma ve kopyalama yordamları üretiliyor. EQ alanlara
+bildirim sırasında erişiyor. =, <> ve .EQ aynı karşılaştırmayı kullanır.
+CLONE için S-227 ve S-229 geçişleri değer parametresi ile gizli sonuç
+alanlarını ayırıyor. STRUCT, tanımsız davranış, yinelenen hedef, eksik
+ve yanlış argüman, boş kayıt ve dizi alanına ayrı tanılar veriliyor.
+
+[Altı motor ölçümü](../docs/analiz/R2_214_DERIVE.tsv) 42 yürütme ve 54
+beklenen ret, toplam 96/96. 42 AST ve 35 MIR raporunda yordam gövdeleri
+ve imzalar denetlendi. +0 ve -0 eşit, NaN kendisine eşit değil, aynı
+işaretli sonsuzluklar eşit. Kopyalanan metin özgün alana sonradan yapılan
+atamadan etkilenmiyor. Win64 derleyici SHA-256
+`2de43e1b91b0558572dc91dc07ef4dec3af530b73e409bc2be386d9fcd005ae6`.
+CLASS, HASH, TOSTRING, JSON, iç içe sahiplik ve özel üye önceliği açık.

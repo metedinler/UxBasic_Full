@@ -75,6 +75,9 @@ def check(run):
     effects = run / "effects/six_engines/results.json"
     if effects.exists():
         positives.extend(json.loads(effects.read_text(encoding="utf8"))["cases"])
+    derive = run / "derive/six_engines/results.json"
+    if derive.exists():
+        positives.extend(json.loads(derive.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

@@ -111,6 +111,11 @@ def read_checks(directory):
         from check_effects import checks as effect_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
         data["checks"].extend(effect_checks(effects.resolve(), main))
+    derive = directory / "derive"
+    if derive.exists():
+        from check_derive import checks as derive_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(derive_checks(derive.resolve(), main))
     stringx = directory / "stringx"
     if stringx.exists():
         from check_stringx import checks as stringx_checks
@@ -189,6 +194,9 @@ def write_coverage(directory):
     if any(k.startswith("fx_") for k in checks):
         from check_effects import EVIDENCE as effect_cases
         syntax.update(effect_cases)
+    if any(k.startswith("derive_") for k in checks):
+        from check_derive import EVIDENCE as derive_cases
+        syntax.update(derive_cases)
     probes.update({name: keys[0] for name, keys in syntax.items()})
     from check_code_addresses import PROGRAMS as address_programs, NATIVE
     for name, program in address_programs.items():

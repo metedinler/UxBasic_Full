@@ -1,0 +1,138 @@
+' G-008/G-023. Emit a typed BYVAL function before S-229 expands its two
+' record parameters. No new runtime ABI or bytewise record comparison.
+Private Function SemDeriveMethod(ByRef ps As ParseState, ByVal rec As Integer, ByVal isClone As Integer, ByRef generated As String, ByRef errText As String) As Integer
+    Dim recName As String = UCase(ps.ast.nodes(rec).value)
+    Dim behavior As String = IIf(isClone, "CLONE", "EQ")
+    Dim stem As String = "_uxb_derive_" & LCase(behavior) & "_" & LTrim(Str(rec)) & "_"
+    For suffix As Integer = 0 To ps.ast.count
+        generated = stem & LTrim(Str(suffix))
+        Dim collision As Integer = 0
+        For i As Integer = 0 To ps.ast.count - 1
+            If LCase(ps.ast.nodes(i).value) = generated Then collision = 1: Exit For
+        Next
+        If collision = 0 Then Exit For
+    Next
+    Dim fn As Integer = SemStaticNode(ps, rec, "FUNCTION_STMT", generated)
+    ps.ast.nodes(fn).role = "DERIVE_" & behavior
+    Dim operands(0 To 1) As String
+    For k As Integer = 0 To IIf(isClone, 0, 1)
+        operands(k) = generated & IIf(k = 0, "_a", "_b")
+        Dim param As Integer = SemStaticNode(ps, rec, "PARAM_DECL", operands(k))
+        ASTAddChild ps.ast, param, SemStaticNode(ps, rec, "TYPE_REF", recName)
+        ASTAddChild ps.ast, fn, param
+    Next
+    ASTAddChild ps.ast, fn, SemStaticNode(ps, rec, "RETURN_TYPE", IIf(isClone, recName, "BOOLEAN"))
+    Dim resultExpr As Integer = -1
+    Dim fieldIdx As Integer = ps.ast.nodes(rec).firstChild
+    Do While fieldIdx >= 0
+        If ps.ast.nodes(fieldIdx).kindId = UXB_AST_KIND_TYPE_FIELD Then
+            Dim memberName As String = ps.ast.nodes(fieldIdx).value
+            Dim fieldType As String = SemVcTypeRefOf(ps, fieldIdx)
+            Dim supported As Integer = 0
+            Select Case fieldType
+            Case "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64", "BOOL", "BOOLEAN", "STRING"
+                supported = 1
+            End Select
+            If supported = 0 OrElse SemVcDimBounds(ps, fieldIdx) >= 0 Then
+                errText = "UXB_DERIVE_FIELD: " & behavior & " requires a supported scalar field at " & recName & "." & UCase(memberName)
+                Return 0
+            End If
+            If isClone Then
+                ' S-227 and S-229 expand this BYVAL return into owned fields.
+                If resultExpr < 0 Then resultExpr = SemStaticNode(ps, rec, "IDENT", operands(0))
+            Else
+                Dim eqNode As Integer = SemStaticNode(ps, fieldIdx, "BINARY", "", "=")
+                Dim lhs As Integer = SemStaticNode(ps, fieldIdx, "IDENT", operands(0))
+                Dim rhs As Integer = SemStaticNode(ps, fieldIdx, "IDENT", operands(1))
+                ASTSetLeft ps.ast, eqNode, SemRpChain(ps, fieldIdx, lhs, memberName)
+                ASTSetRight ps.ast, eqNode, SemRpChain(ps, fieldIdx, rhs, memberName)
+                If resultExpr >= 0 Then
+                    Dim both As Integer = SemStaticNode(ps, fieldIdx, "BINARY", "", "ANDALSO")
+                    ASTSetLeft ps.ast, both, resultExpr
+                    ASTSetRight ps.ast, both, eqNode
+                    resultExpr = both
+                Else
+                    resultExpr = eqNode
+                End If
+            End If
+        End If
+        fieldIdx = ps.ast.nodes(fieldIdx).nextSibling
+    Loop
+    If resultExpr < 0 Then
+        errText = "UXB_DERIVE_EMPTY: no fields for " & recName
+        Return 0
+    End If
+    Dim ret As Integer = SemStaticNode(ps, rec, "RETURN_STMT")
+    ASTAddChild ps.ast, ret, resultExpr
+    ASTAddChild ps.ast, fn, ret
+    ASTAddChild ps.ast, ps.rootNode, fn
+    Return 1
+End Function
+
+Private Function SemNormalizeDerive(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim n As Integer = ps.ast.count
+    Dim enabled As Integer = 0
+    Const deriveMask As Integer = AST_FLAG_DERIVE_EQ Or AST_FLAG_DERIVE_CLONE
+    For r As Integer = 0 To n - 1
+        If (ps.ast.nodes(r).flags And deriveMask) <> 0 AndAlso ps.ast.nodes(r).kindId = UXB_AST_KIND_TYPE_STMT Then enabled = 1: Exit For
+    Next
+    If enabled = 0 Then Return 1
+    SemVcIndexRefresh
+    Dim generated(0 To n - 1) As String, copies(0 To n - 1) As String
+    For r As Integer = 0 To n - 1
+        If ps.ast.nodes(r).kindId <> UXB_AST_KIND_TYPE_STMT OrElse (ps.ast.nodes(r).flags And deriveMask) = 0 Then Continue For
+        If (ps.ast.nodes(r).flags And AST_FLAG_DERIVE_EQ) Then
+            If SemDeriveMethod(ps, r, 0, generated(r), errText) = 0 Then Return 0
+        End If
+        If (ps.ast.nodes(r).flags And AST_FLAG_DERIVE_CLONE) Then
+            If SemDeriveMethod(ps, r, 1, copies(r), errText) = 0 Then Return 0
+        End If
+    Next
+    For i As Integer = 0 To n - 1
+        Dim a As Integer = ps.ast.nodes(i).left, b As Integer = ps.ast.nodes(i).right
+        If a < 0 Then Continue For
+        Dim invert As Integer = 0, isClone As Integer = 0
+        Select Case ps.ast.nodes(i).kindNormalizedId
+        Case UXB_AST_KIND_BINARY
+            If ps.ast.nodes(i).op <> "=" AndAlso ps.ast.nodes(i).op <> "<>" Then Continue For
+            invert = (ps.ast.nodes(i).op = "<>")
+        Case UXB_AST_KIND_CALL_EXPR
+            Dim member As String = UCase(ps.ast.nodes(i).value)
+            isClone = (Right(member, 6) = ".CLONE")
+            If isClone = 0 AndAlso Right(member, 3) <> ".EQ" Then Continue For
+            b = ps.ast.nodes(i).firstChild
+        Case Else
+            Continue For
+        End Select
+        Dim af As Integer, bf As Integer
+        Dim recName As String = SemVcRecordTypeOf(ps, a, af)
+        If recName = "" Then Continue For
+        Dim rec As Integer = SemVcFindRecord(ps, recName)
+        If rec < 0 OrElse rec >= n Then Continue For
+        If isClone Then
+            If copies(rec) = "" Then Continue For
+            If b >= 0 Then
+                errText = "UXB_DERIVE_OPERAND: CLONE expects no argument"
+                Return 0
+            End If
+            SemTnToCall ps, i, copies(rec), a, -1
+            Continue For
+        End If
+        If generated(rec) = "" Then Continue For
+        If b < 0 OrElse ps.ast.nodes(b).nextSibling >= 0 OrElse SemVcRecordTypeOf(ps, b, bf) <> recName Then
+            errText = "UXB_DERIVE_OPERAND: EQ requires one " & recName & " operand"
+            Return 0
+        End If
+        If invert Then
+            Dim callIdx As Integer = SemStaticNode(ps, i, "CALL_EXPR", generated(rec))
+            SemTnToCall ps, callIdx, generated(rec), a, b
+            ps.ast.nodes(i).kind = "UNARY"
+            ps.ast.nodes(i).op = "LNOT"
+            ps.ast.nodes(i).right = -1
+            ASTSetLeft ps.ast, i, callIdx
+        Else
+            SemTnToCall ps, i, generated(rec), a, b
+        End If
+    Next
+    Return 1
+End Function
