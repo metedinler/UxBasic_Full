@@ -93,6 +93,9 @@ def check(run):
     streams = run / "stream/six_engines/results.json"
     if streams.exists():
         positives.extend(json.loads(streams.read_text(encoding="utf8"))["cases"])
+    observable = run / "observable/six_engines/results.json"
+    if observable.exists():
+        positives.extend(json.loads(observable.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

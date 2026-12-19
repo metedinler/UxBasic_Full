@@ -181,3 +181,10 @@ STREAM, STREAM OF T ve YIELD satırlarını I32 örneğiyle sınadı.
 Ayrı ölçümlerde eski listenin 52/71 maddesine örnek bağlandı.
 19 satır eşleşme bekliyor. Üstteki tek derleme tablosu bu üç
 satırı henüz içermiyor.
+
+### KAPSAM-225
+
+[Eşzamanlı abonelikler](R2_225_OBSERVABLE.tsv) I32 ve F64 ile
+132/132 geçti. OBSERVABLE ve OBSERVABLE OF T aynı örnek grubunu
+kullanıyor. Ayrı ölçümlerde eski listenin 54/71 maddesine örnek
+bağlandı. 17 satır eşleşme bekliyor.

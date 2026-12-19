@@ -1,0 +1,165 @@
+' D30-26. Program-lifetime synchronous subscriptions with a capture-free
+' print sink use the existing typed EVENT/TRIGGER lane. No background queue
+' or callback address is retained. The sink cannot recursively emit.
+Private Function ObserverIndex(ByRef ps As ParseState, ByVal nm As String) As Integer
+    For i As Integer = ps.observerCount - 1 To 0 Step -1
+        If ps.observers(i).publicName = UCase(nm) Then Return i
+    Next
+    Return -1
+End Function
+
+Private Function ObserverBlock(ByRef ps As ParseState, ByRef tk As Token) As Integer
+    Dim block As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+    ASTAddChild ps.ast, block, MakeSyntheticNumber(ps, "1")
+    Return block
+End Function
+
+Private Function ObserverSet(ByRef ps As ParseState, ByRef tk As Token, ByVal stateName As String, ByVal stateValue As String) As Integer
+    Dim stmt As Integer = MakeNodeFromToken(ps, "ASSIGN_STMT", "", "=", tk)
+    ASTSetLeft ps.ast, stmt, MakeNodeFromToken(ps, "IDENT", stateName, "", tk)
+    ASTSetRight ps.ast, stmt, MakeSyntheticNumber(ps, stateValue)
+    Return stmt
+End Function
+
+Private Sub ObserverCheckActive(ByRef ps As ParseState, ByRef tk As Token, ByVal block As Integer, ByVal src As Integer)
+    Dim test As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+    ASTAddChild ps.ast, test, MakeNodeFromToken(ps, "IDENT", ps.observers(src).flagName, "", tk)
+    Dim fail As Integer = MakeNodeFromToken(ps, "THROW_STMT", "", "", tk)
+    ASTAddChild ps.ast, fail, MakeNodeFromToken(ps, "STRING", "UXB_OBSERVABLE_CLOSED", "", tk)
+    ASTAddChild ps.ast, test, fail
+    ASTAddChild ps.ast, block, test
+End Sub
+
+Private Function ParseObserverEvent(ByRef ps As ParseState, ByRef tk As Token, ByRef entry As ParseObserver) As Integer
+    Dim binding As Token = CurToken(ps)
+    If binding.tokKind <> TOK_IDENT OrElse ParserTokenIsReservedName(binding) Then ps.lastError = "UXB_SUBSCRIBE_BINDING: expected an item name": Return -1
+    AdvanceTok ps
+    If MatchOp(ps, "==>") = 0 OrElse UCase(CurToken(ps).lexeme) <> "BEGIN" Then ps.lastError = "UXB_SUBSCRIBE_LAMBDA: expected ==> BEGIN": Return -1
+    AdvanceTok ps
+    SkipSeparators ps
+    Dim printTok As Token = CurToken(ps)
+    If MatchKeyword(ps, "PRINT") = 0 Then ps.lastError = "UXB_SUBSCRIBE_BODY: expected PRINT item": Return -1
+    Dim item As Token = CurToken(ps)
+    If item.tokKind <> TOK_IDENT OrElse UCase(item.lexeme) <> UCase(binding.lexeme) Then ps.lastError = "UXB_SUBSCRIBE_CAPTURE: expected only the bound item": Return -1
+    AdvanceTok ps
+    SkipSeparators ps
+    If MatchKeyword(ps, "END") = 0 OrElse MatchOp(ps, ")") = 0 Then ps.lastError = "UXB_SUBSCRIBE_BODY: expected END)": Return -1
+    Dim cb As Integer = MakeNodeFromToken(ps, "EVENT_STMT", entry.eventName, "EVENT", tk)
+    ps.ast.nodes(cb).typeName = "EVENT"
+    ps.ast.nodes(cb).symbolName = UCase(entry.eventName)
+    ps.ast.nodes(cb).role = "OBSERVABLE_EVENT"
+    Dim param As Integer = MakeNodeFromToken(ps, "PARAM_DECL", binding.lexeme, "", binding)
+    ps.ast.nodes(param).typeName = entry.payloadType
+    ASTAddChild ps.ast, param, MakeNodeFromToken(ps, "TYPE_REF", entry.payloadType, "", binding)
+    ASTAddChild ps.ast, cb, param
+    Dim outputStmt As Integer = MakeNodeFromToken(ps, "PRINT_STMT", "", "", printTok)
+    Dim printItem As Integer = MakeNodeFromToken(ps, "PRINT_ITEM", "", "", item)
+    ASTSetLeft ps.ast, printItem, MakeNodeFromToken(ps, "IDENT", binding.lexeme, "", item)
+    ASTAddChild ps.ast, outputStmt, printItem
+    ASTAddRoleChild ps.ast, cb, outputStmt, "BODY"
+    Return cb
+End Function
+
+Private Function ParseObserverDeclaration(ByRef ps As ParseState) As Integer
+    If IsKw(ps, "DIM") = 0 OrElse UCase(LookToken(ps, 2).lexeme) <> "AS" Then Return -2
+    Dim kindText As String = UCase(LookToken(ps, 3).lexeme)
+    If kindText = "OBSERVABLE" Then
+        If UCase(LookToken(ps, 4).lexeme) <> "OF" Then Return -2
+    ElseIf kindText = "SUBSCRIPTION" Then
+        If UCase(LookToken(ps, 7).lexeme) <> "SUBSCRIBE" Then Return -2
+    Else
+        Return -2
+    End If
+    Dim tk As Token = LookToken(ps, 1)
+    If tk.tokKind <> TOK_IDENT OrElse ParserTokenIsReservedName(tk) OrElse ObserverIndex(ps, tk.lexeme) >= 0 Then
+        ps.lastError = "UXB_OBSERVER_NAME: expected a fresh identifier"
+        Return -1
+    End If
+    Dim entry As ParseObserver
+    entry.publicName = UCase(tk.lexeme)
+    entry.flagName = PatternLocal(ps, "ACTIVE", ps.ast.count)
+    Dim block As Integer = ObserverBlock(ps, tk)
+    For i As Integer = 1 To 4
+        AdvanceTok ps
+    Next
+    If kindText = "OBSERVABLE" Then
+        AdvanceTok ps
+        entry.payloadType = UCase(CurToken(ps).lexeme)
+        If entry.payloadType <> "F64" AndAlso entry.payloadType <> "I32" Then ps.lastError = "UXB_OBSERVABLE_TYPE: expected F64 or I32": Return -1
+        AdvanceTok ps
+        entry.sourceIndex = -1
+        PatternDecl ps, tk, block, entry.flagName, "I32", MakeSyntheticNumber(ps, "0"), "OBSERVABLE_CLOSED"
+    Else
+        If MatchOp(ps, "=") = 0 Then ps.lastError = "UXB_SUBSCRIBE_SOURCE: expected =": Return -1
+        Dim src As Integer = ObserverIndex(ps, CurToken(ps).lexeme)
+        If src < 0 OrElse ps.observers(src).sourceIndex >= 0 Then ps.lastError = "UXB_SUBSCRIBE_SOURCE: expected a declared observable": Return -1
+        entry.sourceIndex = src
+        entry.payloadType = ps.observers(src).payloadType
+        entry.eventName = PatternLocal(ps, "EVENT", block)
+        AdvanceTok ps
+        If MatchOp(ps, ".") = 0 Then ps.lastError = "UXB_SUBSCRIBE_SOURCE: expected .Subscribe": Return -1
+        AdvanceTok ps
+        If MatchOp(ps, "(") = 0 Then ps.lastError = "UXB_SUBSCRIBE_LAMBDA: expected (": Return -1
+        Dim cb As Integer = ParseObserverEvent(ps, tk, entry)
+        If cb < 0 Then Return -1
+        ASTAddChild ps.ast, ps.rootNode, cb
+        ObserverCheckActive ps, tk, block, src
+        PatternDecl ps, tk, block, entry.flagName, "I32", MakeSyntheticNumber(ps, "1"), "SUBSCRIPTION_ACTIVE"
+    End If
+    If IsBasicStmtTerminator(CurToken(ps)) = 0 Then ps.lastError = "UXB_OBSERVER_DECL: unexpected tokens": Return -1
+    If ps.observerCount = 0 Then
+        ReDim ps.observers(0 To 7)
+    ElseIf ps.observerCount > UBound(ps.observers) Then
+        ReDim Preserve ps.observers(0 To 2 * ps.observerCount - 1)
+    End If
+    ps.observers(ps.observerCount) = entry
+    ps.observerCount += 1
+    Return block
+End Function
+
+Private Function ParseObserverOperation(ByRef ps As ParseState) As Integer
+    Dim tk As Token = CurToken(ps)
+    If tk.tokKind <> TOK_IDENT OrElse LookToken(ps, 1).lexeme <> "." Then Return -2
+    Dim src As Integer = ObserverIndex(ps, tk.lexeme)
+    If src < 0 Then Return -2
+    Dim methodName As String = UCase(LookToken(ps, 2).lexeme)
+    For i As Integer = 1 To 3
+        AdvanceTok ps
+    Next
+    If MatchOp(ps, "(") = 0 Then ps.lastError = "UXB_OBSERVER_CALL: expected (": Return -1
+    If ps.observers(src).sourceIndex >= 0 Then
+        If methodName <> "DISPOSE" OrElse MatchOp(ps, ")") = 0 Then ps.lastError = "UXB_SUBSCRIPTION_CALL: expected Dispose()": Return -1
+        Dim disposeStmt As Integer = ObserverSet(ps, tk, ps.observers(src).flagName, "0")
+        ps.ast.nodes(disposeStmt).role = "OBSERVER_OPERATION"
+        Return disposeStmt
+    End If
+    Dim block As Integer = ObserverBlock(ps, tk)
+    ps.ast.nodes(block).role = "OBSERVER_OPERATION"
+    Select Case methodName
+    Case "COMPLETE", "DISPOSE"
+        If MatchOp(ps, ")") = 0 Then ps.lastError = "UXB_OBSERVER_CALL: expected no arguments": Return -1
+        If methodName = "COMPLETE" Then ObserverCheckActive ps, tk, block, src
+        ASTAddChild ps.ast, block, ObserverSet(ps, tk, ps.observers(src).flagName, "1")
+    Case "EMIT"
+        Dim expr As Integer = ParseExpression(ps)
+        If expr < 0 OrElse MatchOp(ps, ")") = 0 Then ps.lastError = "UXB_EMIT_ARITY: expected one value": Return -1
+        Dim tmp As String = PatternLocal(ps, "EMIT", block)
+        Dim payload As String = ps.observers(src).payloadType
+        PatternDecl ps, tk, block, tmp, payload, expr, "OBSERVABLE_EMIT_" & payload
+        ObserverCheckActive ps, tk, block, src
+        For i As Integer = 0 To ps.observerCount - 1
+            If ps.observers(i).sourceIndex <> src Then Continue For
+            Dim guard As Integer = MakeNodeFromToken(ps, "IF_STMT", "", "", tk)
+            ASTAddChild ps.ast, guard, MakeNodeFromToken(ps, "IDENT", ps.observers(i).flagName, "", tk)
+            Dim sendNode As Integer = MakeNodeFromToken(ps, "TRIGGER_STMT", "TASK", "TRIGGER", tk)
+            ASTAddChild ps.ast, sendNode, MakeNodeFromToken(ps, "IDENT", ps.observers(i).eventName, "", tk)
+            ASTAddChild ps.ast, sendNode, MakeNodeFromToken(ps, "IDENT", tmp, "", tk)
+            ASTAddChild ps.ast, guard, sendNode
+            ASTAddChild ps.ast, block, guard
+        Next
+    Case Else
+        ps.lastError = "UXB_OBSERVER_CALL: expected Emit, Complete or Dispose"
+        Return -1
+    End Select
+    Return block
+End Function

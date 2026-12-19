@@ -15534,3 +15534,19 @@ dayanıyor. Her satırda bir motorun olumlu veya olumsuz kanıtını
 eksiltme ve bozma denemeleri yapıldı. 72 deneme beklenen biçimde
 başarıyı engelledi. Bu kapsam tek I32 parametresi, 1 TO n ve tek
 YIELD ile sınırlı. Genel üretici, iptal ve FINALLY ile kapatma açık.
+
+### KAPSAM-225 — OBSERVABLE ve SUBSCRIPTION
+
+D30-26 için [ana programda eşzamanlı abonelik](../tests/r2_observable/README.md)
+mevcut EVENT ve TRIGGER yolunu kullanıyor. Kaynak I32 veya F64,
+işleyici bağlanan öğeyi yazdıran ve dış değişken yakalamayan bir
+blok. V5 önerisindeki `==>` bu bağlamda tek belirteç olarak okunuyor.
+Emit ifadesi abone sayısından bağımsız olarak bir kez çalışıyor.
+Abonelik kapatılınca diğer aboneler devam ediyor. Kapanmış kaynağa
+değer göndermek hata veriyor.
+
+[İki satırın ortak kanıtı](../docs/analiz/R2_225_OBSERVABLE.tsv)
+36 yürütme, 96 ret, 36 AST, 30 MIR ve ayrı AST komutunda 6/6.
+İki satır için eksik ve başarısız kanıt denetimleri 48/48 geçti.
+Genel lambda ve yakalamalar, yeniden giriş, kuyruk sınırı, Error
+bildirimi, paralel kapatma ve zamanlayıcı henüz doğrulanmadı.

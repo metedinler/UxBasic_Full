@@ -141,6 +141,11 @@ def read_checks(directory):
         from check_stream import checks as stream_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
         data["checks"].extend(stream_checks(stream_dir.resolve(), main))
+    observable = directory / "observable"
+    if observable.exists():
+        from check_observable import checks as observable_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(observable_checks(observable.resolve(), main))
     stringx = directory / "stringx"
     if stringx.exists():
         from check_stringx import checks as stringx_checks
@@ -238,6 +243,9 @@ def write_coverage(directory):
     stream_stems = set().union(*stream_cases.values())
     if any(k.partition("/")[0] in stream_stems for k in checks):
         syntax.update(stream_cases)
+    if any(k.startswith("obs_") for k in checks):
+        from check_observable import EVIDENCE as observable_cases
+        syntax.update(observable_cases)
     probes.update({name: keys[0] for name, keys in syntax.items()})
     from check_code_addresses import PROGRAMS as address_programs, NATIVE
     for name, program in address_programs.items():
