@@ -14981,3 +14981,17 @@ API'leri veya aynı işlevlerin tarayıcı uygulamaları tamamlanmış sayılmı
 biçim için ret, 3 araç rolü, 3 x64 yetenek ayrımı, 8 DLL sağlayıcı örneği
 ve 45 eşleşmemiş satır var. MATH iki kez sayılmadı. [71 satırın
 takibi](../docs/analiz/R2_71_TAKIP.tsv) kalan işleri gösterir.
+
+#### KAPSAM-195 — EXEC çıkış kodu ve RUN süreç kimliği
+
+AST, MIR, AST-x64, MIR-x64, JS ve WASM üzerinde 36 olumlu, 36 hatalı
+çağrı ve 6 eksik program denetimi geçti. EXEC tek değerlendirmeyle 7
+ve 0 döndürdü. RUN için 6 çocuk kendi PID değerini doğruladı. Node
+hizmeti kaldırıldığında 12 erişim ve yerel ad denetimi geçti. İki x64
+üreticisi de başlatma hatasında aynı tanıyı yazıyor. Win64 çalışma
+zamanı ve içe aktarma kitaplığı birlikte yeniden derlenmeli.
+
+[20 satırlık yeniden ölçüm](../docs/analiz/R2_195.tsv) için test
+[burada](../tests/r2_process/README.md). SHELL ve EXECS 120/120,
+ana makine olmadan 10/10 ve kanıt değiştirme testleri 240/240 geçti.
+JavaScript ve WASM ölçümlerinde açık izinli Node kullanıldı.

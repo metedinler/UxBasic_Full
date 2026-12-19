@@ -10,6 +10,8 @@ Const UXB_MIR_SHELL_ERRPATH = 205
 Const UXB_MIR_SHELL_OUTVAR = 206
 Const UXB_MIR_SHELL_ERRVAR = 207
 Const UXB_MIR_SHELL_CODEVAR = 208
+' Internal mode for the generated RUN routine only.
+Const UXB_MIR_RUN_PID = 209
 
 Private Function UXBMIRShellService(ByRef targetName As String) As Integer
     Select Case targetName

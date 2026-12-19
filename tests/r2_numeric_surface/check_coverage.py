@@ -69,6 +69,9 @@ def check(run):
     events = run / "events/six_engines/results.json"
     if events.exists():
         positives.extend(json.loads(events.read_text(encoding="utf-8"))["cases"])
+    processes = run / "process/six_engines/results.json"
+    if processes.exists():
+        positives.extend(json.loads(processes.read_text(encoding="utf8"))["cases"])
     addresses = run / "addresses/six_engines/results.json"
     if addresses.exists():
         positives.extend(json.loads(addresses.read_text(encoding="utf-8"))["cases"])

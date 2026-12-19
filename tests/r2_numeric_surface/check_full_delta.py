@@ -12,7 +12,7 @@ from flow_cases import MATH_CASES, REJECTIONS
 from run_tests import COMMANDS, six
 
 HERE = Path(__file__).resolve().parent
-SELECTED = {22, 26, 31, 105, 106, 154, 155, 159, 208, 244, 250, 271, 299, 300, 351, 371, 407, 415}
+SELECTED = {22, 26, 31, 105, 106, 154, 155, 158, 159, 208, 244, 250, 271, 299, 300, 350, 351, 371, 407, 415}
 
 
 def basic(compiler, out):
@@ -83,6 +83,7 @@ if __name__ == "__main__":
         ("check_code_addresses.py", compiler, out / "addresses"),
         ("../r2_file_types/check_tool_roles.py", executable, out / "tool_roles", runtime),
         ("check_tool_coverage.py", out),
+        ("check_process.py", compiler, out / "process"),
         ("check_shell.py", compiler, out / "shell"),
         ("check_shell_coverage.py", out / "shell"),
         ("../r2_shell_win64/check_options.py", compiler, out / "options"),

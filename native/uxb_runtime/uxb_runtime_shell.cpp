@@ -12,6 +12,52 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "uxb_runtime.h"
+
+// RUN returns the launched program's PID. Do not insert a transient cmd.exe
+// parent or inherit the compiler's open handles.
+UXB_RT_API int UXB_RT_CDECL uxb_program_start(const char* command, unsigned int* process_id) {
+    if (!process_id) return UXB_RT_FAILURE;
+    *process_id = 0;
+    try {
+        std::string line = command ? command : "";
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string::npos) {
+            uxb::RuntimeState::instance().set_error("RUN requires a program");
+            return UXB_RT_FAILURE;
+        }
+        line.erase(0, first);
+        // Resolve only the first program token. Never retry longer prefixes
+        // of an unquoted path as possible executable names.
+        const bool quoted = line.front() == '"';
+        const auto end = quoted ? line.find('"', 1) : line.find_first_of(" \t");
+        if (quoted && (end == std::string::npos || end == 1)) {
+            uxb::RuntimeState::instance().set_error("RUN invalid program name");
+            return UXB_RT_FAILURE;
+        }
+        const auto program = quoted ? line.substr(1, end - 1) : line.substr(0, end);
+        char resolved[32768];
+        const DWORD size = SearchPathA(nullptr, program.c_str(), ".exe", sizeof(resolved), resolved, nullptr);
+        if (!size || size >= sizeof(resolved)) {
+            uxb::RuntimeState::instance().set_error("RUN program not found");
+            return UXB_RT_FAILURE;
+        }
+        STARTUPINFOA si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessA(resolved, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                            nullptr, nullptr, &si, &pi)) {
+            uxb::RuntimeState::instance().set_error("RUN failed to start program");
+            return UXB_RT_FAILURE;
+        }
+        *process_id = pi.dwProcessId;
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return UXB_RT_SUCCESS;
+    } catch (...) {
+        return UXB_RT_FAILURE;
+    }
+}
 
 namespace uxb {
 static void read_handle(HANDLE handle, std::string& target) {

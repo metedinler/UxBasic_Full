@@ -59,6 +59,9 @@ UXB_RT_API int UXB_RT_CDECL uxb_shell_run(
     int* exit_code
 );
 
+#if defined(_WIN32)
+UXB_RT_API int UXB_RT_CDECL uxb_program_start(const char* command, unsigned int* process_id);
+#endif
 UXB_RT_API int UXB_RT_CDECL uxb_shell_start(
     const char* command,
     const char* run_path,

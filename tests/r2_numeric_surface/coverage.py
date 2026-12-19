@@ -101,6 +101,11 @@ def read_checks(directory):
         from check_shell import checks as shell_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
         data["checks"].extend(shell_checks(shell.resolve(), main))
+    processes = directory / "process"
+    if processes.exists():
+        from check_process import checks as process_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(process_checks(processes.resolve(), main))
     addresses = directory / "addresses"
     if addresses.exists():
         from check_code_addresses import checks as address_checks

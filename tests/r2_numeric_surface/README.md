@@ -575,3 +575,6 @@ KAPSAM-193 ile aynı komut uxmath paketindeki RATIONAL sağlayıcısının
 manifestini de hazırlar. Kesirlerde dört işlem, karşılaştırma, sıralama,
 örtük dönüşüm ve iç içe ifade sınanır. MATH satırındaki bu örnekler
 uxmath.dll vektör ve matris API'lerini kapsamaz.
+
+KAPSAM-195 ile tam koşu [EXEC ve RUN](../r2_process/README.md)
+örneklerini, başlatma hatasını ve süreç kimliği karşılaştırmasını içerir.
