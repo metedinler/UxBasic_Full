@@ -1,9 +1,8 @@
 """Run the shipped StringX source library in all six targets."""
 from pathlib import Path
-import shutil
 import sys
 
-from fixture_checks import execute, fixture_checks
+from fixture_checks import execute, fixture_checks, prepare_library
 
 HERE = Path(__file__).resolve().parent
 SUITE = HERE.parent / "r2_stringx"
@@ -16,18 +15,7 @@ DIAGNOSTICS = {
 
 
 def prepare(out, create):
-    suite = out.with_name(out.name + "_fixtures")
-    if create:
-        (suite / "expected").mkdir(parents=True)
-    files = [LIBRARY, *(SUITE / (n + ".uxb") for n in (*PROGRAMS, *DIAGNOSTICS)),
-             *(SUITE / "expected" / (n + ".txt") for n in PROGRAMS)]
-    for source in files:
-        target = suite / (source.name if source == LIBRARY else source.relative_to(SUITE))
-        if create:
-            shutil.copyfile(source, target)
-        if target.read_bytes() != source.read_bytes():
-            raise ValueError(f"StringX input differs from repository: {source}")
-    return suite
+    return prepare_library(out, create, LIBRARY, SUITE, PROGRAMS, DIAGNOSTICS)
 
 
 def checks(out, main):

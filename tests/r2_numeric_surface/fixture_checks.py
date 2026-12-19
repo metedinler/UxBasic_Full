@@ -1,5 +1,6 @@
 """Run and verify fixed six-engine programs and their companion rejection cases."""
 import json
+import shutil
 from pathlib import Path
 import sys
 
@@ -62,3 +63,18 @@ def run_diagnostics(compiler, out, suite, diagnostics):
             stage = six.run([compiler, *args, source, "--out-root", folder], folder, 30)
             stage["sourceSha256"] = six.digest(source)
             (folder / "stage.json").write_text(json.dumps(stage, indent=2), encoding="utf-8")
+
+
+def prepare_library(out, create, library, sources, programs, diagnostics):
+    suite = out.with_name(out.name + "_fixtures")
+    if create:
+        (suite / "expected").mkdir(parents=True)
+    files = [library, *(sources / (n + ".uxb") for n in (*programs, *diagnostics)),
+             *(sources / "expected" / (n + ".txt") for n in programs)]
+    for source in files:
+        target = suite / (source.name if source == library else source.relative_to(sources))
+        if create:
+            shutil.copyfile(source, target)
+        if target.read_bytes() != source.read_bytes():
+            raise ValueError(f"Library input differs from repository: {source}")
+    return suite

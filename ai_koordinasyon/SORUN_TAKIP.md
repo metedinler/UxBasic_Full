@@ -15127,3 +15127,13 @@ v5 78/78, sayısal 30/30, koleksiyon 90/90, MIXIN 96/96, eski işlemler
 60/60 ve StringX 30/30 geçti. Win64 derleyici SHA-256
 `583266884d5d617b9aa76c5f186e723f576cd9ce9da66351e2d741e0018e7531`.
 Negatif ve genişliği aşan kaydırma sayacı politikası değiştirilmedi.
+
+### KAPSAM-205 — Tipli liste üzerinde ROLL ve SHIFT
+
+[Series](../tests/r2_series/README.md) satır sıralı LIST OF I32 girdisini
+ayrı bir listeye kopyalar. Pozitif yön büyük indekse doğrudur.
+KAPSAM-204 derleyicisiyle altı motorda 18/18 yürütme ve 6/6 eksik
+dolgu reddi geçti. İki boyutlu 2×3 veride 0, 1 ve -1 eksenleri,
+geçersiz eksen 2, hatalı şekil, hedefin korunması, boş liste ve aynı
+veriyi paylaşan kaynaklar sınandı. Genel tensör, grafem ve operatör
+bağlama çalışmaları açıktır.
