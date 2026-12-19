@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from coverage import ENGINES, export_checks, read_checks, write_coverage
+from coverage import ROLES, ENGINES, export_checks, read_checks, write_coverage
 
 
 def classify(directory, checks):
@@ -84,6 +84,8 @@ def check(run):
         mapped = [row for row in baseline if row["Test"]]
         for row in mapped:
             status = "SAMPLE_PASS" if row["Test"] in programs else "REMOVED_PASS"
+            if row["Öğe"] in ROLES:
+                status = "TOOL_PASS"
             if any(row[engine] != status for engine in engines):
                 raise ValueError(f"Incomplete baseline for {row['Öğe']}")
         for engine in engines:

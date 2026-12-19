@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 from flow_cases import FLOW, RETIRED, TYPES, SYNTAX, PARSE_RETIRED, COLLECTION_RETIRED, OTHER_RETIRED
+from tool_roles import ROLES, tool_checks
 from operator_cases import OPERATORS, operator_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,6 +101,10 @@ def read_checks(directory):
         from check_shell import checks as shell_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
         data["checks"].extend(shell_checks(shell.resolve(), main))
+    roles = directory / "tool_roles"
+    if roles.exists():
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
+        data["checks"].extend(tool_checks(roles.resolve(), main))
     return data["checks"]
 
 
@@ -153,6 +158,10 @@ def write_coverage(directory):
     probes.update(dict.fromkeys(flow, "flow"))
     probes.update(dict.fromkeys(TYPES, "types"))
     probes.update({name: keys[0] for name, keys in SYNTAX.items()})
+    for role in ROLES:
+        key = "tool_" + role[1:]
+        if any(f"{key}/{engine}" in checks for engine in ENGINES):
+            probes[role] = key
     retired = {name: "retired_" + name for name in RETIRED}
     retired.update({fn: "removed_" + fn for fn in (*PARSE_RETIRED, *COLLECTION_RETIRED, *OTHER_RETIRED)})
     retired["SQRT"] = "negative_sqrt"
@@ -167,7 +176,10 @@ def write_coverage(directory):
             statuses = []
             for engine in ENGINES:
                 status = "UNMAPPED"
-                if name in retired:
+                if name in ROLES and stem:
+                    result = checks.get(f"{stem}/{engine}")
+                    status = "INCOMPLETE" if result is None else ("TOOL_PASS" if result else "FAIL")
+                elif name in retired:
                     rejected = checks.get(f"{stem}/{engine}")
                     status = "INCOMPLETE" if rejected is None else ("REMOVED_PASS" if rejected else "FAIL")
                 elif stem:

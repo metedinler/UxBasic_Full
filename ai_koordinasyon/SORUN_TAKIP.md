@@ -14897,3 +14897,19 @@ Kurtarma dalındaki edf51608 ve 76ae62a3 de incelendi. Ana dalın 17f82f30
 değişikliğiyle aynı alanlarda farklı uygulamalar içeriyor. Bu iki commit
 toplu olarak alınmadı. Ana dalda tests/host_policy/check_compiler.py
 13/13 geçti. Bu ölçüm bağımsız Daybreak taramasının yerini tutmaz.
+
+#### KAPSAM-190 — NATIVE ve üç dosya rolünün R2 ölçümü
+
+[Win64 adayının 14 satırı](../docs/analiz/R2_190.tsv) aynı derleyiciyle
+yeniden ölçüldü. NATIVE ile kendi I32 değişkenine erişim 6/6, eksik adres
+ve değişken olmayan VARPTR argümanı reddi 12/12. TYPE_ERROR için 6/6
+metin ve 6/6 ret alındı. Web motorlarında gerçek işletim sistemi adresine
+erişim varsayılmadı.
+
+.ASM ve .NASM için Win64 nesneleri bağlandı ve çalıştırıldı. .H gerçek
+C tüketicisiyle doğrulandı. Üç rolün ana kaynak olarak reddi 18/18.
+check_tool_coverage.py eksik ve bozuk kanıtı 36/36 ayırdı. TOOL_PASS
+ortak araç kanıtı ve her rotadaki ayrı reddi bildirir.
+
+Tarihsel 71 satırın 11'i örnek, 3'ü araç rolü ile eşleşti. 57 eşleşmemiş
+satır kaldı. Bunlar toplam 490 satırın yeniden çalıştırıldığı anlamına gelmez.

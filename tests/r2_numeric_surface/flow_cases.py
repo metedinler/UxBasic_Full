@@ -385,7 +385,7 @@ SYNTAX["PTR"] = ("rawdist", "p6_none", "ptr_bad_source")
 SYNTAX["OBJECT"] = ("object", "p6_istype_alias", "p6_istype_chain", "p6_istype_sinif", "obj_bad_source")
 REJECTIONS["obj_bad_source"] = ("DIM x AS OBJECT = 5", "assignment requires explicit cast TYPE_I32 to TYPE_OBJECT")
 
-POINTER_PROGRAMS = ("ptr_byte", "ptr_i16", "ptr_i32", "ptr_i64", "ptr_f80", "ptr_record", "ptr_eval")
+POINTER_PROGRAMS = ("typed_native", "ptr_byte", "ptr_i16", "ptr_i32", "ptr_i64", "ptr_f80", "ptr_record", "ptr_eval")
 SYNTAX["PTR TO T"] = ("ptr_i32", "ptr_byte", "ptr_i16", "ptr_i64", "ptr_f80", "ptr_record",
                       "ptr_eval", "ptr_add_pair", "ptr_float_offset", "ptr_bad_typed_source")
 SYNTAX["PTR"] += ("ptr_add_raw_pair",)
@@ -787,3 +787,8 @@ for option in ("SHELL", "CODEVAR", "OUTVAR", "ERRVAR", "TIMEOUT", "RUNPATH", "OU
 SYNTAX["EXECS"] = ("execs_output", "execs_shadow", "execs_scope", "execs_array",
                    "execs_member", "execs_skip", "execs_missing",
                    "execs_extra", "execs_type", "execs_reserved")
+
+REJECTIONS["native_missing_address"] = ("PRINT PEEKD(NATIVE, )", "expression expected near OP(')')")
+REJECTIONS["native_bad_address"] = ("PRINT PEEKD(NATIVE, VARPTR(1))",
+                                    "VARPTR expects an identifier or an array element argument")
+SYNTAX["NATIVE"] = ("typed_native", "native_missing_address", "native_bad_address")

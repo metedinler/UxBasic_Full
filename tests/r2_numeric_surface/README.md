@@ -8,6 +8,8 @@ python tests/r2_numeric_surface/run_tests.py bin/uxb.exe build/r2-run
 python tests/r2_numeric_surface/check_internal_val.py bin/uxb.exe build/r2-run
 python tests/r2_wstring_each/run_tests.py bin/uxb.exe build/r2-run/wstring
 python tests/r2_file_types/run_tests.py --compiler bin/uxb.exe --runtime-dir bin --out build/r2-run/filetypes
+python tests/r2_file_types/check_tool_roles.py bin/uxb.exe build/r2-run/tool_roles bin
+python tests/r2_numeric_surface/check_tool_coverage.py build/r2-run
 python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
 python tests/r2_numeric_surface/check_declare.py bin/uxb.exe build/r2-run/declare
 python tests/r2_numeric_surface/check_events.py bin/uxb.exe build/r2-run/events
@@ -534,3 +536,15 @@ NODE_OPTIONS="--require=$PWD/runtime/js/node/uxb_shell.cjs" UXB_TASK_WORKERS=2 \
 `thread_capture` aynı imzayla EXECS çağırır. `thread_numeric` tamsayı
 imzası kullanıp metin sonucunu görev içinde denetler. Bu üç örneğin
 web hedeflerindeki hataları başarı olarak kabul edilmez.
+
+### Araç dosyaları ve NATIVE
+
+TOOL_PASS bir araç rolünün olumlu derleme, bağlama ve çalıştırma
+kanıtını ve ilgili motorun o uzantıyı ana kaynak olarak reddettiğini
+gösterir. JS veya WASM'nin NASM çalıştırdığı anlamına gelmez. Wine ile
+sarmalayıcı kullanılıyorsa UXB_COMPILER_EXE gerçek uxb.exe yoludur.
+Çalıştırılabilir dosya özeti, araç aşamaları ve IMPORT günlüğü eşleşmelidir.
+
+typed_native örneği kendi I32 değişkenini NATIVE ve VARPTR ile okur,
+yazar ve yeni değeri denetler. Web hedeflerinde bu erişim derleyicinin
+çözebildiği değişkenle sınırlıdır.
