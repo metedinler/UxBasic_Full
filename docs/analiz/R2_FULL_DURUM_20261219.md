@@ -113,3 +113,11 @@ KAPSAM-213 için NOT kaynak konumları ve sıfırla karşılaştırma işlemi
 * [KAPSAM-212](R2_212_KARSILASTIRMA.tsv) işaretli tamsayı ve U64
   karşılaştırmasını düzeltti. 24 yürütme, 18 ret, 24 AST ve 20 MIR
   imzası geçti. KAPSAM-214 derlemesinde 42 kontrol tekrar geçti.
+
+## KAPSAM-215 ve 216 ek ölçümleri
+
+[CLASS INVARIANT](R2_215_INVARIANT.tsv) için 72, [BASE](R2_216_BASE.tsv)
+için 66, önceki sözleşmeler için 102 kontrol geçti. Bu iki satırla
+birlikte 71 maddeden 47’sinde en az bir örnek doğrulandı. 24 madde
+halen eşleşmedi. Bu ölçümler yukarıdaki 490 satırlık koşudan sonraki
+derlemeye aittir. Tam dil ve profil kapsamı açık.

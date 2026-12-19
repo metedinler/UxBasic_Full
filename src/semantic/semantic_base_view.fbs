@@ -1,0 +1,99 @@
+' D30-15. Resolve each path component as an immediate parent, never
+' a field of the object. No raw pointer, owner copy or new allocation.
+Private Function SemBaseFollow(ByRef ps As ParseState, ByVal part As Integer, ByRef currentName As String, ByVal depth As Integer) As Integer
+    If part < 0 OrElse depth > 64 Then Return 0
+    If ps.ast.nodes(part).kindId = UXB_AST_KIND_FIELD_EXPR Then
+        If SemBaseFollow(ps, ps.ast.nodes(part).left, currentName, depth + 1) = 0 Then Return 0
+    ElseIf SemCtIsIdent(ps, part) = 0 Then
+        Return 0
+    End If
+    Dim c As Integer = SemFindClassNode(ps, currentName)
+    If c < 0 Then Return 0
+    Dim parentName As String = UCase(StiClassBaseName(ps, c))
+    If parentName = "" OrElse parentName <> UCase(ps.ast.nodes(part).value) Then Return 0
+    currentName = parentName
+    Return 1
+End Function
+
+Private Function SemNormalizeBaseViews(ByRef ps As ParseState, ByRef errText As String) As Integer
+    For i As Integer = 0 To ps.ast.count - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CALL_EXPR OrElse UCase(ps.ast.nodes(i).value) <> "BASE" Then Continue For
+        If ps.ast.nodes(i).left >= 0 OrElse SemHasRoutineByName(ps, "BASE") Then Continue For
+        If SemVcDeclOf(ps, i, "BASE") >= 0 Then Continue For
+        Dim recv As Integer = ps.ast.nodes(i).firstChild
+        Dim pathNode As Integer = -1
+        If recv >= 0 Then pathNode = ps.ast.nodes(recv).nextSibling
+        If pathNode < 0 OrElse ps.ast.nodes(pathNode).nextSibling >= 0 Then
+            errText = "UXB_BASE_ARGUMENTS: expected BASE(object, Parent.Path)"
+            Return 0
+        End If
+        Dim decl As Integer = -1
+        If SemCtIsIdent(ps, recv) Then decl = SemVcDeclOf(ps, recv, ps.ast.nodes(recv).value)
+        If decl < 0 OrElse SemVcDimBounds(ps, decl) >= 0 Then
+            errText = "UXB_BASE_RECEIVER: expected a class variable"
+            Return 0
+        End If
+        Dim rootType As String = SemVcTypeRefOf(ps, decl)
+        If SemFindClassNode(ps, rootType) < 0 Then
+            errText = "UXB_BASE_RECEIVER: expected a class variable"
+            Return 0
+        End If
+        Dim viewType As String = rootType
+        If SemBaseFollow(ps, pathNode, viewType, 1) = 0 Then
+            errText = "UXB_BASE_PATH: invalid inheritance path from " & rootType
+            Return 0
+        End If
+        Dim useNode As Integer = ps.ast.nodes(i).parent
+        If useNode < 0 OrElse ps.ast.nodes(useNode).left <> i Then
+            errText = "UXB_BASE_VIEW: select a member of the base view"
+            Return 0
+        End If
+        Dim memberName As String = ps.ast.nodes(useNode).value
+        Dim isCall As Integer = 0
+        Select Case ps.ast.nodes(useNode).kindId
+        Case UXB_AST_KIND_FIELD_EXPR
+        Case UXB_AST_KIND_CALL_EXPR, UXB_AST_KIND_CALL_STMT
+            memberName = Mid(memberName, InStrRev(memberName, ".") + 1)
+            isCall = 1
+        Case Else
+            errText = "UXB_BASE_VIEW: select a member of the base view"
+            Return 0
+        End Select
+        Dim viewOwner As String, rootOwner As String
+        Dim member As Integer, actual As Integer
+        If isCall Then
+            SemFindBaseMethod ps, viewType, memberName, member
+            SemFindBaseMethod ps, rootType, memberName, actual
+        Else
+            MIRFindClassMemberInHierarchy ps, viewType, memberName, viewOwner, member
+            MIRFindClassMemberInHierarchy ps, rootType, memberName, rootOwner, actual
+        End If
+        If member < 0 OrElse actual < 0 Then
+            errText = "UXB_BASE_MEMBER: no member " & viewType & "." & UCase(memberName)
+            Return 0
+        End If
+        If isCall Then
+            If ps.ast.nodes(member).kindId <> UXB_AST_KIND_CLASS_METHOD_DECL OrElse UCase(ps.ast.nodes(member).op) <> "PUBLIC" OrElse SemClassMethodHasFlag(ps, member, "STATIC") Then
+                errText = "UXB_BASE_METHOD: expected a public instance method"
+                Return 0
+            End If
+            If actual <> member AndAlso SemClassMethodHasFlag(ps, actual, "OVERRIDE") = 0 Then
+                errText = "UXB_BASE_MEMBER: hidden base method"
+                Return 0
+            End If
+            ps.ast.nodes(useNode).value = ps.ast.nodes(recv).value & "." & memberName
+        ElseIf actual <> member OrElse ps.ast.nodes(member).kindId <> UXB_AST_KIND_CLASS_FIELD OrElse MIRClassFieldHasFlag(ps, member, "STATIC") Then
+            errText = "UXB_BASE_FIELD: expected an unambiguous instance field"
+            Return 0
+        End If
+        ' Reuse ordinary member lookup, access checks and dynamic dispatch.
+        ps.ast.nodes(i).firstChild = -1
+        ps.ast.nodes(recv).nextSibling = -1
+        ps.ast.nodes(pathNode).parent = -1
+        ps.ast.nodes(i).kind = "IDENT"
+        ps.ast.nodes(i).value = ps.ast.nodes(recv).value
+        ps.ast.nodes(i).role = "BASE_VIEW"
+        ps.ast.nodes(recv).parent = -1
+    Next
+    Return 1
+End Function

@@ -78,6 +78,12 @@ def check(run):
     derive = run / "derive/six_engines/results.json"
     if derive.exists():
         positives.extend(json.loads(derive.read_text(encoding="utf8"))["cases"])
+    invariant = run / "invariant/six_engines/results.json"
+    if invariant.exists():
+        positives.extend(json.loads(invariant.read_text(encoding="utf8"))["cases"])
+    base = run / "base/six_engines/results.json"
+    if base.exists():
+        positives.extend(json.loads(base.read_text(encoding="utf8"))["cases"])
     stringx = run / "stringx/six_engines/results.json"
     if stringx.exists():
         positives.extend(json.loads(stringx.read_text(encoding="utf8"))["cases"])

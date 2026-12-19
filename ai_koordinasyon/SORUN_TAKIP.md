@@ -15360,3 +15360,30 @@ yalnız DERIVE satırının durumu değişti. Ana koşuda 1704 yürütme ve
 3642 tanı geçti. 48 dosyanın içeriği doğrulandı. DLL sağlayıcıları
 64 yürütme ve 128 beklenen tanı, Chromium JS ve WASM piksel denetimi
 ve klavye 6/6 geçti. [Ölçüm ve sınırlar](../docs/analiz/R2_FULL_DURUM_20261219.md).
+
+### KAPSAM-215 — R2-214, CLASS INVARIANT ve kurucu hataları
+
+[Örnekler](../tests/r2_invariant/README.md) public örnek yönteminin
+girişinde, normal dönüşünde ve açık kurucunun sonunda sınıf durumunu
+sınar. Gövdenin fırlattığı hata korunur. Koşul parametreyle aynı
+addaki alanı THIS üzerinden okur. Doğrudan iç çağrı ve üst sınıftan
+gelen koşul sınandı. AST-x64 artık hata veren kurucunun sonucunu
+değişkene atamadan CATCH yoluna aktarır. Değersiz yöntem çağrısının
+EXPR_STMT solunda yer alması ve MIR yöntem çağrısı ayrı denetleniyor.
+
+[Sonuçlar](../docs/analiz/R2_215_INVARIANT.tsv) 42 yürütme, 30 ret,
+42 AST ve 35 MIR denetimi. Eski sözleşmelerde 36 normal yürütme, 18
+beklenen çalışma zamanı hatası ve 48 derleme reddi geçti. S-761 açık.
+TYPE, özellikler, örtük kurucu, erken kurucu dönüşleri, sanal iç çağrı,
+OFF profili ve eksik kurulumda kaynak temizliği henüz doğrulanmadı.
+
+### KAPSAM-216 — R2-075, tekli kalıtımda BASE
+
+[D30-15 örnekleri](../tests/r2_base/README.md) aynı nesnenin alanına
+okuma ve yazmayı, sanal yönlendirmeyi ve mevcut Base işlevinin
+korunmasını sınar. Geçersiz veya atlanmış yol, özel alan, yanlış
+alıcı, eksik üye, argüman ve bağımsız görünüm için tanı üretildi.
+[Sonuçlar](../docs/analiz/R2_216_BASE.tsv) 24 yürütme, 42 ret, 24 AST
+ve 20 MIR denetimi. Çoklu kalıtım, tek fiziksel ortak taban ve
+SUPER[A.G] açık. 215 ve 216 aynı Win64 derleyiciyle ölçüldü.
+SHA-256 `f3786cba46a2c3126a5995ff99082d3381608d2e8b1223e287340985caf72d51`.

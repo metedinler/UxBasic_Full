@@ -116,6 +116,16 @@ def read_checks(directory):
         from check_derive import checks as derive_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
         data["checks"].extend(derive_checks(derive.resolve(), main))
+    invariant = directory / "invariant"
+    if invariant.exists():
+        from check_invariant import checks as invariant_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(invariant_checks(invariant.resolve(), main))
+    base = directory / "base"
+    if base.exists():
+        from check_base import checks as base_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(base_checks(base.resolve(), main))
     stringx = directory / "stringx"
     if stringx.exists():
         from check_stringx import checks as stringx_checks
@@ -197,6 +207,12 @@ def write_coverage(directory):
     if any(k.startswith("derive_") for k in checks):
         from check_derive import EVIDENCE as derive_cases
         syntax.update(derive_cases)
+    if any(k.startswith("inv_") for k in checks):
+        from check_invariant import EVIDENCE as invariant_cases
+        syntax.update(invariant_cases)
+    if any(k.startswith("base_") for k in checks):
+        from check_base import EVIDENCE as base_cases
+        syntax.update(base_cases)
     probes.update({name: keys[0] for name, keys in syntax.items()})
     from check_code_addresses import PROGRAMS as address_programs, NATIVE
     for name, program in address_programs.items():

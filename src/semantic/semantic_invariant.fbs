@@ -1,0 +1,227 @@
+' D30-25. A class invariant may read its receiver's fields and constants,
+' but must not call code or depend on a similarly named method parameter.
+Private Function SemInvBind(ByRef ps As ParseState, ByVal owner As Integer, ByVal node As Integer, ByRef errText As String) As Integer
+    If node < 0 Then Return 0
+    Select Case ps.ast.nodes(node).kindNormalizedId
+    Case UXB_AST_KIND_NUMBER, UXB_AST_KIND_BOOLEAN, UXB_AST_KIND_STRING
+        Return 1
+    Case UXB_AST_KIND_BINARY, UXB_AST_KIND_UNARY
+        If SemInvBind(ps, owner, ps.ast.nodes(node).left, errText) = 0 Then Return 0
+        Dim rightNode As Integer = ps.ast.nodes(node).right
+        If rightNode < 0 Then Return 1
+        Return SemInvBind(ps, owner, rightNode, errText)
+    Case UXB_AST_KIND_IDENTIFIER, UXB_AST_KIND_LONG_IDENTIFIER, UXB_AST_KIND_FIELD_EXPR
+        Dim leftNode As Integer = ps.ast.nodes(node).left
+        If leftNode >= 0 Then
+            If SemCtIsIdent(ps, leftNode) = 0 OrElse UCase(ps.ast.nodes(leftNode).value) <> "THIS" Then
+                errText = "UXB_INVARIANT_RECEIVER: only THIS fields are allowed"
+                Return 0
+            End If
+        End If
+        Dim nm As String = UCase(ps.ast.nodes(node).value)
+        Dim f As Integer = ps.ast.nodes(owner).firstChild
+        Do While f >= 0
+            If ps.ast.nodes(f).kindId = UXB_AST_KIND_CLASS_FIELD AndAlso UCase(ps.ast.nodes(f).value) = nm Then
+                If leftNode < 0 Then
+                    ps.ast.nodes(node).kind = "FIELD_EXPR"
+                    ps.ast.nodes(node).op = "."
+                    ASTSetLeft ps.ast, node, SemStaticNode(ps, node, "IDENT", "THIS")
+                End If
+                Return 1
+            End If
+            f = ps.ast.nodes(f).nextSibling
+        Loop
+        errText = "UXB_INVARIANT_FIELD: unknown field " & nm
+    Case Else
+        errText = "UXB_INVARIANT_EFFECT: expected a side-effect-free field condition"
+    End Select
+    Return 0
+End Function
+
+Private Sub SemInvGuards(ByRef ps As ParseState, ByVal routine As Integer, clauses() As Integer, ByVal clauseCount As Integer, ByVal phase As String)
+    For i As Integer = 0 To clauseCount - 1
+        Dim clause As Integer = clauses(i)
+        Dim owner As Integer = ps.ast.nodes(clause).parent
+        Dim msg As String = "UXB_CONTRACT_INVARIANT: " & UCase(ps.ast.nodes(owner).value) & " " & phase & " " & ps.ast.nodes(clause).op
+        Dim condition As Integer = SemCtClone(ps, ps.ast.nodes(clause).left)
+        ASTAddChild ps.ast, routine, SemCtGuard(ps, condition, msg, clause)
+    Next
+End Sub
+
+' Leave the public signature and virtual slot unchanged. A private body
+' completes RETURN and FINALLY before the success-only check in the caller.
+Private Function SemInvWrap(ByRef ps As ParseState, ByVal owner As Integer, ByVal routine As Integer, clauses() As Integer, ByVal count As Integer, ByRef innerOut As Integer, ByRef errText As String) As Integer
+    Dim hidden As String = "_uxb_inv_body_" & LTrim(Str(routine))
+    Do While SemClassMethodNode(ps, owner, hidden) >= 0
+        hidden &= "x"
+    Loop
+    Dim inner As Integer = SemStaticNode(ps, routine, "CLASS_METHOD_DECL", hidden, "PRIVATE")
+    ps.ast.nodes(inner).role = "INVARIANT_BODY"
+    innerOut = inner
+    Dim retType As Integer = -1
+    Dim accessNode As Integer = -1
+    Dim ch As Integer = ps.ast.nodes(routine).firstChild
+    Do While ch >= 0
+        Select Case ps.ast.nodes(ch).kindId
+        Case UXB_AST_KIND_PARAM_DECL
+            ASTAddChild ps.ast, inner, SemCtClone(ps, ch)
+        Case UXB_AST_KIND_RETURN_TYPE
+            retType = ch
+            ASTAddChild ps.ast, inner, SemCtClone(ps, ch)
+        Case UXB_AST_KIND_CLASS_ACCESS
+            accessNode = ch
+            Exit Do
+        End Select
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    If accessNode < 0 Then
+        errText = "UXB_INVARIANT_METHOD: missing method access information"
+        Return 0
+    End If
+    Dim innerAccess As Integer = SemStaticNode(ps, routine, "CLASS_ACCESS", "PRIVATE")
+    ASTAddChild ps.ast, inner, innerAccess
+    ch = ps.ast.nodes(accessNode).nextSibling
+    ps.ast.nodes(accessNode).nextSibling = -1
+    ps.ast.nodes(innerAccess).nextSibling = ch
+    Do While ch >= 0
+        ps.ast.nodes(ch).parent = inner
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    ASTAddChild ps.ast, owner, inner
+    SemInvGuards ps, routine, clauses(), count, "ENTRY"
+    Dim invoke As Integer = SemStaticNode(ps, routine, "CALL_EXPR", "this." & hidden, ".")
+    ASTSetLeft ps.ast, invoke, SemStaticNode(ps, routine, "IDENT", "this")
+    ch = ps.ast.nodes(routine).firstChild
+    Do While ch >= 0 AndAlso ch <> accessNode
+        If ps.ast.nodes(ch).kindId = UXB_AST_KIND_PARAM_DECL Then
+            ASTAddChild ps.ast, invoke, SemStaticNode(ps, ch, "IDENT", ps.ast.nodes(ch).value)
+        End If
+        ch = ps.ast.nodes(ch).nextSibling
+    Loop
+    Dim tempName As String = hidden & "_result"
+    If retType >= 0 Then
+        ASTAddChild ps.ast, routine, SemCtDim(ps, tempName, retType, invoke, routine)
+    Else
+        Dim exprStmt As Integer = SemStaticNode(ps, routine, "EXPR_STMT")
+        ASTSetLeft ps.ast, exprStmt, invoke
+        ASTAddChild ps.ast, routine, exprStmt
+    End If
+    SemInvGuards ps, routine, clauses(), count, "EXIT"
+    If retType >= 0 Then
+        Dim ret As Integer = SemStaticNode(ps, routine, "RETURN_STMT")
+        ASTAddChild ps.ast, ret, SemStaticNode(ps, routine, "IDENT", tempName)
+        ASTAddChild ps.ast, routine, ret
+    End If
+    Return 1
+End Function
+
+Private Function SemInvPredicate(ByRef ps As ParseState, ByVal owner As Integer, ByVal node As Integer) As Integer
+    Select Case ps.ast.nodes(node).kindNormalizedId
+    Case UXB_AST_KIND_BOOLEAN
+        Return 1
+    Case UXB_AST_KIND_BINARY, UXB_AST_KIND_UNARY
+        Select Case UCase(ps.ast.nodes(node).op)
+        Case "=", "<>", "<", ">", "<=", ">=", "ANDALSO", "ORELSE", "LNOT", "!"
+            Return 1
+        End Select
+    Case UXB_AST_KIND_FIELD_EXPR
+        Dim f As Integer = ps.ast.nodes(owner).firstChild
+        Do While f >= 0
+            If ps.ast.nodes(f).kindId = UXB_AST_KIND_CLASS_FIELD AndAlso UCase(ps.ast.nodes(f).value) = UCase(ps.ast.nodes(node).value) Then
+                Dim fieldType As String = SemVcTypeRefOf(ps, f)
+                Return fieldType = "BOOL" OrElse fieldType = "BOOLEAN"
+            End If
+            f = ps.ast.nodes(f).nextSibling
+        Loop
+    End Select
+    Return 0
+End Function
+
+' A call on the current receiver may temporarily see inconsistent fields.
+' Keep external calls and virtual dispatch on their original public slots.
+Private Sub SemInvBindSelfCalls(ByRef ps As ParseState, ByVal n As Integer, bodyMap() As Integer)
+    For i As Integer = 0 To n - 1
+        Select Case ps.ast.nodes(i).kindId
+        Case UXB_AST_KIND_CALL_EXPR, UXB_AST_KIND_CALL_STMT
+        Case Else: Continue For
+        End Select
+        Dim recv As Integer = ps.ast.nodes(i).left
+        If recv < 0 OrElse SemCtIsIdent(ps, recv) = 0 Then Continue For
+        Dim receiverName As String = UCase(ps.ast.nodes(recv).value)
+        If receiverName <> "THIS" AndAlso receiverName <> "ME" Then Continue For
+        Dim ownerName As String = StiEnclosingClassName(ps, i)
+        If ownerName = "" Then Continue For
+        Dim c As Integer = SemFindClassNode(ps, ownerName)
+        If c < 0 Then Continue For
+        Dim callName As String = ps.ast.nodes(i).value
+        Dim memberName As String = Mid(callName, InStrRev(callName, ".") + 1)
+        Dim r As Integer = SemClassMethodNode(ps, c, memberName)
+        If r < 0 OrElse r >= n OrElse bodyMap(r) <= 0 Then Continue For
+        If SemClassMethodHasFlag(ps, r, "VIRTUAL") OrElse SemClassMethodHasFlag(ps, r, "OVERRIDE") Then Continue For
+        ps.ast.nodes(i).value = ps.ast.nodes(recv).value & "." & ps.ast.nodes(bodyMap(r)).value
+    Next
+End Sub
+
+Private Function SemNormalizeInvariants(ByRef ps As ParseState, ByRef errText As String) As Integer
+    Dim n As Integer = ps.ast.count
+    Dim enabled As Integer = 0
+    For i As Integer = 0 To n - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CONTRACT_CLAUSE OrElse ps.ast.nodes(i).value <> "INVARIANT" Then Continue For
+        Dim c As Integer = ps.ast.nodes(i).parent
+        If c < 0 OrElse ps.ast.nodes(c).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
+        enabled = 1
+        If SemInvBind(ps, c, ps.ast.nodes(i).left, errText) = 0 Then Return 0
+        If SemInvPredicate(ps, c, ps.ast.nodes(i).left) = 0 Then
+            errText = "UXB_INVARIANT_CONDITION: expected a Boolean field or comparison"
+            Return 0
+        End If
+    Next
+    If enabled = 0 Then Return 1
+    Dim clauses(0 To n - 1) As Integer, bodyMap(0 To n - 1) As Integer
+    For owner As Integer = 0 To n - 1
+        If ps.ast.nodes(owner).kindId <> UXB_AST_KIND_CLASS_STMT Then Continue For
+        Dim count As Integer = 0
+        Dim c As Integer = owner
+        For hop As Integer = 0 To 63
+            Dim v As Integer = ps.ast.nodes(c).firstChild
+            Do While v >= 0
+                If ps.ast.nodes(v).kindId = UXB_AST_KIND_CONTRACT_CLAUSE AndAlso ps.ast.nodes(v).value = "INVARIANT" Then
+                    If count >= n Then
+                        errText = "UXB_INVARIANT_INHERITANCE: cyclic base class"
+                        Return 0
+                    End If
+                    clauses(count) = v: count += 1
+                End If
+                v = ps.ast.nodes(v).nextSibling
+            Loop
+            Dim baseName As String = StiClassBaseName(ps, c)
+            If baseName = "" Then Exit For
+            c = SemFindClassNode(ps, baseName)
+            If c < 0 Then Exit For
+        Next
+        If count = 0 Then Continue For
+        Dim r As Integer = ps.ast.nodes(owner).firstChild
+        Do While r >= 0 AndAlso r < n
+            Dim nextMember As Integer = ps.ast.nodes(r).nextSibling
+            Select Case ps.ast.nodes(r).kindId
+            Case UXB_AST_KIND_CLASS_CONSTRUCTOR_DECL
+                SemInvGuards ps, r, clauses(), count, "CONSTRUCTOR"
+            Case UXB_AST_KIND_CLASS_METHOD_DECL
+                If UCase(ps.ast.nodes(r).op) = "PUBLIC" AndAlso SemClassMethodHasFlag(ps, r, "STATIC") = 0 Then
+                    If SemInvWrap(ps, owner, r, clauses(), count, bodyMap(r), errText) = 0 Then Return 0
+                End If
+            End Select
+            r = nextMember
+        Loop
+    Next
+    ' Keep source text at class scope. The bound THIS expressions belong
+    ' only to the generated checks inside method / constructor contexts.
+    For i As Integer = 0 To n - 1
+        If ps.ast.nodes(i).kindId <> UXB_AST_KIND_CONTRACT_CLAUSE OrElse ps.ast.nodes(i).value <> "INVARIANT" Then Continue For
+        Dim expr As Integer = ps.ast.nodes(i).left
+        If expr >= 0 Then ps.ast.nodes(expr).parent = -1
+        ps.ast.nodes(i).left = -1
+    Next
+    SemInvBindSelfCalls ps, n, bodyMap()
+    Return 1
+End Function
