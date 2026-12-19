@@ -15192,3 +15192,14 @@ Bu iki satır aynı kaynak üzerinde farklı ölçümleri paylaşır. BROWSER
 derlenmiş programın DOM sağlayıcısına bağlanmasını, CANVAS çizilen
 pikselleri sınar. Fiziksel GPU, yerel pencere sağlayıcısı, tüm tarayıcı
 sürümleri ve tüm çizim komutlarının eşliği kapsam dışındadır.
+
+### KAPSAM-208 — R2 v5 kaynak, AST, tür ve MIR denetimi
+
+[Katman raporu](../docs/analiz/R2_208_KATMAN.tsv) KAPSAM-207 derleyicisinde
+altı programdan 34 satırı inceler. 204/204 AST ve beş yolun 170/170
+kanonik MIR kontrolü geçti. Kaynak özetleri ve sonuçlar da karşılaştırılır.
+AST uyumluluk yolunda kanonik MIR aranmaz. Yeni bağlanma örneği altı
+motorda aynı çıktıyı verdi. Eksik parantez ve eksik üs ayrı tanılarla
+12/12 reddedildi. [Tekrar üretim](../tests/r2_v5/README.md).
+Bu rapor yalnız belirtilen ifadeler için geçerlidir. Kayıtlı tüm
+işleçlerin veya tüm özel türlerin eşliğini kanıtlamaz.

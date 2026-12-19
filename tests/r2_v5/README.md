@@ -32,3 +32,27 @@ KAPSAM-204 ile SHL ve SHR işlemleri 8 ve 16 bitlik tam sayı sonuçlarını
 sol terimin genişliğine geri getirir. ISTYPE kaydırma ve döndürmede sağdaki
 sayacın türünü kullanmaz. `python tests/r2_numeric_surface/check_v5_width.py bin/uxb.exe build/v5-width`
 ayrıca altı canlı tür raporundaki LEN, ROUND ve SQR imzalarını doğrular.
+
+## KAPSAM-208 katman denetimi
+
+Altı motorun aynı çıktıyı vermesi tek başına doğru bağlanma kanıtı
+sağlamaz. Aşağıdaki koşu, aynı derleyiciyle oluşturulan AST ve kanonik
+MIR dosyalarındaki işlem sırasını ve türleri de sınar. Her dizin yeni
+olmalıdır.
+
+```powershell
+python tests/r2_numeric_surface/check_v5.py bin/uxb.exe build/audit/v5
+python tests/r2_numeric_surface/check_v5_numeric.py bin/uxb.exe build/audit/v5_numeric
+python tests/r2_numeric_surface/check_v5_width.py bin/uxb.exe build/audit/v5_width
+python tests/r2_numeric_surface/check_v5_layers.py bin/uxb.exe build/audit build/layers.tsv
+```
+
+* `flags & bits == 0` önce eşitliği sınar. Maskenin sıfır olup
+  olmadığını sınamak için `(flags & bits) == 0` yazın.
+* `NOT a = b` önce a değerinin mantıksal tersini alır.
+  Karşılaştırmanın tersini almak için `NOT (a = b)` yazın.
+* `-bits ** 2` sırasıyla POW ve NEG, `(-bits) ** 2` ise NEG ve POW
+  üretir. U8 SHR işlemi MIR_USHR ile işaretsiz kaydırır.
+* S-803 uyumluluk yolu AST yorumlayıcısı için MIR hücresi boş kalır.
+  Diğer beş yol için aynı derlemenin kanonik MIR raporu okunur.
+  Bu rapor tek başına hangi kod üreticisinin çalıştığını göstermez.
