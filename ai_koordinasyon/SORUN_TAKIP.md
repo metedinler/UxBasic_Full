@@ -15262,3 +15262,21 @@ etkin sınır ile bulunan etkiler ayrıca karşılaştırıldı. Derleyici SHA-2
 `caa26084f5496a780c3496571572659e1e27fa16ab373069a69ed2ea7c8b6784`.
 Dinamik alıcılar, kapanışlar, dolaylı bellek erişimi ve bütün sağlayıcı
 etkilerinin sınıflandırılması açık. R2 örnek sonucu bu işleri kapatmaz.
+
+### KAPSAM-211 — B-008 ve v5, değişken negatif üs
+
+Win64 KAPSAM-210 derlemesinde n = -2 iken 2 ** n iki yorumlayıcıda
+hata, iki x64 yolunda ve WASM'da 0, JS'de 0.25 üretti. Düz tamsayı
+taban ve işaretli değişken üs için ortak anlamsal katman üs ifadesini
+bir kez F64'e dönüştürüyor. CHECK aynı dönüşümü görüyor. Sonuç türü
+çalışma anındaki işarete göre değişmiyor. Pozitif sabit üs ile U32
+değişken üs için tamsayı yolu korunuyor.
+
+[Altı motorlu ölçüm](../docs/analiz/R2_211_US.tsv) yeni örneklerde
+66 AST ve 55 MIR kayıt karşılaştırması içerir. Sayısal grupta 30 yürütme
+ve 24 beklenen ret geçti. Buna negatif taban, sıfır, bir kez çağrılan
+yordam, CHECK ve iki hatalı metin türü dahildir. Win64 derleyici SHA-256
+`8ebf0f9b8642f6cb9b08881e3445fffcd4ee1af245d57177a22cb004b88a53d4`.
+İşaretli dinamik üs için F64 seçimi 53 anlamlı bitin ötesinde tam sayı
+kesinliği sağlamaz. Özel geniş tipler, sıfırın negatif kuvveti ve tüm
+hassasiyet sınırları bu örneklerle doğrulanmadı.

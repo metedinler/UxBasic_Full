@@ -10,6 +10,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "r2_v5"
 DIAGNOSTICS = {"bad_group": "missing ) near EOL", "bad_power": "expression expected near EOL"}
 CASES = {"binding": "binding", "width": "v5_width", "rotate_symbols": "v5",
          "mixed": "v5_numeric/numeric", "power_sign": "v5_numeric/numeric",
+         "power_dynamic": "v5_numeric/numeric", "power_once": "v5_numeric/numeric",
          "logic_not": "v5_numeric/numeric"}
 # Typed operators in evaluation order, including comparisons introduced by LNOT.
 BINDINGS = {
@@ -64,6 +65,18 @@ def checks(name, root):
         yield 2, prints[2], "**(-2,2)", "POW:I32"
         yield 3, prints[3], "0.25", "LOAD_CONST:F64"
         yield 4, prints[4], "-(**(2,**(3,2)))", "POW:I32 POW:I32 NEG:I32"
+    elif name == "power_dynamic":
+        yield 3, prints[3], "**(2,F64(n))", "POW:F64"
+        for line in (4, 9, 11):
+            yield line, prints[line], "**(t,F64(n))", "POW:F64"
+        yield 5, prints[5], "**(t,F64(-(t)))", "NEG:I32 POW:F64"
+        yield 6, prints[6], "**(2.0,n)", "POW:F64"
+        yield 12, prints[12], "**(t,3)", "POW:I32"
+        yield 14, prints[14], "**(t,countpositive)", "POW:I64"
+    elif name == "power_once":
+        yield 7, prints[7], "**(t,F64(nextexponent()))", "POW:F64"
+        yield 11, prints[11], "**(t,F64(n))", "POW:F64"
+        yield 13, prints[13], "**(t,F64(+(n,1)))", "ADD:I64 POW:F64"
     elif name == "logic_not":
         for line in (1, 2):
             yield line, prints[line], "FALSE", "LOAD_CONST:BOOL"

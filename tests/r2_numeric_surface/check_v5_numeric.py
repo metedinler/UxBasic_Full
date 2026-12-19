@@ -22,7 +22,8 @@ REJECT = {
 
 if __name__ == "__main__":
     compiler, out = (Path(arg).resolve() for arg in sys.argv[1:])
-    execute(compiler, out / "numeric", NUMERIC, ("mixed", "logic_not", "power_sign"),
-            dict.fromkeys(("mixed_reject", "mixed_checked_reject"), "UXB_NO_COMMON_INTEGER"),
-            "R2 numeric")
+    numeric = ("mixed", "logic_not", "power_sign", "power_dynamic", "power_once")
+    diagnostics = dict.fromkeys(("mixed_reject", "mixed_checked_reject"), "UXB_NO_COMMON_INTEGER")
+    diagnostics.update(dict.fromkeys(("power_type_bad", "power_base_bad"), "UXB_MIXED_STRING_NUMERIC"))
+    execute(compiler, out / "numeric", NUMERIC, numeric, diagnostics, "R2 numeric")
     execute(compiler, out / "collections", COLLECTIONS, CALLS, REJECT, "R2 collections")
