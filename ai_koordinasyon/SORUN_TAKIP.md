@@ -15387,3 +15387,24 @@ alıcı, eksik üye, argüman ve bağımsız görünüm için tanı üretildi.
 ve 20 MIR denetimi. Çoklu kalıtım, tek fiziksel ortak taban ve
 SUPER[A.G] açık. 215 ve 216 aynı Win64 derleyiciyle ölçüldü.
 SHA-256 `f3786cba46a2c3126a5995ff99082d3381608d2e8b1223e287340985caf72d51`.
+
+### KAPSAM-217 — S-154 ve S-386, tutamaç türlerinin korunması
+
+Eski kayıt tablosu FUNCTION_PTR ile DLL_HANDLE adlarını POINTER olarak,
+JS_OBJECT ve WASM_EXTERNREF adlarını REF olarak geri veriyordu. Kayıt
+tablosu artık türleri ayırıyor. Win64 [birim testi](../tests/r2_handle_types/registry.bas)
+bu dört adla birlikte PTR ve FILE_HANDLE için ayrı kimlik, ad dönüşümü,
+boyut, hizalama, dizi adımı ve geçersiz indis ile ad reddini doğruladı.
+FILE_HANDLE dört baytlık dosya kanalı olarak kaldı.
+
+[Altı motor](../docs/analiz/R2_217_TUTAMAC.tsv) 24 yürütme ve 108
+beklenen ret, toplam 132/132. 24 AST ve 20 MIR raporunda parametre türleri
+denetlendi. PRINT içinde toplama, karşılaştırma, parametre, alan, dizi
+elemanı ve C ABI reddi kapsandı. FILE_HANDLE regresyonunda 84 kontrol
+ve altı dosya bayt karşılaştırması geçti. Test derlemesi ayrıca KAPSAM-218
+metin üretimini içeriyor. Win64 SHA-256
+`72b95bf5feb959586e7ff4d7153a48f80a736074af2ad65fb9b98ffbd6ccfc87`.
+
+[Örnekler](../tests/r2_handle_types/README.md) boş değerle sınırlı.
+Canlı işlev, DLL, JS nesnesi ve externref edinimi, geri çağrı ve
+serbest bırakma açık. Bu dört madde 490 satırda çalıştı sayılmadı.
