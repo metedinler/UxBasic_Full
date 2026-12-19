@@ -14803,3 +14803,27 @@ eklendi. İki yuvalı testte 65.536 prepare/step/finalize döngüsü, kota
 reddi, yinelenen bırakma, bağlantıyla alt deyimi sonlandırma ve köprüyü
 temizleme sınandı. Kota SQLite köprüsü içindir. Diğer sağlayıcılar için
 özel sahiplik sözleşmeleri ve süreç içi iş yükü ayrımı açık kalıyor.
+
+#### KAPSAM-185 — R2 araç rolleri, .ASM, .NASM ve .H
+
+17f82f30 Win64 derleyicisi, Wine, NASM ve MinGW. Araç rolleri R2
+matrisinde C sınıfındadır. Altı motorda çalıştırılabilir dil komutu
+olarak sayılmadı. check_asm_import.py ana makinenin gcc seçimiyle yanlış
+çağrı kuralı kullanıyordu. Windows dışında varsayılan artık MinGW x64.
+
+tests/r2_file_types/check_tool_roles.py ile üç uzantıda (.asm, .nasm, .s)
+üçer IMPORT yolu çalıştı, iki hatalı IMPORT reddedildi. AST ve MIR üretimi
+ile .asm ve .nasm dosyaları birleştirildi, dört PE programı 42 döndürdü.
+IMPORT(C) planındaki birimin kullandığı .h dosyası ile MinGW tüketicisi
+42 döndürdü. Üç uzantı altı rotada giriş kaynağı olarak reddedildi (18/18).
+Koşu komutu Python 3 ile check_tool_roles.py uxb.exe yeni_dizin runtime_dizini.
+Runtime dizininde uxb_runtime.dll ve libuxb_runtime.dll.a gerekir.
+
+#### KAPSAM-186 — TYPE_ERROR iç tanı türü
+
+R2 satır 415 için internal_type_literals ve internal_error testleri
+eşleştirildi. 17f82f30 derlemesinde AST, MIR, AST-x64, MIR-x64, JS ve
+WASM metin çıktıları 6/6 eşleşti. DIM x AS TYPE_ERROR için 6/6 aynı
+unknown type tanısı gözlendi. Win64 mir_type_guard.bas iç MIR denetimi
+geçti. 137 sürümünün tarihsel matrisi korunuyor. Bu koşu tüm 490 satırı
+yeniden sınıflandırmıyor.

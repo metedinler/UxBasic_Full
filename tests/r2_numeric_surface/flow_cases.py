@@ -732,6 +732,7 @@ REJECTIONS["group_add_int"] = ("DIM g AS TASKGROUP\ng.ADD(7)", "UXB_TASK_ARGUMEN
 SYNTAX["CDECL"] = ("declare_cdecl", "cdecl_duplicate", "cdecl_conflict")
 SYNTAX["STDCALL"] = ("declare_stdcall", "stdcall_duplicate", "stdcall_conflict")
 SYNTAX["TYPE_UNKNOWN"] = ("internal_type_literals", "internal_unknown")
+SYNTAX["TYPE_ERROR"] = ("internal_type_literals", "internal_error")
 OTHER_RETIRED["PARALLEL"] = REJECTIONS["removed_PARALLEL"]
 
 SYNTAX["THREAD"] = ("task_zero", "task_two", "task_shadow", "thread_empty")

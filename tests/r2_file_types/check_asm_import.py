@@ -20,6 +20,10 @@ def check(compiler, out):
     stages = []
 
     def run(*args, error=None, cwd=out):
+        if os.name != "nt" and args[0] == compiler and compiler.suffix.lower() == ".exe":
+            args = [os.getenv("WINE", "wine"), compiler, *(
+                str(winpath(arg)) if isinstance(arg, Path) and arg.is_absolute() else arg
+                for arg in args[1:])]
         stage = six.run(list(args), cwd, 30)
         stages.append(stage)
         (out / "stages.json").write_text(json.dumps(stages, indent=2), encoding="utf-8")
@@ -51,7 +55,7 @@ def check(compiler, out):
             obj = target / PureWindowsPath(row["object_path"]).name
             run(os.getenv("NASM", "nasm"), "-f", "win64", asm, "-o", obj)
             exe = target / "probe.exe"
-            run(os.getenv("CCWIN", "gcc"), probe, obj, "-o", exe)
+            run(os.getenv("CCWIN", "gcc" if os.name == "nt" else "x86_64-w64-mingw32-gcc"), probe, obj, "-o", exe)
             command = [exe] if os.name == "nt" else [os.getenv("WINE", "wine"), exe]
             if run(*command).splitlines() != ["42"]:
                 raise ValueError("Unexpected imported sum")
