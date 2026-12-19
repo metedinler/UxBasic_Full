@@ -15422,3 +15422,14 @@ TOSTRING için 24 AST ve 20 MIR raporu da denetlendi.
 yürütmede geçti. AST-x64 ve WASM sabit dizi alanları ile altı motorda
 iç içe kayıt dizilerinin tek ve iki boyutlu dönüşleri açık.
 Bu koşunun ret aşamasına geçilmedi. HASH, JSON ve CLASS türetimi açık.
+
+#### KAPSAM-218 için 490 madde ölçümü
+
+[218 matrisi](../docs/analiz/R2_FULL_218.tsv) BASE ve INVARIANT ile
+466/490 satırda kanıt içeriyor. 428 satırda örnek altı motorda çalıştı.
+15 kaldırılmış yazım, 3 araç rolü, 15 DLL, 3 x64 ve 2 tarayıcı satırı
+ayrı değerlendirildi. Önceki 71 maddenin 24'ü henüz eşleşmedi.
+Ana koşuda 1704 yürütme, 3642 ret ve 48 dosya karşılaştırması geçti.
+[Derleme bilgileri](../docs/analiz/R2_FULL_DURUM_20261219.md) iki farklı
+derleyiciye ait sonuçları ayırıyor. Matris DIM kayıt düzeltmesinden önceki
+derlemeye aittir.

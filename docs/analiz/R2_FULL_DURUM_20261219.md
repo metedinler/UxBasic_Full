@@ -1,11 +1,11 @@
 # UXBasic Full Windows x64 doğrulama durumu
 
-[490 satırlık matris](R2_FULL_214.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
+[490 satırlık matris](R2_FULL_218.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
 
-## KAPSAM-214 ölçümü
+## KAPSAM-218 ölçümü
 
-[cfacc825](https://github.com/metedinler/UxBasic_Full/commit/cfacc825)
-derlemesinde altı motorun 1704 yürütme ve 3642 beklenen tanı kontrolü
+KAPSAM-217 ve TOSTRING içeren, S-227 ilk değer düzeltmesinden önceki
+Win64 derlemesinde altı motorun 1704 yürütme ve 3642 beklenen tanı kontrolü
 geçti. Aynı testlerde yazılan 48 dosyanın içeriği de doğrulandı.
 Win64 derleyici ve üretilen PE dosyaları Wine, web çıktıları Node,
 Canvas testleri Chromium ile çalıştı. AST yorumlayıcısı S-803
@@ -13,17 +13,17 @@ uyumluluk sütununda izlenir.
 
 | Sınıf | Satır | Kapsadığı davranış |
 | --- | ---: | --- |
-| SAMPLE_PASS | 426 | Aynı örnek altı motorda çalıştı |
+| SAMPLE_PASS | 428 | Aynı örnek altı motorda çalıştı |
 | REMOVED_PASS | 15 | Kaldırılmış yazım altı motorda reddedildi |
 | TOOL_PASS | 3 | Dosya rolü ve yanlış giriş türü |
 | DLL_PASS | 15 | Dört Windows yolu çalıştı, iki web yolu sağlayıcı gereksinimini bildirdi |
 | x64 | 3 | İki x64 yolu çalıştı, diğer dört yol reddetti |
 | BROWSER_PASS | 2 | Aynı örnekte tarayıcı bağlantısı ve piksel ölçümü, dört yerel profilde ret |
-| UNMAPPED | 26 | Altı profil için eşleşmiş kanıt yok |
+| UNMAPPED | 24 | Altı profil için eşleşmiş kanıt yok |
 
-464 satırda sınama kanıtı var. Hedefe bağlı satırlar tüm profillerde
-çalışan bir komut gibi sayılamaz. 71 maddelik eski açık listede 45 satır
-rapora bağlandı. WEBGPU yalnız kütüphane düzeyinde ölçüldü ve 26 açık
+466 satırda sınama kanıtı var. Hedefe bağlı satırlar tüm profillerde
+çalışan bir komut gibi sayılamaz. 71 maddelik eski açık listede 47 satır
+rapora bağlandı. WEBGPU yalnız kütüphane düzeyinde ölçüldü ve 24 açık
 satırdan biri olarak kaldı.
 
 **Ek gruplar** ana koşudan ayrı raporlanır. Aynı kaynak birden fazla
@@ -44,12 +44,12 @@ test grubunda kullanılabildiğinden sonuçlar genel toplama eklenmedi.
 Klavye koşusu ayrı çalıştı ve 6/6 temiz kapandı. SWI-Prolog sağlayıcısı için
 UXB_SWIPL, kurulu swipl.exe yolunu gösterdi. Sağlayıcı testleri 64/64 geçti.
 Win64 derleyici SHA-256 özeti
-`2de43e1b91b0558572dc91dc07ef4dec3af530b73e409bc2be386d9fcd005ae6`.
+`72b95bf5feb959586e7ff4d7153a48f80a736074af2ad65fb9b98ffbd6ccfc87`.
 
 ```bash
 python tests/r2_numeric_surface/check_canvas.py COMPILER CANVAS
 python tests/r2_numeric_surface/check_canvas_integrity.py CANVAS
-python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_214.tsv
+python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_218.tsv
 ```
 
 RUN ve PROVIDERS aynı derlemenin [ana koşu](../../tests/r2_numeric_surface/README.md)
@@ -62,9 +62,9 @@ R2'deki bir satır için tek örneğin çalışması o özelliğin tüm davranı
 
 | Alan | R2 satırları | İlk ölçülebilir kontrol |
 | --- | --- | --- |
-| Sahiplik ve üretim | BORROWED, OWNED, DERIVE | Sahipten kısa ömürlü kullanım, geçersiz aktarım reddi ve üretilen üye çakışması |
+| Sahiplik ve üretim | BORROWED, OWNED | Sahipten kısa ömürlü kullanım, geçersiz aktarım reddi ve üretilen üye çakışması |
 | Tür ve çağrı sınırları | VARIANT, FUNCTION_PTR, DLL_HANDLE, JS_OBJECT, WASM_EXTERNREF | Tür doğrulama, uygun sağlayıcıyla gerçek çağrı, yanlış imza ve geçersiz ömür reddi |
-| Sınıf ve sözleşmeler | ADAPT, BASE, DECORATOR, INJECT, INVARIANT | Kalıtım yolu, üye seçimi, yordam öncesi ve sonrası durum, eksik veya çelişen tanım |
+| Sınıf ve sözleşmeler | ADAPT, DECORATOR, INJECT | Kalıtım yolu, üye seçimi, yordam öncesi ve sonrası durum, eksik veya çelişen tanım |
 | İterasyon ve akış | FOR AWAIT, WHILE LET, YIELD, STREAM, STREAM OF T, OBSERVABLE, OBSERVABLE OF T, TABLE, TABLE OF T | Bir kez değerlendirme, boş ve hatalı akış, erken çıkış, iptal sonrası sahiplik |
 | Eşzamanlılık | ACTOR CLASS, TASKSCOPE, DATA_PARALLEL | Gerçek işçi, iptal, hata yayılımı, kapsamdan çıkışta bekleme ve veri tutarlılığı |
 | Sağlayıcılar | SERVER, WEBGPU | Dil üzerinden gerçek sağlayıcıya ulaşma ve sağlayıcı olmadığında açık ret |
@@ -119,8 +119,7 @@ KAPSAM-213 için NOT kaynak konumları ve sıfırla karşılaştırma işlemi
 [CLASS INVARIANT](R2_215_INVARIANT.tsv) için 72, [BASE](R2_216_BASE.tsv)
 için 66, önceki sözleşmeler için 102 kontrol geçti. Bu iki satırla
 birlikte 71 maddeden 47’sinde en az bir örnek doğrulandı. 24 madde
-halen eşleşmedi. Bu ölçümler yukarıdaki 490 satırlık koşudan sonraki
-derlemeye aittir. Tam dil ve profil kapsamı açık.
+halen eşleşmedi. İki örnek [214 ölçümüne](R2_FULL_214.tsv) göre yeni eşleşti. Tam dil ve profil kapsamı açık.
 
 ### KAPSAM-218
 
