@@ -15095,3 +15095,20 @@ tanınıyordu. Doğrudan JS grafem denemesi birleşik aksan, bayrak ve ZWJ
 yürütme ve 24/24 tanı verdi. pH ve temp, U64 üst sınırı ve 6103 hatası,
 EVEN ve AWAY seçenekleri de bu grupta. Önceki on koleksiyon örneği
 60/60 ve karışım grubu 96/96 geçti.
+
+### KAPSAM-203 — R2 B-031, D-026 ve aralık denetimi
+
+Win64 derleyici SHA-256 `b954a5e841771aa1f815c2b1b51bbebe15f682f3e67b4ac3bc7ff7b3ee929caf`.
+AST, MIR, AST-x64, MIR-x64, JS ve WASM üzerinde
+[30/30 sayısal ve 90/90 koleksiyon kontrolü](../tests/r2_numeric_surface/check_v5_numeric.py)
+geçti. Koleksiyonlarda on yürütme ve beş belirli hata altı motorda sınandı.
+Aynı derlemede v5 78/78, MIXIN 96/96, eski on operatör ve metin programı
+60/60. Win64 çıktıları Wine, web çıktıları Node üzerinde çalıştı.
+
+NOT mantıksal, ~ bit tersidir. Üs tekli işaretten önce gelir. Eksi
+ondalık tamsayı sabiti üs olarak verilince düz tamsayı taban için kesir
+korunur. CHECK içinde ve dışında I32 ile U32 toplamı I64 verir. İşaretli
+ve U64 değişkenlerle toplam UXB_NO_COMMON_INTEGER üretir.
+[Taşıma ve envanter notu](../tests/r2_v5/README.md).
+Değişken negatif üs, karışık genişliklerin tümü, karşılaştırma sınırları
+ve dar kaydırma sonuçları bu ölçümle kapanmadı.

@@ -101,6 +101,11 @@ def read_checks(directory):
         from check_shell import checks as shell_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
         data["checks"].extend(shell_checks(shell.resolve(), main))
+    mixins = directory / "mixins"
+    if mixins.exists():
+        from check_mixins import checks as mixin_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(mixin_checks(mixins.resolve(), main))
     stringx = directory / "stringx"
     if stringx.exists():
         from check_stringx import checks as stringx_checks
@@ -172,7 +177,11 @@ def write_coverage(directory):
     flow = {name: "flow_" + case for case, (_, _, names) in FLOW.items() for name in names.split()}
     probes.update(dict.fromkeys(flow, "flow"))
     probes.update(dict.fromkeys(TYPES, "types"))
-    probes.update({name: keys[0] for name, keys in SYNTAX.items()})
+    from check_mixins import EVIDENCE as mixin_cases
+    syntax = dict(SYNTAX)
+    if any(k.startswith("mix_") for k in checks):
+        syntax.update(mixin_cases)
+    probes.update({name: keys[0] for name, keys in syntax.items()})
     from check_code_addresses import PROGRAMS as address_programs, NATIVE
     for name, program in address_programs.items():
         if any(f"{program}/{engine}" in checks or f"{program}_bad/{engine}" in checks for engine in ENGINES):
@@ -208,8 +217,8 @@ def write_coverage(directory):
                 elif stem:
                     keys = [stem, operator_id(name)] if name in operators else [
                         stem, "missing_" + name, "extra_" + name]
-                    if name in SYNTAX:
-                        keys = SYNTAX[name]
+                    if name in syntax:
+                        keys = syntax[name]
                     if name in TYPES:
                         keys = [stem, "invalid_" + name]
                     if name == "LEN":

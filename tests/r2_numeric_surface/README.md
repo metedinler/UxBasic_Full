@@ -16,6 +16,7 @@ python tests/r2_numeric_surface/check_events.py bin/uxb.exe build/r2-run/events
 python tests/r2_numeric_surface/check_shell.py bin/uxb.exe build/r2-run/shell
 python tests/r2_numeric_surface/check_process.py bin/uxb.exe build/r2-run/process
 python tests/r2_numeric_surface/check_stringx.py bin/uxb.exe build/r2-run/stringx
+python tests/r2_numeric_surface/check_mixins.py bin/uxb.exe build/r2-run/mixins
 python tests/r2_numeric_surface/check_code_addresses.py bin/uxb.exe build/r2-run/addresses
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
