@@ -15009,3 +15009,16 @@ ve pencere çıkışı ölçülmedi. FFI raporlama kipinde çalıştı.
 var. Eşleştirme bekleyen 39 satır kaldı. Tarihsel satırlar korunuyor.
 KAPSAM-195 derlemesinde REF yaşam süresi 36/36, ret 72/72 ve KAPSAM-174
 regresyonu 66/66 geçti. Eşzamanlılık ve ayırma hataları açık.
+
+#### KAPSAM-197 — ONNX, LLAMA ve PROLOG
+
+MinGW SAL uyumu ve dinamik yüklenen ONNX sürüm sorgusu düzeldi.
+Win64 sürüm testi gerçek DLL üzerinden 1.29.0 verdi. 2×3 F32 tensörde
+6 eleman ve son hücreye yazılan 42 doğrulandı. LLAMA bağlamı oluşturma,
+iş parçacığı ayarı, modelsiz durum ve serbest bırakma geçti. SWI-Prolog
+aynı dosyada doğru ve yanlış sorguyu ayırdı. Model çıkarımı sınanmadı.
+
+16 örneğin 64 Win64 yürütmesi, 32 web yetenek reddi ve 96 hatalı çağrı
+reddi geçti. [R2 dökümünde](../docs/analiz/R2_FULL_197.tsv) başlangıçtaki
+71 satırın 35'i artık bir testle eşleşiyor. 36 satır açık. DLL_PASS,
+tarayıcı uygulamasını kapsamaz.

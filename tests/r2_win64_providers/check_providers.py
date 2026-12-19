@@ -15,7 +15,8 @@ PROVIDERS = {"archive_count": "uxarchive.dll", "http_limits": "uxhttp.dll",
              "curl_info": "libcurl-4.dll", "regex_match": "uxregex.dll",
              "json_array": "uxjson.dll", "lua_parse": "lua54.dll",
              "crypto_digest": "uxcrypto.dll", "os_win": "uxsystem.dll",
-             "audio_tone": "uxsdl3.dll", "graphics_color": "uxraylib.dll", "image_size": "uxraylib.dll"}
+             "audio_tone": "uxsdl3.dll", "graphics_color": "uxraylib.dll", "image_size": "uxraylib.dll",
+             "prolog_query": "uxlogic.dll", "onnx_tensor": "uxonnx.dll", "llama_context": "uxllama.dll"}
 
 
 def run(compiler, out):
@@ -24,6 +25,8 @@ def run(compiler, out):
     (suite / "expected").mkdir(parents=True)
     directory = Path(os.environ["UXB_NATIVE_RUNTIME_DIR"]).resolve()
     dlls = {name: six.digest(directory / name) for name in [*PROVIDERS.values(), "uxffi.dll"]}
+    facts = suite / "facts.pl"
+    facts.write_text("color(blue).\n", encoding="ascii")
     archive = suite / "two.zip"
     with zipfile.ZipFile(archive, "w") as package:
         for member in ("a.txt", "b.txt"):
@@ -32,6 +35,7 @@ def run(compiler, out):
     for stem in PROVIDERS:
         filename = stem + ".uxb"
         text = (HERE / filename).read_text(encoding="utf8").replace('"two.zip"', f'"{location}"')
+        text = text.replace('"facts.pl"', '"' + location.removesuffix("two.zip") + 'facts.pl"')
         (suite / filename).write_text(text, encoding="utf8")
         expected = Path("expected") / (stem + ".txt")
         (suite / expected).write_bytes((HERE / expected).read_bytes())

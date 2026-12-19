@@ -6,8 +6,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
-#ifndef _MSC_VER
-/* ONNX Runtime declares empty SAL annotations for non-MSVC compilers. */
+#if defined(__MINGW32__) && !defined(_Frees_ptr_opt_)
+/* Missing from older MinGW SAL headers. */
+#define _Frees_ptr_opt_
+#endif
+#if !defined(_MSC_VER) && !defined(__MINGW32__)
+/* Recent ONNX Runtime headers use the SAL annotations supplied by MinGW. */
 #undef _Check_return_
 #undef _In_reads_
 #undef _In_reads_opt_
@@ -42,6 +46,7 @@ typedef struct UxOnnxSession {
     char scratch_name[512];
 } UxOnnxSession;
 
+static const OrtApiBase *g_ort_base = NULL;
 static const OrtApi *g_ort = NULL;
 static void *g_ort_dll = NULL;
 static char g_last_error[1024] = "";
@@ -121,24 +126,24 @@ UXONNX_API int uxonnx_global_init(const char *runtime_dir) {
         return 0;
     }
     const OrtApiBase *base = get_base();
-    g_ort = base->GetApi(ORT_API_VERSION);
+    if (!base || !(g_ort = base->GetApi(ORT_API_VERSION))) {
+        ux_set_global_error("OrtApi pointer is NULL");
+        FreeLibrary(h);
+        return 0;
+    }
+    g_ort_base = base;
     g_ort_dll = (void*)h;
 #else
     ux_set_global_error("uxonnx dynamic loader currently implemented for Windows only");
     return 0;
 #endif
-    if (!g_ort) {
-        ux_set_global_error("OrtApi pointer is NULL");
-        return 0;
-    }
     ux_set_global_error("");
     return 1;
 }
 
 UXONNX_API const char* uxonnx_runtime_version(void) {
     if (!g_ort && !uxonnx_global_init(NULL)) return g_last_error;
-    const OrtApiBase *base = OrtGetApiBase();
-    return base ? base->GetVersionString() : "<unknown>";
+    return g_ort_base->GetVersionString();
 }
 
 UXONNX_API const char* uxonnx_last_error(void *session_handle) {

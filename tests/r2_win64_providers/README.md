@@ -59,3 +59,21 @@ fbc -target win64 -dll -r runtime_ext/uxsystem/uxsystem.bas -o "$d/uxsystem.c"
     -Wno-implicit-function-declaration "$d/uxsystem.c" "$FB_WIN64_LIB/libfb.a" \
     -lshell32 -ladvapi32 -lgdi32 -lole32 -lwinmm -luser32 -o "$d/uxsystem.dll"
 ```
+
+KAPSAM-197 için ek sağlayıcılar aşağıda. UXB_SWIPL kurulu Windows
+SWI-Prolog programının tam yoludur. Örnekler test klasöründe color(blue)
+olgusunu yazar. LLAMA modeli gerekmez. Tensör ölçümü yerel bellekle,
+ayrı sürüm denetimi onnxruntime.dll ile çalışır.
+
+```sh
+"$cc" -O1 -static -shared -I"$UCRT/include/onnxruntime" runtime_ext/uxonnx/uxonnx.c -o "$d/uxonnx.dll"
+"$cc" -O1 -static -shared runtime_ext/uxlogic/uxlogic.c -o "$d/uxlogic.dll"
+"$cc" -O1 -static -shared runtime_ext/uxllama/uxllama_cli_bridge.c -o "$d/uxllama.dll"
+"$cc" -static -Iruntime_ext/uxonnx tests/r2_win64_providers/onnx_version.c \
+    "$d/uxonnx.dll" -o "$d/onnx_version.exe"
+wine64 "$d/onnx_version.exe" 1.29.0
+```
+
+Sürüm denetiminde onnxruntime.dll, Protobuf, RE2, ONNX, libstdc++ ve
+eşleşen Abseil DLL sürümleri Windows arama yolunda olmalıdır. Test edilen
+MSYS2 paketlerinde ONNX Runtime için 2605 ve Protobuf için 2608 gerekti.

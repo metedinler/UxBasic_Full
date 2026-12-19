@@ -9,7 +9,8 @@ from check_providers import HERE, PROVIDERS, COMMANDS, six
 LIBRARIES = {"archive_count": "ARCHIVE", "http_limits": "HTTP", "sqlite_memory": "SQLITE",
              "math_version": "MATH", "curl_info": "CURL", "regex_match": "REGEX",
              "json_array": "JSON", "lua_parse": "LUA", "crypto_digest": "CRYPTO",
-             "os_win": "OS", "audio_tone": "AUDIO", "graphics_color": "GRAPHICS", "image_size": "IMAGE"}
+             "os_win": "OS", "audio_tone": "AUDIO", "graphics_color": "GRAPHICS", "image_size": "IMAGE",
+             "prolog_query": "PROLOG", "onnx_tensor": "ONNX", "llama_context": "LLAMA"}
 DOCS = HERE.parents[1] / "docs/analiz"
 
 
@@ -77,7 +78,7 @@ def write(delta, run, dest):
             evidence = "KAPSAM-195" if name in current else "R2_20261217"
             stem = row["Test"]
             if name in programs and name not in current:
-                evidence = "KAPSAM-196"
+                evidence = "KAPSAM-197"
                 stem = programs[name]
                 values = ["DLL_REQUIRED" if e in ("JS", "WASM") else "DLL_PASS" for e in COMMANDS]
             if name in current or name in programs:
