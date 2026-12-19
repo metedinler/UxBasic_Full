@@ -1,6 +1,6 @@
 # UXBasic kapsam dizini
 
-[Sorun takip dosyasında](../../ai_koordinasyon/SORUN_TAKIP.md) 212 farklı kapsam numarası geçiyor. Aynı numaradaki birden fazla başlık dosya sırasındadır. Başlık yoksa ilk kaydın başlangıcı gösterilir. Satır bağlantıları geçmiş kayıtlara gider. Bir başlıktaki durum, son sürümün doğrulama sonucu olarak yorumlanmamalıdır.
+[Sorun takip dosyasında](../../ai_koordinasyon/SORUN_TAKIP.md) 213 farklı kapsam numarası geçiyor. Aynı numaradaki birden fazla başlık dosya sırasındadır. Başlık yoksa ilk kaydın başlangıcı gösterilir. Satır bağlantıları geçmiş kayıtlara gider. Bir başlıktaki durum, son sürümün doğrulama sonucu olarak yorumlanmamalıdır.
 
 Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalıştırın.
 
@@ -218,3 +218,4 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-210 | R2-144 EFFECTS, D30-26<br>toplu ölçüm ve profil ayrımı | [15251](../../ai_koordinasyon/SORUN_TAKIP.md#L15251) · [15268](../../ai_koordinasyon/SORUN_TAKIP.md#L15268) · [15306](../../ai_koordinasyon/SORUN_TAKIP.md#L15306) |
 | KAPSAM-211 | B-008 ve v5, değişken negatif üs | [15266](../../ai_koordinasyon/SORUN_TAKIP.md#L15266) |
 | KAPSAM-212 | D-026, işaretli tamsayı ile U64 sıralaması | [15284](../../ai_koordinasyon/SORUN_TAKIP.md#L15284) |
+| KAPSAM-213 | NOT, ! ve ADIM25 | [15320](../../ai_koordinasyon/SORUN_TAKIP.md#L15320) |

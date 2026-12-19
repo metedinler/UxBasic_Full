@@ -15316,3 +15316,19 @@ piksel ölçümleri ile 11 bozuk kanıt reddi geçti.
 425 madde aynı örnekle altı motorda çalıştı. 15 kaldırılan yazım, 3 araç
 rolü, 3 x64, 15 DLL ve 2 tarayıcı satırı ayrı sınıflandırıldı. 27 satır
 henüz eşleştirilmedi. [Durum ve kalan işler](../docs/analiz/R2_FULL_DURUM_20261219.md).
+
+### KAPSAM-213 — NOT, ! ve ADIM25
+
+Bir kayıt eşitliği yordamını NOT ile sınayan örnek yorumlayıcılarda
+çalışırken ADIM25 iki x64 ve iki web yolunu reddediyordu. Mantıksal
+olumsuzlama MIR'da sıfır sabitinin yüklenmesi ve EQ karşılaştırmasıyla
+üretiliyor. Her iki buyruk artık olumsuzlama düğümünün kaynak konumuna
+bağlı. ADIM25 ancak aynı düğüme bağlı sıfırın sonuç adı EQ'nun sağ
+girdisiyse bu çifti LOGICAL_NOT kanıtı olarak kabul ediyor.
+
+[Koşucu](../tests/r2_numeric_surface/check_logical_not.py) 12 yürütme,
+12 eksik operand reddi, 24 AST kaynak konumu ve 20 MIR buyruk çifti
+doğruladı. Win64 derleyicinin SHA-256 özeti
+`1966a20a2bb456c792fbce65da3fbc25fcdfcb1d894f9e8667867b8d9f210bcd`.
+ADIM25 tür düzeyinde toplu kanıt toplar. Her düğümü ayrı denetleme
+işi bu testin ötesinde henüz tamamlanmadı.
