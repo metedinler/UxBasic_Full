@@ -15034,3 +15034,40 @@ Başarısız koşular dahil group-7707f8e0.zip SHA256
 Bu sonuç ölümcül grup JOIN tanısını kapsar. Genel ERROR.Cause,
 ERROR.Suppressed dil yüzeyi, bellek tükenmesi altında davranış,
 FINALLY ve yıkıcı hatalarının birleştirilmesi açık. R2 değişmedi.
+
+### D30-23 / S-734 / S-300 • FINALLY sırasında ana hata önceliği
+
+7707f8e0 ile TRY içinden THROW 41, FINALLY içinden THROW 72 örneğinde
+dış CATCH altı motorda da 72 aldı. Metin örneğinde de ana hata kayboldu.
+İlk ölçüm 0/12. D30-23 ve 0223/E-027 gereği ilk yakalanmamış gövde
+hatası önceliklidir. Gövde başarılıysa veya hata CATCH ile işlendiğinde
+FINALLY hatası iletilir. CATCH yeni bir hata üretirse o hata korunur.
+
+AST yürütücüsü bekleyen durumu saklıyor. MIR üretimi FINALLY'den
+kaçan hatayı yeni bir bloğa yönlendiriyor. Bekleyen hata varsa mevcut
+S-734 geri yükleme yoluna, yoksa doğrudan TRY çıkışına geçiliyor.
+AST-x64 işlem çerçevesinde ana hatanın alanlarını saklıyor.
+0fa484c6 ile yeni testler 31/36, eski testler 77/84. Üretilen NASM'de
+negatif RBP konumları geçersiz sayıldığından kaydetme atlanıyordu.
+Boş konum -1 ile ayrıldı. JS aynı istisna yuvasına gelen metni önceki
+I64 değerinin türüne zorlamıyor. MIR metin hatasının sayısal CATCH
+alanında sonlu olmayan VAL sonucunu sıfıra eşliyor. Genel VAL değişmedi.
+
+c50903cf ile eski örnekler 84/84, yakalanmayan hatalar 12/12, yeni
+örnekler 41/42. AST-x64 THROW "42" için __ERR_VALUE alanına her metinde
+olduğu gibi 0 yazıyordu. Bu alanda mevcut Win64 dönüşümü kullanılıyor.
+
+Bu örneklerde ana hata önceliği ve metin yükü sorunları giderildi.
+Win64 0.2.7 SHA256 9d828428ada2c93f42150d2a5455aa68cb787b595ae1ebba0c8b8179aeda6df0.
+Altı motorda tests/r2_finally doğrudan örnekleri 42/42,
+check_regression.py 84/84 ve check_uncaught.py 12/12 geçti.
+Olumsuz testler sıfır dışı çıkış, birincil hata metni, çıktı sırası
+ve TRY sonrasında yürütmenin durduğunu kontrol ediyor.
+Adlandırma ve sayısal IR denetimleri geçti. Üç koşuda süreç sayacı
+610 ile başlayıp 610 ile bitti. Tepe 671, zombi tabanı 536 kaldı.
+Başarısız denemeler dahil finally-9d828428.zip SHA256
+095bed7af1c0355c3463e1bd57b0a1e6738b7850f56cd7bbdeb410366402f69d.
+
+Bu aşamada FINALLY kaynaklı ikinci hatanın ERROR.Suppressed üzerinden
+erişimi sağlanmadı. Yıkıcı hataları, bellek tükenmesi ve sayısal metin
+dönüşümünün tüm sınır değerleri doğrulanmadı. R2 sayıları değişmedi.

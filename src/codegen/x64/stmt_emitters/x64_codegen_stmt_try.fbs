@@ -191,7 +191,17 @@ Private Sub X64EmitCatchPublish(ByRef cg As X64CodegenContext, ByRef catchVarNam
     valueStoredLabel = X64NextLabel(cg, "exc_value_stored")
     X64EmitText cg, "    cmp dword [rel __uxb_exc_is_string], 0"
     X64EmitText cg, "    je " & valueIsNumericLabel
-    X64EmitText cg, "    xor rax, rax"
+    ' Text payloads still publish a numeric catch field. Keep the original
+    ' text and map a non-numeric prefix to zero without converting NaN.
+    X64EmitText cg, "    mov rcx, [rel __uxb_exc_value_text]"
+    X64EmitCall0 cg, "__uxb_rt_val_f64"
+    X64EmitText cg, "    xor eax, eax"
+    X64EmitText cg, "    movq r10, xmm0"
+    X64EmitText cg, "    shr r10, 52"
+    X64EmitText cg, "    and r10d, 2047"
+    X64EmitText cg, "    cmp r10d, 2047"
+    X64EmitText cg, "    je " & valueStoredLabel
+    X64EmitText cg, "    cvttsd2si rax, xmm0"
     X64EmitText cg, "    jmp " & valueStoredLabel
     X64EmitLabel cg, valueIsNumericLabel
     X64EmitText cg, "    mov rax, [rel __uxb_exc_value]"
@@ -273,7 +283,7 @@ Private Function X64EmitTryStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer
     ' B3: catch/finally'e ifade ortasindaki bir cagridan da atlanabilir; yigin TRY girisindeki degere doner.
     Dim tryRspSlot As Integer = -1
     Dim tryFinActiveSlot As Integer = -1
-    If gX64LegacyCrossThrow <> 0 Then
+    If gX64LegacyCrossThrow <> 0 OrElse finallyNode <> -1 Then
         tryRspSlot = X64EnsureLocalSlot(cg, X64NextLabel(cg, "try_rsp"), 1, 8)
         tryFinActiveSlot = X64EnsureLocalSlot(cg, X64NextLabel(cg, "try_fin_active"), 1, 8)
         X64EmitText cg, "    mov " & X64FormatRbpRef(tryRspSlot) & ", rsp"
@@ -304,7 +314,7 @@ Private Function X64EmitTryStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer
 
     If catchNode <> -1 Then
         X64EmitLabel cg, catchLabel
-        If tryRspSlot >= 0 Then X64EmitText cg, "    mov rsp, " & X64FormatRbpRef(tryRspSlot)
+        If tryRspSlot <> -1 Then X64EmitText cg, "    mov rsp, " & X64FormatRbpRef(tryRspSlot)
         X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(lockMarkSlot)
         X64EmitCall0 cg, "__uxb_rt_lock_release_to"
         Dim catchVarName As String
@@ -338,7 +348,7 @@ Private Function X64EmitTryStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer
 
     If finallyNode <> -1 Then
         X64EmitLabel cg, finallyLabel
-        If tryRspSlot >= 0 Then
+        If tryRspSlot <> -1 Then
             ' B3: bekleyen istisna FINALLY boyunca saklanir (govdedeki cagri denetimleri tetiklemesin), sonra geri konur.
             X64EmitText cg, "    mov rsp, " & X64FormatRbpRef(tryRspSlot)
             X64EmitText cg, "    mov eax, dword [rel __uxb_exc_active]"
@@ -347,17 +357,41 @@ Private Function X64EmitTryStmt(ByRef ps As ParseState, ByVal nodeIdx As Integer
         End If
         X64EmitText cg, "    mov rcx, " & X64FormatRbpRef(lockMarkSlot)
         X64EmitCall0 cg, "__uxb_rt_lock_release_to"
+        ' Use activation-local storage. A call inside FINALLY can itself
+        ' enter a TRY at the same lexical depth in another routine.
+        Dim primaryFields(0 To 9) As String = {"is_string", "code", "value", "line", "col", "kind", "message", "routine", "value_type", "value_text"}
+        Dim primarySlots(0 To 9) As Integer
+        Dim cleanupExit As String = X64NextLabel(cg, "cleanup_exit")
+        Dim cleanupStart As String = X64NextLabel(cg, "cleanup_start")
+        X64EmitText cg, "    cmp qword " & X64FormatRbpRef(tryFinActiveSlot) & ", 0"
+        X64EmitText cg, "    je " & cleanupStart
+        For fieldIdx As Integer = 0 To UBound(primaryFields)
+            primarySlots(fieldIdx) = X64EnsureLocalSlot(cg, X64NextLabel(cg, "primary_field"), 1, 8)
+            X64EmitText cg, "    mov " & IIf(fieldIdx = 0, "eax", "rax") & ", [rel __uxb_exc_" & primaryFields(fieldIdx) & "]"
+            X64EmitText cg, "    mov " & X64FormatRbpRef(primarySlots(fieldIdx)) & ", rax"
+        Next
+        X64EmitLabel cg, cleanupStart
+        If X64TryPushTarget(cleanupExit, errText) = 0 Then
+            gX64TryFrameDepth -= 1
+            Return 0
+        End If
         cg.finallyDepth += 1
         Dim finallyOk As Integer = X64EmitTryPart(ps, finallyNode, cg, errText)
         cg.finallyDepth -= 1
+        X64TryPopTarget
         If finallyOk = 0 Then
             gX64TryFrameDepth -= 1
             Return 0
         End If
-        If tryFinActiveSlot >= 0 Then
-            X64EmitText cg, "    mov rax, " & X64FormatRbpRef(tryFinActiveSlot)
-            X64EmitText cg, "    mov dword [rel __uxb_exc_active], eax"
-        End If
+        X64EmitLabel cg, cleanupExit
+        X64EmitText cg, "    mov rsp, " & X64FormatRbpRef(tryRspSlot)
+        X64EmitText cg, "    cmp qword " & X64FormatRbpRef(tryFinActiveSlot) & ", 0"
+        X64EmitText cg, "    je " & finishLabel
+        For fieldIdx As Integer = 0 To UBound(primaryFields)
+            X64EmitText cg, "    mov rax, " & X64FormatRbpRef(primarySlots(fieldIdx))
+            X64EmitText cg, "    mov [rel __uxb_exc_" & primaryFields(fieldIdx) & "], " & IIf(fieldIdx = 0, "eax", "rax")
+        Next
+        X64EmitText cg, "    mov dword [rel __uxb_exc_active], 1"
     End If
 
     X64EmitLabel cg, finishLabel
