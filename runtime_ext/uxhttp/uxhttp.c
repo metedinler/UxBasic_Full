@@ -4,7 +4,15 @@
 #include <string.h>
 #include <stdio.h>
 
+#ifndef UXHTTP_MAX_RESPONSE
+#define UXHTTP_MAX_RESPONSE (16u * 1024u * 1024u)
+#endif
+#if UXHTTP_MAX_RESPONSE < 1 || UXHTTP_MAX_RESPONSE >= SIZE_MAX
+#error "invalid UXHTTP_MAX_RESPONSE"
+#endif
+
 typedef struct {
+    int response_limit_hit;
     CURL *easy;
     struct curl_slist *headers;
     char *response;
@@ -32,14 +40,21 @@ static size_t write_memory(
     char *ptr, size_t size, size_t nmemb, void *userdata
 ) {
     uxhttp_handle *h = (uxhttp_handle *)userdata;
-    size_t bytes = size * nmemb;
+    size_t bytes;
     size_t needed;
     char *next;
-    if (!h || bytes == 0) return bytes;
+    if (!h || !size || !nmemb) return 0;
+    if (nmemb > (UXHTTP_MAX_RESPONSE - h->response_size) / size) {
+        h->response_limit_hit = 1;
+        return 0;
+    }
+    bytes = size * nmemb;
     needed = h->response_size + bytes + 1;
     if (needed > h->response_capacity) {
         size_t cap = h->response_capacity ? h->response_capacity : 4096;
-        while (cap < needed) cap *= 2;
+        const size_t ceiling = (size_t)UXHTTP_MAX_RESPONSE + 1;
+        if (cap > ceiling) cap = ceiling;
+        while (cap < needed) cap = cap > ceiling / 2 ? ceiling : cap * 2;
         next = (char *)realloc(h->response, cap);
         if (!next) return 0;
         h->response = next;
@@ -53,6 +68,7 @@ static size_t write_memory(
 
 static void reset_response(uxhttp_handle *h) {
     if (!h) return;
+    h->response_limit_hit = 0;
     h->response_size = 0;
     h->status = 0;
     h->error[0] = '\0';
@@ -182,6 +198,12 @@ UXB_EXPORT int32_t UXB_CALL uxhttp_perform(uxb_handle handle) {
     reset_response(h);
     curl_easy_setopt(h->easy, CURLOPT_HTTPHEADER, h->headers);
     rc = curl_easy_perform(h->easy);
+    if (h->response_limit_hit) {
+        h->response_size = 0;
+        if (h->response) h->response[0] = 0;
+        snprintf(h->error, sizeof(h->error), "HTTP response limit exceeded");
+        return CURLE_FILESIZE_EXCEEDED;
+    }
     if (rc == CURLE_OK) {
         curl_easy_getinfo(h->easy, CURLINFO_RESPONSE_CODE, &h->status);
     } else if (h->error[0] == '\0') {
@@ -210,7 +232,7 @@ UXB_EXPORT int32_t UXB_CALL uxhttp_save_response(
 ) {
     uxhttp_handle *h = (uxhttp_handle *)(uintptr_t)handle;
     FILE *fp;
-    if (!h || !path) return 0;
+    if (!h || !path || h->response_limit_hit) return 0;
     fp = fopen(path, "wb");
     if (!fp) {
         snprintf(h->error, sizeof(h->error), "cannot open output file");

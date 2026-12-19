@@ -15228,3 +15228,36 @@ Windows MIR-x64 örneği NASM ve MinGW ile bağlandı, Wine altında tam
 42 çıktısı verdi. Wine içi bld zinciri ayrıca açık. Süreçler 609 → 677 → 609.
 Derleyici 0.2.7 SHA256 5ec61bc3fcdc40d759cc97970cc325b4485d4afec09c1a4ad6e9067e5c9eb298.
 KAPSAM sayısı değiştirilmedi.
+
+### 2026-12-19 · Daybreak 6da8a79 · Çalışma zamanı sınırları
+
+5. Arşiv kaydı, mantıksal çıktı boyutu ve süre bütçesi eklendi. Başlık,
+   blok ve bitiş konumu kontrol ediliyor. Özel dosya ve bağlantılar
+   reddediliyor. İlk varsayılanlar 4096 kayıt, 256 MiB ve 30 saniye.
+   Önceden yazılmış kayıtlar hata halinde kalıyor. Süre denetimi
+   kütüphane çağrıları arasında çalışıyor.
+6. Zstandard için bildirilen ve çerçeveden okunan açılmış boyut tahsisten
+   önce denetleniyor. Çıktı varsayılan üst sınırı 64 MiB.
+7. HTTP yanıtı için taşma öncesi kontrol ve 16 MiB üst sınır eklendi.
+   Sınır aşımında kısmi içerik döndürülmüyor ve kaydedilmiyor.
+8. QuickJS için tanımlanan süre artık çözümleme, çağrı, hata metni,
+   bekleyen işler, await ve sonuç kodlama boyunca korunuyor. Süre
+   tanımlanmazsa önceki sınırsız davranış sürer.
+9. FFI PTR/STRPTR için dönüş yuvası yabancı çağrıdan önce ayrılıyor.
+   Dönüş adresi yoksa ya da tablo doluysa çağrı yapılmıyor. NULL veya
+   başarısız sonuçta ayrılan yer geri veriliyor. ABI 131 korunuyor.
+   Sahibi tarafından bırakılmayan geçerli PTR değerleri otomatik
+   toplanmıyor. Yorumlayıcı hata yolları ve eşzamanlı kapanış açık.
+
+tests/runtime_limits altında sınırların düşük tutulduğu testler var.
+Win64/Wine ile Zstandard, ZIP, yerel HTTP sunucusu, QuickJS ve iki
+kullanılabilir yuvalı FFI sınamaları geçti. Süre sınırı sıfır olan ilk
+arşiv denemesi C uyarısından dolayı derlenmedi. Karşılaştırma düzeltildi
+ve yerel C testinde süre reddi geçti. Win64 arşiv testinde süre reddi
+ayrıca sınanmadı. Son üç Win64 modülünde süreçler 609 → 662 → 609.
+Zombi sayısı 536 olarak kaldı. Geçici kaynak bütçeleri derleme
+makrolarıyla değiştirilebilir. Bağımsız Daybreak doğrulaması bekleniyor.
+
+5ec61bc3 derleyicisiyle KAPSAM-172 tekrarları altı motorda 36/36
+çalıştırma ve 72/72 tanılı ret. Bu tekrarlar harici DLL sınamalarından
+ayrıdır. KAPSAM-174, ELF64 ve 490 madde için toplu doğrulama açık.

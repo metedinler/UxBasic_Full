@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef UXCOMPRESS_MAX_OUTPUT
+#define UXCOMPRESS_MAX_OUTPUT (64u * 1024u * 1024u)
+#endif
+
 typedef struct {
     void *data;
     size_t size;
@@ -101,6 +105,11 @@ UXB_EXPORT uxb_handle UXB_CALL uxdecompress_buffer(
     frame_size = ZSTD_getFrameContentSize(source, (size_t)source_size);
     if (frame_size == ZSTD_CONTENTSIZE_ERROR) {
         snprintf(g_error, sizeof(g_error), "invalid zstd frame");
+        return 0;
+    }
+    if (expected_size > UXCOMPRESS_MAX_OUTPUT ||
+        (frame_size != ZSTD_CONTENTSIZE_UNKNOWN && frame_size > UXCOMPRESS_MAX_OUTPUT)) {
+        snprintf(g_error, sizeof(g_error), "zstd output limit exceeded");
         return 0;
     }
     if (expected_size) {

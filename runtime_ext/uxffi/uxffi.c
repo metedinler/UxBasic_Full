@@ -10,7 +10,11 @@
 #include <string.h>
 #include <limits.h>
 
+#if defined(UXFFI_TEST_PROBE) && defined(UXFFI_TEST_SMALL_TABLE)
+#define UXFFI_HANDLE_CAPACITY 3u
+#else
 #define UXFFI_HANDLE_CAPACITY 65535u
+#endif
 #define UXFFI_HANDLE_TAG 0x40000000u
 #define UXFFI_HANDLE_TAG_MASK 0xC0000000u
 #define UXFFI_HANDLE_INDEX_MASK 0x0000FFFFu
@@ -23,6 +27,7 @@ typedef struct {
     uint16_t generation;
     uint8_t owned;
     uint8_t live;
+    uint8_t reserved;
     uint32_t pins;
 } uxffi_handle_entry;
 
@@ -239,29 +244,41 @@ static int decode_token(uint64_t value, uint32_t *index_out, uint32_t *generatio
     return 1;
 }
 
-static uint32_t store_handle(void *ptr, int owned) {
-    uint32_t token = 0;
-    if (!ptr) return 0;
+/* Reserve before calling native code. No pointer has been produced when
+   the table is full. A reservation is private to the active module lease. */
+static uint32_t reserve_result(void) {
+    uint32_t slot = 0;
     AcquireSRWLockExclusive(&g_lock);
-    if (g_closing || g_unload_in_progress) {
-        ReleaseSRWLockExclusive(&g_lock);
-        return 0;
-    }
-    for (uint32_t attempts = 0; attempts < UXFFI_HANDLE_CAPACITY - 1; ++attempts) {
-        uint32_t index = g_next_handle++;
-        uint32_t generation;
-        if (g_next_handle >= UXFFI_HANDLE_CAPACITY) g_next_handle = 1;
-        if (!g_handles[index].ptr && g_handles[index].pins == 0) {
-            generation = next_generation(g_handles[index].generation);
-            g_handles[index].generation = (uint16_t)generation;
-            g_handles[index].ptr = ptr;
-            g_handles[index].owned = owned ? 1u : 0u;
-            g_handles[index].live = 1u;
-            if (owned) ++g_owned_buffers;
-            token = make_token(index, generation);
-            break;
+    if (!g_closing && !g_unload_in_progress) {
+        for (uint32_t attempts = 0; attempts < UXFFI_HANDLE_CAPACITY - 1; ++attempts) {
+            uint32_t index = g_next_handle++;
+            if (g_next_handle >= UXFFI_HANDLE_CAPACITY) g_next_handle = 1;
+            uxffi_handle_entry *entry = &g_handles[index];
+            if (!entry->ptr && !entry->pins && !entry->reserved) {
+                entry->reserved = 1;
+                slot = index;
+                break;
+            }
         }
     }
+    ReleaseSRWLockExclusive(&g_lock);
+    return slot;
+}
+
+static uint32_t finish_result(uint32_t *slot, void *ptr, int owned) {
+    uint32_t token = 0;
+    AcquireSRWLockExclusive(&g_lock);
+    uxffi_handle_entry *entry = &g_handles[*slot];
+    entry->reserved = 0;
+    if (ptr && !g_closing && !g_unload_in_progress) {
+        entry->generation = (uint16_t)next_generation(entry->generation);
+        entry->ptr = ptr;
+        entry->owned = owned ? 1u : 0u;
+        entry->live = 1u;
+        if (owned) ++g_owned_buffers;
+        token = make_token(*slot, entry->generation);
+    }
+    *slot = 0;
     ReleaseSRWLockExclusive(&g_lock);
     return token;
 }
@@ -556,6 +573,7 @@ int uxffi_invoke10(
     int succeeded = 0;
     int pin_count = 0;
     int pin_failure = 0;
+    uint32_t result_slot = 0;
     uxffi_handle_pin pins[UXFFI_MAX_ARGS];
     int pointer_needs_validation[UXFFI_MAX_ARGS] = {0};
     int pointer_was_token[UXFFI_MAX_ARGS] = {0};
@@ -576,6 +594,10 @@ int uxffi_invoke10(
         return 0;
     }
 
+    if ((return_kind == UXFFI_PTR || return_kind == UXFFI_STRPTR) && !return_u64) {
+        set_error(error_text, error_capacity, "pointer result requires a handle destination");
+        return 0;
+    }
     ret_type = kind_to_ffi_type(return_kind);
     if (!ret_type) {
         set_error(error_text, error_capacity, "invalid return kind");
@@ -643,6 +665,13 @@ int uxffi_invoke10(
         goto cleanup;
     }
 
+    if (return_kind == UXFFI_PTR || return_kind == UXFFI_STRPTR) {
+        result_slot = reserve_result();
+        if (!result_slot) {
+            set_error(error_text, error_capacity, "interpreter handle table is full or FFI bridge is shutting down");
+            goto cleanup;
+        }
+    }
     memset(&result, 0, sizeof(result));
 
     lock_string_call = (return_kind == UXFFI_STRPTR || is_required_freebasic_module(dll_name));
@@ -657,7 +686,7 @@ int uxffi_invoke10(
         case UXFFI_U64: if (return_u64) *return_u64 = result.u64; break;
         case UXFFI_F64: if (return_f64) *return_f64 = result.f64; break;
         case UXFFI_PTR: {
-            uint32_t token = store_handle(result.ptr, 0);
+            uint32_t token = finish_result(&result_slot, result.ptr, 0);
             if (result.ptr && token == 0) {
                 set_error(error_text, error_capacity, "interpreter handle table is full or FFI bridge is shutting down");
                 goto cleanup;
@@ -672,7 +701,7 @@ int uxffi_invoke10(
                 set_error(error_text, error_capacity, "STRPTR result is invalid, too long, or out of memory");
                 goto cleanup;
             }
-            if (copy) token = store_handle(copy, 1);
+            if (copy) token = finish_result(&result_slot, copy, 1);
             if (copy && token == 0) {
                 free(copy);
                 set_error(error_text, error_capacity, "interpreter handle table is full or FFI bridge is shutting down");
@@ -701,6 +730,7 @@ int uxffi_invoke10(
 
 cleanup:
     if (lock_string_call) ReleaseSRWLockExclusive(&g_string_call_lock);
+    if (result_slot) finish_result(&result_slot, NULL, 0);
     unpin_call_handles(pins, pin_count);
     if (module) release_module_lease(module);
     return succeeded;
