@@ -28,18 +28,29 @@ static char *dup_text(const char *s) {
     return p;
 }
 
+#ifndef UXHTTP_MAX_RESPONSE
+#define UXHTTP_MAX_RESPONSE (32u << 20)
+#endif
+
 static size_t write_memory(
     char *ptr, size_t size, size_t nmemb, void *userdata
 ) {
     uxhttp_handle *h = (uxhttp_handle *)userdata;
-    size_t bytes = size * nmemb;
+    size_t bytes;
     size_t needed;
     char *next;
-    if (!h || bytes == 0) return bytes;
+    if (!h || !size || nmemb > SIZE_MAX / size) return 0;
+    bytes = size * nmemb;
+    if (h->response_size > UXHTTP_MAX_RESPONSE || bytes > UXHTTP_MAX_RESPONSE - h->response_size) {
+        snprintf(h->error, sizeof(h->error), "HTTP response limit exceeded");
+        return 0;
+    }
+    if (!bytes) return 0;
     needed = h->response_size + bytes + 1;
     if (needed > h->response_capacity) {
         size_t cap = h->response_capacity ? h->response_capacity : 4096;
         while (cap < needed) cap *= 2;
+        if (cap > UXHTTP_MAX_RESPONSE + 1) cap = UXHTTP_MAX_RESPONSE + 1;
         next = (char *)realloc(h->response, cap);
         if (!next) return 0;
         h->response = next;

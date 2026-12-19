@@ -6,7 +6,7 @@
 ' Purpose:
 '   - Every path-like preprocessor argument passes through this file.
 '   - SAFE_PATHS ON blocks path escape attempts.
-'   - SAFE_PATHS OFF records programmer responsibility in manifest/diagnostics.
+'   - Source code cannot relax the host policy.
 
 Private Function UXBPreStripQuotes(ByRef s As String) As String
     Dim t As String
@@ -45,36 +45,68 @@ Private Function UXBPreDefaultBlockOutFile(ByRef targetText As String) As String
     End Select
 End Function
 
-Private Function UXBPrePathHasDrive(ByRef pathText As String) As Integer
-    Dim t As String
-    t = Trim(pathText)
-    If Len(t) >= 2 Then
-        Dim a As Integer
-        a = Asc(UCase(Left(t, 1)))
-        If a >= Asc("A") And a <= Asc("Z") And Mid(t, 2, 1) = ":" Then Return 1
-    End If
+#ifdef __FB_WIN32__
+Declare Function UXBFullPathSize Stdcall Alias "GetFullPathNameA" (ByVal src As ZString Ptr, ByVal capacity As ULong, ByVal buf As ZString Ptr, ByVal leaf As Any Ptr) As ULong
+Declare Function UXBPathAttrs Stdcall Alias "GetFileAttributesA" (ByVal p As ZString Ptr) As ULong
+#endif
+
+Private Function UXBPreFullPath(ByVal pathText As String) As String
+#ifdef __FB_WIN32__
+    Dim buf As ZString * 32768
+    Dim n As ULong = UXBFullPathSize(StrPtr(pathText), SizeOf(buf), @buf, 0)
+    If n = 0 OrElse n >= SizeOf(buf) Then Return ""
+    Return buf
+#else
+    Return pathText
+#endif
+End Function
+
+' Accept only ordinary relative components. Reject device names, streams,
+' ambiguous Win32 suffixes and any existing junction or symbolic link.
+Private Function UXBPrePathIsUnsafe(ByRef pathText As String) As Integer
+    Dim part As String
+    For i As Integer = 1 To Len(pathText) + 1
+        Dim ch As String = Mid(pathText, i, 1)
+        If ch = "" OrElse ch = "/" OrElse ch = "\" Then
+            If part = "" OrElse Right(part, 1) = "." OrElse Right(part, 1) = " " Then Return 1
+            Dim stem As String = UCase(Trim(Left(part, InStr(part & ".", ".") - 1)))
+            Select Case stem
+            Case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"
+                Return 1
+            End Select
+            If Len(stem) = 4 AndAlso (Left(stem, 3) = "COM" OrElse Left(stem, 3) = "LPT") AndAlso InStr("0123456789", Right(stem, 1)) Then Return 1
+            part = ""
+        Else
+            If Asc(ch) < 32 OrElse InStr(":*?<>|&;" & Chr(34), ch) Then Return 1
+            part &= ch
+        End If
+    Next
     Return 0
 End Function
 
-Private Function UXBPrePathIsUnsafe(ByRef pathText As String) As Integer
-    Dim t As String
-    t = Trim(UXBPreStripQuotes(pathText))
-    Dim u As String
-    u = UCase(t)
-    If t = "" Then Return 1
-    If InStr(u, "../") > 0 Then Return 1
-    If InStr(u, "..\") > 0 Then Return 1
-    If Left(u, 3) = "../" Or Left(u, 3) = "..\" Then Return 1
-    If InStr(u, "..") > 0 Then Return 1
-    If UXBPrePathHasDrive(t) <> 0 Then Return 1
-    If Left(t, 1) = "/" Or Left(t, 1) = "\" Then Return 1
-    If Left(t, 2) = "\\" Then Return 1
-    If InStr(t, ";") > 0 Then Return 1
-    If InStr(t, "|") > 0 Then Return 1
-    If InStr(t, "&") > 0 Then Return 1
-    If InStr(t, "<") > 0 Then Return 1
-    If InStr(t, ">") > 0 Then Return 1
-    Return 0
+Private Function UXBPreUnderRoot(ByVal rootDir As String, ByVal rel As String) As Integer
+    If UXBPrePathIsUnsafe(rel) Then Return 0
+#ifdef __FB_WIN32__
+    If rootDir = "" Then rootDir = "."
+    rootDir = UXBPreFullPath(rootDir)
+    If rootDir = "" Then Return 0
+    Dim rootPrefix As String = rootDir
+    If Right(rootPrefix, 1) <> "\" Then rootPrefix &= "\"
+    Dim fullName As String = UXBPreFullPath(rootPrefix & rel)
+    If Len(fullName) <= Len(rootPrefix) OrElse LCase(Left(fullName, Len(rootPrefix))) <> LCase(rootPrefix) Then Return 0
+    Dim p As String = rootDir
+    For i As Integer = 0 To Len(rel) + 1
+        Dim ch As String = Mid(rel, i, 1)
+        If i = 0 OrElse i > Len(rel) OrElse ch = "/" OrElse ch = "\" Then
+            Dim attrs As ULong = UXBPathAttrs(StrPtr(p))
+            If attrs <> &hFFFFFFFFUL AndAlso (attrs And &h400) <> 0 Then Return 0
+            If Right(p, 1) <> "\" AndAlso Right(p, 1) <> "/" Then p &= "\"
+        Else
+            p &= ch
+        End If
+    Next
+#endif
+    Return 1
 End Function
 
 Function UXBPreNormalizePath(ByRef rawPath As String, ByRef purposeText As String, ByRef sourcePath As String, ByVal lineNo As Integer, ByRef r As PreprocessResult, ByRef outPath As String) As Integer
@@ -83,15 +115,9 @@ Function UXBPreNormalizePath(ByRef rawPath As String, ByRef purposeText As Strin
         PreprocessResultAddDiagnostic r, "PREPROCESS_PATH_EMPTY: " & purposeText & " at " & sourcePath & ":" & LTrim(Str(lineNo))
         Return 0
     End If
-    If r.safePaths <> 0 Then
-        If UXBPrePathIsUnsafe(outPath) <> 0 Then
-            PreprocessResultAddDiagnostic r, "SAFE_PATH_BLOCKED: " & purposeText & "=" & outPath & " at " & sourcePath & ":" & LTrim(Str(lineNo))
-            Return 0
-        End If
-    Else
-        PreprocessResultAddManifest r, "security.safePaths", "false"
-        PreprocessResultAddManifest r, "security.programmerResponsible", "true"
-        PreprocessResultAddDiagnostic r, "SAFE_PATHS_OFF_PROGRAMMER_RESPONSIBLE: " & purposeText & "=" & outPath
+    If UXBPrePathIsUnsafe(outPath) Then
+        PreprocessResultAddDiagnostic r, "SAFE_PATH_BLOCKED: " & purposeText & " at " & sourcePath & ":" & LTrim(Str(lineNo))
+        Return 0
     End If
     Return 1
 End Function

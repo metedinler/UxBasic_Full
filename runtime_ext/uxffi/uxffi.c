@@ -51,6 +51,22 @@ static uint64_t g_owned_buffers = 0;
 
 static int decode_token(uint64_t value, uint32_t *index_out, uint32_t *generation_out);
 
+/* Only known SQLite constructors transfer ownership. Other pointer returns
+   remain borrowed. The SQLite lock covers the foreign call and registration,
+   and is always acquired before g_lock. */
+typedef void (__cdecl *sqlite_drop_fn)(uint64_t);
+typedef struct {
+    uint32_t token, parent;
+    void *ptr;
+    sqlite_drop_fn drop;
+} sqlite_resource;
+static sqlite_resource g_sqlite[UXFFI_HANDLE_CAPACITY];
+static SRWLOCK g_sqlite_lock = SRWLOCK_INIT;
+#ifndef UXFFI_SQLITE_QUOTA
+#define UXFFI_SQLITE_QUOTA 8192u
+#endif
+static unsigned g_sqlite_count;
+
 static void set_error(char *buffer, int capacity, const char *message) {
     if (!buffer || capacity <= 0) return;
     if (!message) message = "unknown uxffi error";
@@ -412,6 +428,8 @@ int uxffi_string_length(uint32_t token) {
     return (int)(length + 1u);
 }
 
+static int release_token(uint32_t token);
+
 int uxffi_copy_string(uint32_t token, char *out_text, int out_capacity) {
     size_t length = 0u;
     int ok;
@@ -428,11 +446,11 @@ int uxffi_copy_string(uint32_t token, char *out_text, int out_capacity) {
     }
     ReleaseSRWLockShared(&g_lock);
     if (!ok) return 0;
-    uxffi_release_handle(token);
+    release_token(token);
     return 1;
 }
 
-int uxffi_release_handle(uint32_t token) {
+static int release_token(uint32_t token) {
     uint32_t index;
     uint32_t generation;
     void *owned_ptr = NULL;
@@ -453,6 +471,33 @@ int uxffi_release_handle(uint32_t token) {
     }
     ReleaseSRWLockExclusive(&g_lock);
     if (owned_ptr) free(owned_ptr);
+    return released;
+}
+
+static void sqlite_dispose(sqlite_resource *r) {
+    if (!r->parent) {
+        for (unsigned i = 1; i < UXFFI_HANDLE_CAPACITY; ++i)
+            if (g_sqlite[i].parent == r->token) sqlite_dispose(&g_sqlite[i]);
+    }
+    release_token(r->token);
+    r->drop((uint64_t)(uintptr_t)r->ptr);
+    memset(r, 0, sizeof(*r));
+    --g_sqlite_count;
+}
+
+static void sqlite_dispose_all(void) {
+    for (unsigned i = 1; i < UXFFI_HANDLE_CAPACITY && g_sqlite_count; ++i)
+        if (g_sqlite[i].token) sqlite_dispose(&g_sqlite[i]);
+}
+
+int uxffi_release_handle(uint32_t token) {
+    uint32_t index, generation;
+    if (!decode_token(token, &index, &generation)) return 0;
+    AcquireSRWLockExclusive(&g_sqlite_lock);
+    int released = 1;
+    if (g_sqlite[index].token == token) sqlite_dispose(&g_sqlite[index]);
+    else released = release_token(token);
+    ReleaseSRWLockExclusive(&g_sqlite_lock);
     return released;
 }
 
@@ -485,9 +530,12 @@ static void free_invalidated_handle_buffers(void **free_ptrs, size_t free_count)
 void uxffi_clear_handles(void) {
     void **free_ptrs = (void **)malloc((size_t)UXFFI_HANDLE_CAPACITY * sizeof(void *));
     size_t free_count = 0;
+    AcquireSRWLockExclusive(&g_sqlite_lock);
+    sqlite_dispose_all();
     AcquireSRWLockExclusive(&g_lock);
     invalidate_handles_locked(free_ptrs, &free_count);
     ReleaseSRWLockExclusive(&g_lock);
+    ReleaseSRWLockExclusive(&g_sqlite_lock);
     free_invalidated_handle_buffers(free_ptrs, free_count);
 }
 
@@ -497,11 +545,14 @@ void uxffi_shutdown(void) {
     int start_unload = 0;
     void **free_ptrs = (void **)malloc((size_t)UXFFI_HANDLE_CAPACITY * sizeof(void *));
     size_t free_count = 0;
+    AcquireSRWLockExclusive(&g_sqlite_lock);
+    sqlite_dispose_all();
     AcquireSRWLockExclusive(&g_lock);
     g_closing = 1;
     invalidate_handles_locked(free_ptrs, &free_count);
     module_count = detach_modules_if_drained_locked(modules, &start_unload);
     ReleaseSRWLockExclusive(&g_lock);
+    ReleaseSRWLockExclusive(&g_sqlite_lock);
     free_invalidated_handle_buffers(free_ptrs, free_count);
     if (start_unload) finish_deferred_unload(modules, module_count);
 }
@@ -559,6 +610,9 @@ int uxffi_invoke10(
     uxffi_handle_pin pins[UXFFI_MAX_ARGS];
     int pointer_needs_validation[UXFFI_MAX_ARGS] = {0};
     int pointer_was_token[UXFFI_MAX_ARGS] = {0};
+    int sqlite_locked = 0;
+    sqlite_drop_fn drop = NULL;
+    uint32_t parent = 0;
 
     if (return_u64) *return_u64 = 0;
     if (return_f64) *return_f64 = 0.0;
@@ -613,6 +667,11 @@ int uxffi_invoke10(
     proc = uxffi_posix_builtin(dll_name, symbol_name, return_kind, arg_count, arg_kinds);
     if (proc) dll_name = "libc.so.6";
 #endif
+    int sqlite_call = !_stricmp(module_basename(dll_name), "uxsqlite.dll");
+    if (sqlite_call) {
+        AcquireSRWLockExclusive(&g_sqlite_lock);
+        sqlite_locked = 1;
+    }
     module = acquire_cached_module(dll_name, &closing, arg_count, arg_kinds, arg_u64,
         values_ptr, pins, &pin_count, pointer_needs_validation, pointer_was_token, &pin_failure);
     if (!module) {
@@ -643,6 +702,38 @@ int uxffi_invoke10(
         goto cleanup;
     }
 
+    if (sqlite_call) {
+        int prepare = !strcmp(symbol_name, "uxsqlite_prepare");
+        int open_db = !strcmp(symbol_name, "uxsqlite_open") || !strcmp(symbol_name, "uxsqlite_open_memory");
+        int close_db = !strcmp(symbol_name, "uxsqlite_close");
+        int finalize = !strcmp(symbol_name, "uxsqlite_stmt_finalize");
+        if (arg_count && arg_kinds[0] == UXFFI_PTR && arg_u64[0]) {
+            uint32_t tok = (uint32_t)arg_u64[0];
+            int is_stmt = finalize || !strncmp(symbol_name, "uxsqlite_bind_", 14) ||
+                !strncmp(symbol_name, "uxsqlite_column_", 16) || !strcmp(symbol_name, "uxsqlite_step") ||
+                !strcmp(symbol_name, "uxsqlite_reset");
+            if (!pointer_was_token[0] || g_sqlite[tok & UXFFI_HANDLE_INDEX_MASK].token != tok ||
+                !!g_sqlite[tok & UXFFI_HANDLE_INDEX_MASK].parent != is_stmt) {
+                set_error(error_text, error_capacity, "invalid SQLite resource type");
+                goto cleanup;
+            }
+            if (close_db || finalize) {
+                sqlite_dispose(&g_sqlite[tok & UXFFI_HANDLE_INDEX_MASK]);
+                succeeded = 1;
+                goto cleanup;
+            }
+            if (prepare) parent = tok;
+        }
+        if (prepare || open_db) {
+            drop = (sqlite_drop_fn)GetProcAddress(module, prepare ? "uxsqlite_stmt_finalize" : "uxsqlite_close");
+            if (!drop || return_kind != UXFFI_PTR || !return_u64 || (prepare && !parent) ||
+                g_sqlite_count >= UXFFI_SQLITE_QUOTA) {
+                set_error(error_text, error_capacity, "SQLite resource contract or quota");
+                goto cleanup;
+            }
+        }
+    }
+
     memset(&result, 0, sizeof(result));
 
     lock_string_call = (return_kind == UXFFI_STRPTR || is_required_freebasic_module(dll_name));
@@ -658,6 +749,13 @@ int uxffi_invoke10(
         case UXFFI_F64: if (return_f64) *return_f64 = result.f64; break;
         case UXFFI_PTR: {
             uint32_t token = store_handle(result.ptr, 0);
+            if (drop && result.ptr) {
+                if (!token) drop((uint64_t)(uintptr_t)result.ptr);
+                else {
+                    g_sqlite[token & UXFFI_HANDLE_INDEX_MASK] = (sqlite_resource){token, parent, result.ptr, drop};
+                    ++g_sqlite_count;
+                }
+            }
             if (result.ptr && token == 0) {
                 set_error(error_text, error_capacity, "interpreter handle table is full or FFI bridge is shutting down");
                 goto cleanup;
@@ -690,7 +788,7 @@ int uxffi_invoke10(
             uint32_t index;
             uint32_t generation;
             if (arg_kinds[i] == UXFFI_PTR && pointer_was_token[i] && decode_token(arg_u64[i], &index, &generation) &&
-                uxffi_release_handle((uint32_t)arg_u64[i])) {
+                release_token((uint32_t)arg_u64[i])) {
                 (void)index;
                 (void)generation;
                 break;
@@ -703,6 +801,7 @@ cleanup:
     if (lock_string_call) ReleaseSRWLockExclusive(&g_string_call_lock);
     unpin_call_handles(pins, pin_count);
     if (module) release_module_lease(module);
+    if (sqlite_locked) ReleaseSRWLockExclusive(&g_sqlite_lock);
     return succeeded;
 }
 

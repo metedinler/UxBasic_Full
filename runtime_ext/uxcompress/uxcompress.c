@@ -15,7 +15,12 @@ static void set_zstd_error(size_t code) {
     snprintf(g_error, sizeof(g_error), "%s", ZSTD_getErrorName(code));
 }
 
-static void *read_file(const char *path, size_t *size_out) {
+#ifndef UXZ_MAX_BYTES
+#define UXZ_MAX_BYTES (128ULL << 20)
+#endif
+#define UXZ_MAX_RATIO 512ULL
+
+static void *read_file(const char *path, size_t *size_out, size_t limit) {
     FILE *fp;
     long n;
     void *data;
@@ -24,7 +29,7 @@ static void *read_file(const char *path, size_t *size_out) {
     if (!fp) return NULL;
     if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
     n = ftell(fp);
-    if (n < 0 || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return NULL; }
+    if (n < 0 || (size_t)n > limit || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return NULL; }
     data = malloc((size_t)n ? (size_t)n : 1);
     if (!data) { fclose(fp); return NULL; }
     if (n > 0 && fread(data, 1, (size_t)n, fp) != (size_t)n) {
@@ -103,33 +108,46 @@ UXB_EXPORT uxb_handle UXB_CALL uxdecompress_buffer(
         snprintf(g_error, sizeof(g_error), "invalid zstd frame");
         return 0;
     }
-    if (expected_size) {
-        target_size = (size_t)expected_size;
-    } else if (frame_size != ZSTD_CONTENTSIZE_UNKNOWN && frame_size <= SIZE_MAX) {
-        target_size = (size_t)frame_size;
-    } else {
-        snprintf(
-            g_error, sizeof(g_error),
-            "decompressed size unknown; expected_size is required"
-        );
+    uint64_t limit = source_size > UXZ_MAX_BYTES / UXZ_MAX_RATIO ?
+                     UXZ_MAX_BYTES : source_size * UXZ_MAX_RATIO;
+    if (expected_size > limit || (frame_size != ZSTD_CONTENTSIZE_UNKNOWN && frame_size > limit)) {
+        snprintf(g_error, sizeof(g_error), "zstd expansion budget exceeded");
         return 0;
     }
-
+    if (expected_size) limit = expected_size;
+    target_size = (size_t)(limit < 65536 ? limit : 65536);
     b = (uxcompress_blob *)calloc(1, sizeof(*b));
     if (!b) { snprintf(g_error, sizeof(g_error), "cannot allocate blob"); return 0; }
     b->data = malloc(target_size ? target_size : 1);
     if (!b->data) { snprintf(g_error, sizeof(g_error), "cannot allocate data"); free(b); return 0; }
 
-    result = ZSTD_decompress(
-        b->data, target_size, source, (size_t)source_size
-    );
-    if (ZSTD_isError(result)) {
-        set_zstd_error(result);
+    ZSTD_DCtx *ctx = ZSTD_createDCtx();
+    ZSTD_inBuffer input = {source, (size_t)source_size, 0};
+    if (!ctx) { free(b->data); free(b); return 0; }
+    result = ZSTD_DCtx_setParameter(ctx, ZSTD_d_windowLogMax, 27);
+    while (!ZSTD_isError(result) && input.pos < input.size) {
+        ZSTD_outBuffer output = {b->data, target_size, b->size};
+        size_t before = input.pos;
+        result = ZSTD_decompressStream(ctx, &output, &input);
+        if (ZSTD_isError(result)) break;
+        if (before == input.pos && b->size == output.pos) break;
+        b->size = output.pos;
+        if (b->size == target_size && (result || input.pos < input.size)) {
+            if (target_size == limit) break;
+            target_size = target_size > limit / 2 ? (size_t)limit : target_size * 2;
+            void *next = realloc(b->data, target_size);
+            if (!next) break;
+            b->data = next;
+        }
+    }
+    ZSTD_freeDCtx(ctx);
+    if (result || input.pos != input.size) {
+        if (ZSTD_isError(result)) set_zstd_error(result);
+        else snprintf(g_error, sizeof(g_error), "zstd incomplete frame or expansion limit");
         free(b->data);
         free(b);
         return 0;
     }
-    b->size = result;
     g_error[0] = '\0';
     return (uxb_handle)(uintptr_t)b;
 }
@@ -155,7 +173,7 @@ UXB_EXPORT int32_t UXB_CALL uxcompress_file(
     const char *source_path, const char *target_path, int32_t level
 ) {
     size_t source_size = 0;
-    void *source = read_file(source_path, &source_size);
+    void *source = read_file(source_path, &source_size, SIZE_MAX);
     uxb_handle blob;
     uxcompress_blob *b;
     int ok;
@@ -177,7 +195,7 @@ UXB_EXPORT int32_t UXB_CALL uxdecompress_file(
     const char *source_path, const char *target_path
 ) {
     size_t source_size = 0;
-    void *source = read_file(source_path, &source_size);
+    void *source = read_file(source_path, &source_size, UXZ_MAX_BYTES);
     uxb_handle blob;
     uxcompress_blob *b;
     int ok;

@@ -10,7 +10,11 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#if defined(__GNUC__)
+#define UXJS_THREAD_LOCAL __thread
+#else
 #define UXJS_THREAD_LOCAL __declspec(thread)
+#endif
 #else
 #include <pthread.h>
 #include <sys/time.h>
@@ -38,6 +42,7 @@ typedef struct RuntimeSlot {
     JSRuntime *runtime;
     uint64_t owner_thread;
     uint64_t deadline_ms;
+    unsigned deadline_depth;
     int32_t time_limit_ms;
 } RuntimeSlot;
 
@@ -176,12 +181,12 @@ static int uxjs_interrupt_handler(JSRuntime *runtime, void *opaque) {
 }
 
 static void begin_deadline(RuntimeSlot *slot) {
-    if (!slot) return;
+    if (!slot || slot->deadline_depth++ != 0) return;
     slot->deadline_ms = slot->time_limit_ms > 0 ? uxjs_now_ms() + (uint64_t)slot->time_limit_ms : 0u;
 }
 
 static void end_deadline(RuntimeSlot *slot) {
-    if (slot) slot->deadline_ms = 0u;
+    if (slot && --slot->deadline_depth == 0) slot->deadline_ms = 0u;
 }
 
 static void capture_exception(ContextSlot *slot, const char *prefix) {
@@ -197,6 +202,11 @@ static void capture_exception(ContextSlot *slot, const char *prefix) {
     }
     ctx = slot->context;
     exception = JS_GetException(ctx);
+    if (uxjs_interrupt_handler(NULL, &g_runtimes[slot->runtime_index])) {
+        JS_FreeValue(ctx, exception);
+        set_context_error(slot, "UXJS_TIMEOUT");
+        return;
+    }
     message = JS_ToCString(ctx, exception);
     stack_value = JS_GetPropertyStr(ctx, exception, "stack");
     stack_text = JS_IsException(stack_value) ? NULL : JS_ToCString(ctx, stack_value);
@@ -290,9 +300,7 @@ static int eval_internal(ContextSlot *context_slot, const char *source, size_t l
     if (!context_slot || !source) return 0;
     runtime_slot = &g_runtimes[context_slot->runtime_index];
     clear_context_error(context_slot);
-    begin_deadline(runtime_slot);
     result = JS_Eval(context_slot->context, source, length, filename ? filename : "<uxjs-eval>", eval_flags);
-    end_deadline(runtime_slot);
     if (JS_IsException(result)) {
         capture_exception(context_slot, "UXJS_EVAL_FAILED");
         return 0;
@@ -529,7 +537,8 @@ int32_t UXJSRT_CALL uxjs_runtime_create(void) {
             slot->runtime = runtime;
             slot->owner_thread = uxjs_thread_id();
             slot->deadline_ms = 0u;
-            slot->time_limit_ms = 0;
+            slot->deadline_depth = 0;
+            slot->time_limit_ms = 30000;
             JS_SetInterruptHandler(runtime, uxjs_interrupt_handler, slot);
             return make_handle(slot->generation, i);
         }
@@ -655,7 +664,7 @@ int32_t UXJSRT_CALL uxjs_context_free(int32_t context_handle) {
     return 1;
 }
 
-int32_t UXJSRT_CALL uxjs_install_native_host(int32_t context_handle) {
+static int32_t install_native_host_impl(int32_t context_handle) {
     ContextSlot *slot = get_context(context_handle, NULL);
     JSContext *ctx;
     JSValue global;
@@ -684,7 +693,16 @@ int32_t UXJSRT_CALL uxjs_install_native_host(int32_t context_handle) {
     return install_result_encoder(slot);
 }
 
-int32_t UXJSRT_CALL uxjs_eval(int32_t context_handle, const char *source, const char *filename, int32_t flags) {
+int32_t UXJSRT_CALL uxjs_install_native_host(int32_t context_handle) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    int32_t value = install_native_host_impl(context_handle);
+    end_deadline(rt);
+    return value;
+}
+
+static int32_t eval_impl(int32_t context_handle, const char *source, const char *filename, int32_t flags) {
     ContextSlot *slot = get_context(context_handle, NULL);
     if (!slot || !source) {
         if (!g_last_error[0]) set_global_error("UXJS_EVAL_ARGUMENT_INVALID");
@@ -693,7 +711,16 @@ int32_t UXJSRT_CALL uxjs_eval(int32_t context_handle, const char *source, const 
     return eval_internal(slot, source, strlen(source), filename, flags);
 }
 
-int32_t UXJSRT_CALL uxjs_eval_file(int32_t context_handle, const char *path, int32_t flags) {
+int32_t UXJSRT_CALL uxjs_eval(int32_t context_handle, const char *source, const char *filename, int32_t flags) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    int32_t value = eval_impl(context_handle, source, filename, flags);
+    end_deadline(rt);
+    return value;
+}
+
+static int32_t eval_file_impl(int32_t context_handle, const char *path, int32_t flags) {
     ContextSlot *slot = get_context(context_handle, NULL);
     size_t length = 0u;
     char *source;
@@ -714,7 +741,16 @@ int32_t UXJSRT_CALL uxjs_eval_file(int32_t context_handle, const char *path, int
     return result;
 }
 
-int32_t UXJSRT_CALL uxjs_bootstrap_uxb(int32_t context_handle, const char *core_path, const char *provider_path) {
+int32_t UXJSRT_CALL uxjs_eval_file(int32_t context_handle, const char *path, int32_t flags) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    int32_t value = eval_file_impl(context_handle, path, flags);
+    end_deadline(rt);
+    return value;
+}
+
+static int32_t bootstrap_uxb_impl(int32_t context_handle, const char *core_path, const char *provider_path) {
     ContextSlot *slot = get_context(context_handle, NULL);
     if (!slot) {
         if (!g_last_error[0]) set_global_error("UXJS_CONTEXT_HANDLE_INVALID");
@@ -726,7 +762,16 @@ int32_t UXJSRT_CALL uxjs_bootstrap_uxb(int32_t context_handle, const char *core_
     return 1;
 }
 
-int32_t UXJSRT_CALL uxjs_execute_pending_jobs(int32_t runtime_handle, int32_t max_jobs) {
+int32_t UXJSRT_CALL uxjs_bootstrap_uxb(int32_t context_handle, const char *core_path, const char *provider_path) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    int32_t value = bootstrap_uxb_impl(context_handle, core_path, provider_path);
+    end_deadline(rt);
+    return value;
+}
+
+static int32_t execute_pending_jobs_impl(int32_t runtime_handle, int32_t max_jobs) {
     RuntimeSlot *slot = get_runtime(runtime_handle, NULL);
     JSContext *job_context = NULL;
     int executed = 0;
@@ -736,13 +781,15 @@ int32_t UXJSRT_CALL uxjs_execute_pending_jobs(int32_t runtime_handle, int32_t ma
         return -1;
     }
     if (max_jobs <= 0) max_jobs = 100000;
-    begin_deadline(slot);
     while (executed < max_jobs) {
+        if (uxjs_interrupt_handler(NULL, slot)) {
+            set_global_error("UXJS_TIMEOUT");
+            return -1;
+        }
         rc = JS_ExecutePendingJob(slot->runtime, &job_context);
         if (rc == 0) break;
         if (rc < 0) {
             int i;
-            end_deadline(slot);
             for (i = 0; i < UXJS_MAX_CONTEXTS; ++i) {
                 if (g_contexts[i].used && g_contexts[i].context == job_context) {
                     capture_exception(&g_contexts[i], "UXJS_PENDING_JOB_FAILED");
@@ -754,16 +801,22 @@ int32_t UXJSRT_CALL uxjs_execute_pending_jobs(int32_t runtime_handle, int32_t ma
         }
         ++executed;
     }
-    end_deadline(slot);
     /* Reaching the requested batch size is not itself an error. The await
        caller inspects settlement state and reports pending external I/O. */
     return executed;
 }
 
-int32_t UXJSRT_CALL uxjs_call_json(int32_t context_handle, const char *function_name, const char *arguments_json) {
+int32_t UXJSRT_CALL uxjs_execute_pending_jobs(int32_t runtime_handle, int32_t max_jobs) {
+    RuntimeSlot *rt = get_runtime(runtime_handle, NULL);
+    begin_deadline(rt);
+    int32_t value = execute_pending_jobs_impl(runtime_handle, max_jobs);
+    end_deadline(rt);
+    return value;
+}
+
+static int32_t call_json_impl(int32_t context_handle, const char *function_name, const char *arguments_json) {
     int context_index;
     ContextSlot *slot = get_context(context_handle, &context_index);
-    RuntimeSlot *runtime_slot;
     JSValue args_array = JS_UNDEFINED;
     JSValue function = JS_UNDEFINED;
     JSValue this_value = JS_UNDEFINED;
@@ -787,10 +840,7 @@ int32_t UXJSRT_CALL uxjs_call_json(int32_t context_handle, const char *function_
         JS_FreeValue(slot->context, args_array);
         return 0;
     }
-    runtime_slot = &g_runtimes[slot->runtime_index];
-    begin_deadline(runtime_slot);
     result = JS_Call(slot->context, function, this_value, argc, (JSValueConst *)argv);
-    end_deadline(runtime_slot);
     free_argv(slot->context, argv, argc);
     JS_FreeValue(slot->context, function);
     JS_FreeValue(slot->context, this_value);
@@ -808,6 +858,15 @@ int32_t UXJSRT_CALL uxjs_call_json(int32_t context_handle, const char *function_
     return result_handle;
 }
 
+int32_t UXJSRT_CALL uxjs_call_json(int32_t context_handle, const char *function_name, const char *arguments_json) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    int32_t value = call_json_impl(context_handle, function_name, arguments_json);
+    end_deadline(rt);
+    return value;
+}
+
 static void clear_await_globals(JSContext *ctx) {
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "__uxbCallName", JS_UNDEFINED);
@@ -816,7 +875,7 @@ static void clear_await_globals(JSContext *ctx) {
     JS_FreeValue(ctx, global);
 }
 
-int32_t UXJSRT_CALL uxjs_call_json_await(int32_t context_handle, const char *function_name, const char *arguments_json, int32_t max_jobs) {
+static int32_t call_json_await_impl(int32_t context_handle, const char *function_name, const char *arguments_json, int32_t max_jobs) {
     static const char await_source[] =
         "globalThis.__uxbCallState={done:false,ok:false,value:undefined,error:''};"
         "Promise.resolve((function(){"
@@ -911,7 +970,16 @@ int32_t UXJSRT_CALL uxjs_call_json_await(int32_t context_handle, const char *fun
     return result_handle;
 }
 
-const char *UXJSRT_CALL uxjs_result_json(int32_t context_handle, int32_t result_handle) {
+int32_t UXJSRT_CALL uxjs_call_json_await(int32_t context_handle, const char *function_name, const char *arguments_json, int32_t max_jobs) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    int32_t value = call_json_await_impl(context_handle, function_name, arguments_json, max_jobs);
+    end_deadline(rt);
+    return value;
+}
+
+static const char *result_json_impl(int32_t context_handle, int32_t result_handle) {
     int context_index;
     ContextSlot *slot = get_context(context_handle, &context_index);
     ResultSlot *result_slot;
@@ -958,6 +1026,15 @@ const char *UXJSRT_CALL uxjs_result_json(int32_t context_handle, int32_t result_
     JS_FreeCString(ctx, text);
     JS_FreeValue(ctx, encoded);
     return slot->last_text ? slot->last_text : "";
+}
+
+const char *UXJSRT_CALL uxjs_result_json(int32_t context_handle, int32_t result_handle) {
+    ContextSlot *ctx_slot = get_context(context_handle, NULL);
+    RuntimeSlot *rt = ctx_slot ? &g_runtimes[ctx_slot->runtime_index] : NULL;
+    begin_deadline(rt);
+    const char *value = result_json_impl(context_handle, result_handle);
+    end_deadline(rt);
+    return value;
 }
 
 int32_t UXJSRT_CALL uxjs_result_free(int32_t context_handle, int32_t result_handle) {

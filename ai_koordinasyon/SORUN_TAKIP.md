@@ -14731,3 +14731,75 @@ Kalan sınırlar: Çağrı sürerken başka bir bağ üzerinden yeniden boyutlan
 eşzamanlı erişim, ödünç alınmış üç alanlı dış tanımlayıcılar ve başarısız
 ayırma sonrası eski bağın korunması bu testlerle kanıtlanmadı. Bu alanlar
 doğrulanana kadar genel yaşam süresi maddesi açık kalıyor.
+
+### Windows x64 • Daybreak düzeltme ve doğrulama kaydı
+
+Daybreak girdisi 6da8a79, uygulama tabanı 0f7b4ba8. Bu çalışmada KAPSAM-174 ve ELF64
+beklemede. Win64 PE32+ derleyici ve MinGW ile derlenen C sınamaları Wine
+altında çalıştırıldı. [Testler ve yapılandırma](../tests/host_policy/README.md).
+Bulgular için bağımsız yeniden tarama bekleniyor. Aşağıdaki kontroller
+genel sürüm onayı değildir.
+
+#### KAPSAM-176 — SAFE_PATHS ve paket çıktıları
+
+Kaynak OFF ile ilkeyi kapatamaz. Paket yolları kök, bileşen ve Win32
+yeniden ayrıştırma noktası denetiminden geçer. COPY_DIR ve üst klasör
+oluşturma artık kabuk kullanmaz. ON ve alt klasör kopyası başarılı,
+OFF ve mutlak hedef reddedildi.
+
+#### KAPSAM-177 — INLINE araç seçimi
+
+Kaynak ABI bilgisi korunur. Derleyici ve bağlayıcı seçimleri ana makine
+yapılandırmasına bırakıldı. --interop geçerli x64 başlığını kabul etti,
+kaynak CC seçimini UXB_INLINE_TOOL_POLICY ile reddetti. Güvenilir ana
+makine araçlarının mevcut toplu iş çalıştırıcısı korunuyor.
+
+#### KAPSAM-178 — GEN_BLOCK ve GEN_FILE
+
+Üretilen yol, yazma veya ekleme öncesinde buildRoot/generated altında
+yeniden denetlenir. Alt klasör ve dosya içeriği doğrulandı. Geçersiz
+ad SAFE_PATH_BLOCKED ile reddedildi. Çıktı kökü derlemeye özel olmalı,
+başka süreçler işlem sırasında klasörleri değiştirmemelidir.
+
+#### KAPSAM-179 — Tarayıcı paketi girdileri
+
+UXB_PUBLIC_ENV açık izin listesi, ana kaynak dizinine bağlı config ve
+varlık çözümü uygulandı. İçe aktarılan değerler otomatik meta kaydına
+eklenmez. İzinli ad ve proje config dosyası ile tarayıcı manifesti
+üretildi. Deneme değeri JSON dosyalarında yoktu. İzinsiz ad, mutlak
+config ve proje dışı varlık reddedildi.
+
+#### KAPSAM-180 — Arşiv bütçeleri
+
+Girdi sayısı, veri blokları, seyrek dosya sonu, toplam boyut, oran,
+geçen süre ve boş alan denetlenir. Deneme sınırında iki dosya başarıyla
+açıldı. Tekil boyut, toplam boyut ve sayı aşımı ayrı ayrı reddedildi.
+Hata sonrası deneme dosyasının kalmadığı doğrulandı. Süre denetimi blok
+aralarında gerçekleşir.
+
+#### KAPSAM-181 — Zstandard açma
+
+Bellek ve dosya işlemleri ortak akış sınırı kullanır. Tam sınırda
+131.072 bayt geri okundu. Fazla istek, kesik veri ve büyük çerçeve
+reddedildi.
+
+#### KAPSAM-182 — HTTP yanıtı
+
+Yazma geri çağrısı bellek ayırmadan önce boyutu denetler. İki parça ile
+tam sınıra erişildi. İlave veri ve çarpım taşması reddedildi. Önceki
+veri korundu. Bu test ağ bağlantısı gerektirmeyen libcurl geri çağrısıdır.
+
+#### KAPSAM-183 — QuickJS süre sınırı
+
+İç içe çağrılar dış işlemin bitiş zamanını paylaşır. Sonuç kodlama ve
+değerlendirmede zaman aşımı, normal toplama ve kesintiden sonra tekrar
+kullanım sınandı. Yerel çağrıları sonlandıracak bağımsız üretim süreci
+gözetimi bu değişikliğin dışındadır.
+
+#### KAPSAM-184 — FFI ve SQLite kaynak ömrü
+
+SQLite bağlantı ve deyimlerine tür, üst bağlantı, kota ve sonlandırıcı
+eklendi. İki yuvalı testte 65.536 prepare/step/finalize döngüsü, kota
+reddi, yinelenen bırakma, bağlantıyla alt deyimi sonlandırma ve köprüyü
+temizleme sınandı. Kota SQLite köprüsü içindir. Diğer sağlayıcılar için
+özel sahiplik sözleşmeleri ve süreç içi iş yükü ayrımı açık kalıyor.

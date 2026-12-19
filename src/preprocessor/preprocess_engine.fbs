@@ -1904,7 +1904,7 @@ Function PreprocessSetMetaValue(ByRef nameText As String, ByRef valueText As Str
         Return 0
     End If
     LexerSetMacro keyText, valueText, macros(), macroCount
-    PreprocessResultAddManifest result, manifestPrefix & keyText, valueText
+    If manifestPrefix <> "" Then PreprocessResultAddManifest result, manifestPrefix & keyText, valueText
     Return 1
 End Function
 
@@ -2000,18 +2000,24 @@ Private Sub LexerMetaHandlePathAlias34(ByRef restText As String, macros() As Lex
     PreprocessResultAddManifest result, "pathAlias." & UCase(leftText), rightText
 End Sub
 
-Private Sub LexerMetaHandleEnv34(ByRef restText As String, macros() As LexerMacro, ByRef macroCount As Integer, ByRef result As PreprocessResult)
+Private Function LexerMetaHandleEnv34(ByRef restText As String, macros() As LexerMacro, ByRef macroCount As Integer, ByRef result As PreprocessResult) As Integer
     Dim leftText As String, rightText As String
     If LexerMetaSplitAs34(restText, leftText, rightText) = 0 Then
         PreprocessResultAddDiagnostic result, "%%ENV syntax: %%ENV ""PATH"" AS NAME"
-        Exit Sub
+        Return 0
     End If
     Dim envName As String: envName = LexerMetaStripQuotes34(leftText)
     Dim targetName As String: targetName = UCase(Trim(rightText))
+    ' Only variables explicitly marked public by the build operator may be imported.
+    Dim allowed As String = ";" & UCase(Environ("UXB_PUBLIC_ENV")) & ";"
+    If envName = "" OrElse InStr(envName, ";") OrElse InStr(envName, Chr(0)) Then Return 0
+    If InStr(allowed, ";" & UCase(envName) & ";") = 0 Then Return 0
+    Dim setterErr As String
     Dim envVal As String: envVal = Environ(envName)
-    LexerMetaSetUnlocked34 targetName, envVal, macros(), macroCount, result
+    If PreprocessSetMetaValue(targetName, envVal, macros(), macroCount, result, setterErr, "") = 0 Then Return 0
     PreprocessResultAddManifest result, "env." & targetName, envName
-End Sub
+    Return 1
+End Function
 
 Private Sub LexerMetaHandleHashFile34(ByRef restText As String, macros() As LexerMacro, ByRef macroCount As Integer, ByRef result As PreprocessResult)
     Dim leftText As String, rightText As String
@@ -2079,13 +2085,15 @@ Private Sub LexerMetaHandleEmbedBase64_34(ByRef restText As String, ByRef source
     LexerMetaSetUnlocked34 UCase(Trim(rightText)), UXBMetaBase64Encode34(dataText), macros(), macroCount, result
 End Sub
 
-Private Sub LexerMetaHandleConfigFile34(ByRef restText As String, macros() As LexerMacro, ByRef macroCount As Integer, ByRef result As PreprocessResult)
+Private Function LexerMetaHandleConfigFile34(ByRef restText As String, macros() As LexerMacro, ByRef macroCount As Integer, ByRef result As PreprocessResult) As Integer
     ' Minimal flat config reader. Supports lines: KEY=VALUE and flat JSON lines "KEY": "VALUE".
     Dim pathText As String: pathText = LexerResolvePathAlias(LexerMetaStripQuotes34(restText), macros(), macroCount)
+    Dim cfgRoot As String = UXBPkgDirOf(result.mainSourcePath)
+    If UXBPreUnderRoot(cfgRoot, pathText) = 0 Then Return 0
     Dim cfg As String
-    If LexerMetaReadTextFile34(pathText, cfg) = 0 Then
+    If LexerMetaReadTextFile34(UXBPkgJoin(cfgRoot, pathText), cfg) = 0 Then
         PreprocessResultAddDiagnostic result, "%%CONFIG_FILE failed: " & pathText
-        Exit Sub
+        Return 0
     End If
     PreprocessResultAddConfigFile result, "configFile", pathText
     Dim scanPos As Integer: scanPos = 1
@@ -2101,11 +2109,13 @@ Private Sub LexerMetaHandleConfigFile34(ByRef restText As String, macros() As Le
         If sep > 0 Then
             Dim k As String: k = LexerMetaStripQuotes34(Trim(Left(lineText, sep - 1)))
             Dim v As String: v = LexerMetaStripQuotes34(Trim(Mid(lineText, sep + 1)))
-            If k <> "" Then LexerMetaSetUnlocked34 k, v, macros(), macroCount, result
+            Dim setterErr As String
+            If k <> "" AndAlso PreprocessSetMetaValue(k, v, macros(), macroCount, result, setterErr, "") = 0 Then Return 0
         End If
     Loop
     PreprocessResultAddManifest result, "configFile", pathText
-End Sub
+    Return 1
+End Function
 
 Private Sub LexerMetaHandleCssRule34(ByRef restText As String, ByRef result As PreprocessResult, ByRef sourcePath As String, ByVal lineNo As Integer)
     Dim raw As String: raw = Trim(restText)
@@ -2448,7 +2458,11 @@ Case "SAFE_PATHS"
     If active <> 0 Then
         Dim spv As String
         If LexerParseOnOff(restText, spv) = 0 Then spv = "1"
-        result.safePaths = ValInt(spv)
+        If ValInt(spv) = 0 Then
+            LexerPreprocessFail sourcePath, lineNo, "UXB_SAFE_PATHS_REQUIRED"
+            Return 0
+        End If
+        result.safePaths = 1
     End If
 
 Case "REQUIRE_HOST_BINDING"
@@ -2515,7 +2529,10 @@ Case "PROFILE"
     If active <> 0 Then LexerMetaHandleProfile34 restText, macros(), macroCount, result
 
 Case "CONFIG_FILE"
-    If active <> 0 Then LexerMetaHandleConfigFile34 restText, macros(), macroCount, result
+    If active <> 0 AndAlso LexerMetaHandleConfigFile34(restText, macros(), macroCount, result) = 0 Then
+        LexerPreprocessFail sourcePath, lineNo, "UXB_CONFIGFILE_IMPORT_DENIED"
+        Return 0
+    End If
 
 Case "PATH_ALIAS"
     If active <> 0 Then LexerMetaHandlePathAlias34 restText, macros(), macroCount, result
@@ -2562,7 +2579,10 @@ Case "EMITNOTE"
     End If
 
 Case "ENV"
-    If active <> 0 Then LexerMetaHandleEnv34 restText, macros(), macroCount, result
+    If active <> 0 AndAlso LexerMetaHandleEnv34(restText, macros(), macroCount, result) = 0 Then
+        LexerPreprocessFail sourcePath, lineNo, "UXB_ENV_IMPORT_DENIED"
+        Return 0
+    End If
 
 Case "DEPRECATED"
     If active <> 0 Then

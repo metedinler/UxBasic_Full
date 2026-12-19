@@ -101,20 +101,21 @@ Private Function UXBPkgSandboxAbs(ByRef r As PreprocessResult) As String
     Return LCase(UXBPkgJoin(UXBPkgDirOf(r.mainSourcePath), sb))
 End Function
 
-' Finds a package input (file or folder). Candidates: <program dir>/<asset root>/<rel>, <asset root>/<rel>, <program dir>/<rel>, <rel>.
+' Resolve only beneath the main source directory. Never search the host working directory.
 ' errKind = "" (found), "missing" or "sandbox".
 Private Function UXBPkgResolveSource(ByRef r As PreprocessResult, ByRef relPath As String, ByVal wantDir As Integer, ByRef foundOut As String, ByRef errKind As String) As Integer
     foundOut = ""
     errKind = "missing"
     Dim programDir As String = UXBPkgDirOf(r.mainSourcePath)
-    Dim cands(0 To 3) As String
+    If UXBPreUnderRoot(programDir, relPath) = 0 Then errKind = "sandbox": Return 0
+    Dim cands(0 To 1) As String
     Dim n As Integer = 0
     If Trim(r.assetRoot) <> "" Then
+        If UXBPrePathIsUnsafe(r.assetRoot) Then errKind = "sandbox": Return 0
         cands(n) = UXBPkgJoin(UXBPkgJoin(programDir, r.assetRoot), relPath): n += 1
-        cands(n) = UXBPkgJoin(r.assetRoot, relPath): n += 1
+        If UXBPreUnderRoot(programDir, UXBPkgJoin(r.assetRoot, relPath)) = 0 Then errKind = "sandbox": Return 0
     End If
     cands(n) = UXBPkgJoin(programDir, relPath): n += 1
-    cands(n) = UXBPkgBackslash(relPath): n += 1
     Dim sandboxAbs As String = UXBPkgSandboxAbs(r)
     Dim i As Integer
     For i = 0 To n - 1
@@ -169,13 +170,36 @@ End Function
 
 Private Function UXBPkgCopyTree(ByRef srcDir As String, ByRef dstDir As String, ByRef errText As String) As Integer
     errText = ""
-    Dim q As String = Chr(34)
-    Dim cmd As String = "cmd /d /c xcopy " & q & UXBPkgBackslash(srcDir) & q & " " & q & UXBPkgBackslash(dstDir) & "\" & q & " /E /I /Y /Q >nul 2>nul"
-    Dim rc As Integer = Shell(cmd)
-    If rc <> 0 Then
-        errText = "package copy: folder copy failed (" & srcDir & " -> " & dstDir & ")"
-        Return 0
+    Dim srcAbs As String = UXBPreFullPath(srcDir)
+    Dim dstAbs As String = UXBPreFullPath(dstDir)
+    If srcAbs = "" OrElse dstAbs = "" OrElse LCase(Left(dstAbs & "\", Len(srcAbs) + 1)) = LCase(srcAbs & "\") Then
+        errText = "ASSET_COPY_RECURSION": Return 0
     End If
+    UXBReportEnsureDir dstDir
+    If UXBPkgDirExists(dstDir) = 0 Then errText = "ASSET_DIRECTORY_FAILED": Return 0
+    ' Dir uses a shared cursor. Finish enumeration before any nested I/O.
+    Dim entries() As String, count As Integer, capacity As Integer
+    Dim item As String = Dir(UXBPkgJoin(srcDir, "*"), 55)
+    While item <> ""
+        If item <> "." AndAlso item <> ".." Then
+            If count = capacity Then
+                capacity = capacity * 2 + 16
+                ReDim Preserve entries(0 To capacity - 1)
+            End If
+            entries(count) = item: count += 1
+        End If
+        item = Dir()
+    Wend
+    For i As Integer = 0 To count - 1
+        item = entries(i)
+        If UXBPreUnderRoot(srcDir, item) = 0 OrElse UXBPreUnderRoot(dstDir, item) = 0 Then errText = "ASSET_PATH_UNSAFE": Return 0
+        Dim src As String = UXBPkgJoin(srcDir, item), dst As String = UXBPkgJoin(dstDir, item)
+        If UXBPkgDirExists(src) Then
+            If UXBPkgCopyTree(src, dst, errText) = 0 Then Return 0
+        ElseIf UXBPkgCopyBinary(src, dst, errText) = 0 Then
+            Return 0
+        End If
+    Next
     Return 1
 End Function
 
@@ -903,7 +927,7 @@ Private Function UXBPkgCopyAssets(ByRef r As PreprocessResult, ByRef browserDir 
         Dim tgtRel As String = UXBPkgSlash(r.assets(i).targetPath)
         If tgtRel = "" Then tgtRel = UXBPkgSlash(srcRel)
         If kind = "LICENSE" Then tgtRel = "LICENSE"
-        If r.safePaths <> 0 And UXBPrePathIsUnsafe(tgtRel) <> 0 Then
+        If UXBPreUnderRoot(IIf(kind = "LICENSE", webRoot, browserDir), tgtRel) = 0 Then
             errText = "ASSET_TARGET_UNSAFE: " & tgtRel
             Return 0
         End If
@@ -942,6 +966,7 @@ Private Function UXBPkgCopyAssets(ByRef r As PreprocessResult, ByRef browserDir 
             End If
             If r.fingerprintAssets <> 0 And kind <> "LICENSE" Then
                 finalRel = UXBPkgFingerprintName(tgtRel, hashHex)
+                If UXBPreUnderRoot(destBase, finalRel) = 0 Then errText = "PACKAGE_PATH_UNSAFE": Return 0
                 Dim fpPath As String = UXBPkgJoin(destBase, finalRel)
                 If UXBPkgCopyBinary(plainPath, fpPath, copyErr) = 0 Then
                     errText = copyErr
@@ -1030,6 +1055,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
     UXBPkgManifestGet r, "files.dataJson", dataFile
     If dataText <> "" Then
         If dataFile = "" Then dataFile = "data.json"
+        If UXBPreUnderRoot(browserDir, dataFile) = 0 Then errText = "PACKAGE_PATH_UNSAFE": Return 0
         If UXBReportWriteText(UXBPkgJoin(browserDir, dataFile), dataText, writeErr) = 0 Then
             errText = writeErr
             Return 0
@@ -1046,6 +1072,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
         If tgt <> "JSON" And tgt <> "MD" And tgt <> "WAT" Then Continue For
         If tgt = "WAT" And r.blocks(i).section = "EXPORT" Then Continue For
         If outFile = "" Then Continue For
+        If UXBPreUnderRoot(IIf(tgt = "WAT", wasmDir, browserDir), outFile) = 0 Then errText = "PACKAGE_PATH_UNSAFE": Return 0
         ' blocks that name the same file are written together, once
         Dim seen As Integer = 0
         For j = 0 To i - 1
@@ -1075,6 +1102,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
             htmlName &= ".html"
             Dim mdTitle As String
             Dim mdHtml As String = UXBPkgMdToHtml(combined, r.mdSafe, r.mdCss, mdTitle)
+            If UXBPreUnderRoot(browserDir, htmlName) = 0 Then errText = "PACKAGE_PATH_UNSAFE": Return 0
             If UXBReportWriteText(UXBPkgJoin(browserDir, htmlName), mdHtml, writeErr) = 0 Then
                 errText = writeErr
                 Return 0
@@ -1092,6 +1120,7 @@ Function UXBPkgMaterialize(ByRef r As PreprocessResult, ByRef htmlPath As String
         Dim cssFound As String, cssKind As String
         If UXBPkgResolveSource(r, r.mdCss, 0, cssFound, cssKind) <> 0 Then
             Dim cssCopyErr As String, cssHash As String, cssBytes As LongInt
+            If UXBPreUnderRoot(browserDir, r.mdCss) = 0 Then errText = "PACKAGE_PATH_UNSAFE": Return 0
             UXBPkgCopyHash cssFound, UXBPkgJoin(browserDir, UXBPkgSlash(r.mdCss)), cssHash, cssBytes, cssCopyErr
         Else
             UXBPkgAddWarn warnText, "PREPROCESSOR_MD_CSS_MISSING: " & r.mdCss
