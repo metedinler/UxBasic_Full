@@ -15349,3 +15349,14 @@ işaretli sonsuzluklar eşit. Kopyalanan metin özgün alana sonradan yapılan
 atamadan etkilenmiyor. Win64 derleyici SHA-256
 `2de43e1b91b0558572dc91dc07ef4dec3af530b73e409bc2be386d9fcd005ae6`.
 CLASS, HASH, TOSTRING, JSON, iç içe sahiplik ve özel üye önceliği açık.
+
+#### KAPSAM-214 toplu ölçümü
+
+[490 satırın](../docs/analiz/R2_FULL_214.tsv) 426’sında aynı örnek
+altı motorda çalıştı. 15 kaldırılmış yazım, 3 araç, 3 yerel hedef,
+15 DLL ve 2 tarayıcı satırında profile bağlı kanıt var. 26 satır açık.
+Önceki 71 maddenin 45’i en az bir testle eşleşti. KAPSAM-210’a göre
+yalnız DERIVE satırının durumu değişti. Ana koşuda 1704 yürütme ve
+3642 tanı geçti. 48 dosyanın içeriği doğrulandı. DLL sağlayıcıları
+64 yürütme ve 128 beklenen tanı, Chromium JS ve WASM piksel denetimi
+ve klavye 6/6 geçti. [Ölçüm ve sınırlar](../docs/analiz/R2_FULL_DURUM_20261219.md).

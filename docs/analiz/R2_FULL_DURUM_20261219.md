@@ -1,10 +1,10 @@
 # UXBasic Full Windows x64 doğrulama durumu
 
-[490 satırlık matris](R2_FULL_210.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
+[490 satırlık matris](R2_FULL_214.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
 
-## KAPSAM-210 ölçümü
+## KAPSAM-214 ölçümü
 
-[05a3978e](https://github.com/metedinler/UxBasic_Full/commit/05a3978e)
+[cfacc825](https://github.com/metedinler/UxBasic_Full/commit/cfacc825)
 derlemesinde altı motorun 1704 yürütme ve 3642 beklenen tanı kontrolü
 geçti. Aynı testlerde yazılan 48 dosyanın içeriği de doğrulandı.
 Win64 derleyici ve üretilen PE dosyaları Wine, web çıktıları Node,
@@ -13,17 +13,17 @@ uyumluluk sütununda izlenir.
 
 | Sınıf | Satır | Kapsadığı davranış |
 | --- | ---: | --- |
-| SAMPLE_PASS | 425 | Aynı örnek altı motorda çalıştı |
+| SAMPLE_PASS | 426 | Aynı örnek altı motorda çalıştı |
 | REMOVED_PASS | 15 | Kaldırılmış yazım altı motorda reddedildi |
 | TOOL_PASS | 3 | Dosya rolü ve yanlış giriş türü |
 | DLL_PASS | 15 | Dört Windows yolu çalıştı, iki web yolu sağlayıcı gereksinimini bildirdi |
 | x64 | 3 | İki x64 yolu çalıştı, diğer dört yol reddetti |
 | BROWSER_PASS | 2 | Aynı örnekte tarayıcı bağlantısı ve piksel ölçümü, dört yerel profilde ret |
-| UNMAPPED | 27 | Altı profil için eşleşmiş kanıt yok |
+| UNMAPPED | 26 | Altı profil için eşleşmiş kanıt yok |
 
-463 satırda sınama kanıtı var. Hedefe bağlı satırlar tüm profillerde
-çalışan bir komut gibi sayılamaz. 71 maddelik eski açık listede 44 satır
-rapora bağlandı. WEBGPU yalnız kütüphane düzeyinde ölçüldü ve 27 açık
+464 satırda sınama kanıtı var. Hedefe bağlı satırlar tüm profillerde
+çalışan bir komut gibi sayılamaz. 71 maddelik eski açık listede 45 satır
+rapora bağlandı. WEBGPU yalnız kütüphane düzeyinde ölçüldü ve 26 açık
 satırdan biri olarak kaldı.
 
 **Ek gruplar** ana koşudan ayrı raporlanır. Aynı kaynak birden fazla
@@ -38,19 +38,18 @@ test grubunda kullanılabildiğinden sonuçlar genel toplama eklenmedi.
 | Bildirimler ve olaylar | DECLARE 48, EVENT ve SLOT 216 |
 | Kütüphane ve dil | MIXIN 96, StringX 30, önceki KAPSAM-209 koşusunda Series 24 |
 | Canvas | JS ve WASM piksel ölçümü, 6 sağlayıcı reddi, 6 kullanıcı yordamı ve 24 geçersiz çağrı |
+| [DERIVE](R2_214_DERIVE.tsv) | TYPE EQ ve CLONE için 42 yürütme, 54 ret, 42 AST ve 35 MIR raporu |
 | EFFECTS | 72 yürütme, 132 beklenen ret, 72 AST ve 60 MIR raporu |
 
-Klavye koşusu ayrı çalıştı ve 6/6 temiz kapandı. İlk iki sağlayıcı
-denemesinde SWI-Prolog yolu belirtilmediği için 60/64 alındı. Aynı
-Win64 derleyicide UXB_SWIPL kurulu swipl.exe yolunu gösterdiğinde
-64/64 geçti. Bu ortam değişkeni Prolog testinin ön koşuludur.
+Klavye koşusu ayrı çalıştı ve 6/6 temiz kapandı. SWI-Prolog sağlayıcısı için
+UXB_SWIPL, kurulu swipl.exe yolunu gösterdi. Sağlayıcı testleri 64/64 geçti.
 Win64 derleyici SHA-256 özeti
-`caa26084f5496a780c3496571572659e1e27fa16ab373069a69ed2ea7c8b6784`.
+`2de43e1b91b0558572dc91dc07ef4dec3af530b73e409bc2be386d9fcd005ae6`.
 
 ```bash
 python tests/r2_numeric_surface/check_canvas.py COMPILER CANVAS
 python tests/r2_numeric_surface/check_canvas_integrity.py CANVAS
-python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_210.tsv
+python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_214.tsv
 ```
 
 RUN ve PROVIDERS aynı derlemenin [ana koşu](../../tests/r2_numeric_surface/README.md)
@@ -100,7 +99,12 @@ KAPSAM-209 Win64 derleyicisinin SHA-256 özeti
 `3a3b91f57a7c51b14e57cc547f08781c4f7686913cf191a1b9284031fd984621`.
 
 
-## Toplu koşudan sonraki hedefli ölçümler
+## KAPSAM-214 ile yinelenen hedefli ölçümler
+
+[Önceki matristen](R2_FULL_210.tsv) tek fark R2-128 DERIVE örnekleridir.
+CLASS, HASH, TOSTRING ve JSON üretimi açık kalıyor.
+KAPSAM-213 için NOT kaynak konumları ve sıfırla karşılaştırma işlemi
+24 kontrolde doğrulandı.
 
 * [KAPSAM-211](R2_211_US.tsv) kapsamında dinamik işaretli üslerin F64
   dönüşümü sınandı. Sayısal ve koleksiyon testleri 54 ve 90, kaydırmalar
@@ -108,4 +112,4 @@ KAPSAM-209 Win64 derleyicisinin SHA-256 özeti
   Ayrıca 270 AST ve 225 MIR karşılaştırması başarılı oldu.
 * [KAPSAM-212](R2_212_KARSILASTIRMA.tsv) işaretli tamsayı ve U64
   karşılaştırmasını düzeltti. 24 yürütme, 18 ret, 24 AST ve 20 MIR
-  imzası geçti. Bu iki derleme için 490 satırın tamamı yeniden ölçülmedi.
+  imzası geçti. KAPSAM-214 derlemesinde 42 kontrol tekrar geçti.
