@@ -318,6 +318,44 @@ End Sub
 ' generic path builder below.
 Declare Function SemRpChain(ByRef ps As ParseState, ByVal origin As Integer, ByVal baseNode As Integer, ByRef path As String) As Integer
 
+' Shared by the copy and the hidden parameter expansion. Bound the product
+' before allocating any paths, and visit the rightmost axis first.
+Private Function SemVcArrayIndices(ByRef ps As ParseState, ByVal f As Integer, ByRef context As String, indices() As String, ByRef errText As String) As Integer
+    Dim boundsNode As Integer = SemVcDimBounds(ps, f)
+    Dim axis As Integer = ps.ast.nodes(boundsNode).firstChild
+    Dim starts(0 To 1) As Integer, widths(0 To 1) As Integer
+    Dim rank As Integer = 0, cells As Integer = 1
+    Do While axis >= 0
+        If rank >= 2 OrElse ps.ast.nodes(axis).kindId <> UXB_AST_KIND_RANGE_EXPR Then Exit Do
+        Dim loNode As Integer = ps.ast.nodes(axis).left
+        Dim hiNode As Integer = ps.ast.nodes(axis).right
+        If loNode < 0 OrElse hiNode < 0 OrElse ps.ast.nodes(loNode).kindId <> UXB_AST_KIND_NUMBER OrElse ps.ast.nodes(hiNode).kindId <> UXB_AST_KIND_NUMBER Then Exit Do
+        Dim lo As Double = Val(ps.ast.nodes(loNode).value), hi As Double = Val(ps.ast.nodes(hiNode).value)
+        If lo < 0 OrElse hi > 2147483647 OrElse hi < lo OrElse Fix(lo) <> lo OrElse Fix(hi) <> hi OrElse hi-lo+1 > 1025 \ cells Then
+            errText = context & " araligi gecersiz veya fazla buyuk"
+            Return 0
+        End If
+        starts(rank) = CInt(lo)
+        widths(rank) = CInt(hi-lo+1)
+        cells *= widths(rank)
+        rank += 1
+        axis = ps.ast.nodes(axis).nextSibling
+    Loop
+    If rank = 0 OrElse axis >= 0 Then
+        errText = context & " bir veya iki sabit NUMBER araligi ister"
+        Return 0
+    End If
+    ReDim indices(0 To cells-1)
+    For i As Integer = 0 To cells-1
+        If rank = 1 Then
+            indices(i) = LTrim(Str(starts(0)+i))
+        Else
+            indices(i) = LTrim(Str(starts(0)+i \ widths(1))) & "," & LTrim(Str(starts(1)+(i Mod widths(1))))
+        End If
+    Next
+    Return 1
+End Function
+
 ' `dst = src` (kayit turu recType) alan alan: her olcekli alan icin bir ASSIGN; ic ice kayit alanlari ozyinelemeli.
 Private Function SemVcEmitFieldCopies(ByRef ps As ParseState, ByVal owner As Integer, ByVal dst As Integer, ByVal src As Integer, ByRef recType As String, ByVal depth As Integer, ByRef errText As String) As Integer
     If depth > 64 Then errText = "semantic: S-227b: kayit ic ice derinligi asildi: " & recType: Return 0
@@ -328,31 +366,13 @@ Private Function SemVcEmitFieldCopies(ByRef ps As ParseState, ByVal owner As Int
         If ps.ast.nodes(f).kindUpperId = UXB_AST_KIND_TYPE_FIELD Then
             Dim fieldName As String = Trim(ps.ast.nodes(f).value)
             If SemVcDimBounds(ps, f) >= 0 Then
-                ' Fixed scalar array fields must participate in record copies too.
-                ' Expand each element so RETURN r and hidden-result copies do not
-                ' silently drop the array payload.
-                Dim boundsNode As Integer = SemVcDimBounds(ps, f)
-                Dim rangeNode As Integer = ps.ast.nodes(boundsNode).firstChild
-                If rangeNode < 0 OrElse ps.ast.nodes(rangeNode).nextSibling <> -1 OrElse ps.ast.nodes(rangeNode).kindId <> UXB_AST_KIND_RANGE_EXPR Then
-                    errText = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ") yalnız tek sabit boyutta desteklenir"
-                    Return 0
-                End If
-                Dim loNode As Integer = ps.ast.nodes(rangeNode).left
-                Dim hiNode As Integer = ps.ast.nodes(rangeNode).right
-                If loNode < 0 Or hiNode < 0 OrElse ps.ast.nodes(loNode).kindId <> UXB_AST_KIND_NUMBER OrElse ps.ast.nodes(hiNode).kindId <> UXB_AST_KIND_NUMBER Then
-                    errText = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ") sabit NUMBER sinirlari ister"
-                    Return 0
-                End If
-                Dim lo As Integer = CInt(Val(ps.ast.nodes(loNode).value))
-                Dim hi As Integer = CInt(Val(ps.ast.nodes(hiNode).value))
-                If hi < lo Or hi - lo > 1024 Then
-                    errText = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ") araligi gecersiz veya fazla buyuk"
-                    Return 0
-                End If
+                Dim indices(Any) As String
+                Dim context As String = "semantic: S-227b: dizi alanli kayit (" & recType & "." & fieldName & ")"
+                If SemVcArrayIndices(ps, f, context, indices(), errText) = 0 Then Return 0
                 Dim arrayType As String = SemVcTypeRefOf(ps, f)
-                For ai As Integer = lo To hi
-                    Dim dElem As Integer = SemRpChain(ps, owner, SemMidCloneExpr(ps, dst), fieldName & "(" & LTrim(Str(ai)) & ")")
-                    Dim sElem As Integer = SemRpChain(ps, owner, SemMidCloneExpr(ps, src), fieldName & "(" & LTrim(Str(ai)) & ")")
+                For ai As Integer = 0 To UBound(indices)
+                    Dim dElem As Integer = SemRpChain(ps, owner, SemMidCloneExpr(ps, dst), fieldName & "(" & indices(ai) & ")")
+                    Dim sElem As Integer = SemRpChain(ps, owner, SemMidCloneExpr(ps, src), fieldName & "(" & indices(ai) & ")")
                     If SemVcFindRecord(ps, arrayType) >= 0 Then
                         If SemVcEmitFieldCopies(ps, owner, dElem, sElem, arrayType, depth + 1, errText) = 0 Then Return 0
                         SemRpDetach ps, dElem
@@ -444,29 +464,12 @@ Private Function SemRpLeaves(ByRef ps As ParseState, ByRef recType As String, By
             Dim fieldName As String = UCase(Trim(ps.ast.nodes(f).value))
             Dim path As String = IIf(prefix = "", fieldName, prefix & "." & fieldName)
             If SemVcDimBounds(ps, f) >= 0 Then
-                ' First supported aggregate-array slice: one fixed numeric range.
-                ' Dynamic, multidimensional, and non-literal bounds remain fail-closed.
-                Dim boundsNode As Integer = SemVcDimBounds(ps, f)
-                Dim rangeNode As Integer = ps.ast.nodes(boundsNode).firstChild
-                If rangeNode < 0 OrElse ps.ast.nodes(rangeNode).nextSibling <> -1 OrElse ps.ast.nodes(rangeNode).kindId <> UXB_AST_KIND_RANGE_EXPR Then
-                    errText = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ") yalnız tek sabit boyutta desteklenir"
-                    Return 0
-                End If
-                Dim loNode As Integer = ps.ast.nodes(rangeNode).left
-                Dim hiNode As Integer = ps.ast.nodes(rangeNode).right
-                If loNode < 0 Or hiNode < 0 OrElse ps.ast.nodes(loNode).kindId <> UXB_AST_KIND_NUMBER OrElse ps.ast.nodes(hiNode).kindId <> UXB_AST_KIND_NUMBER Then
-                    errText = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ") sabit NUMBER sinirlari ister"
-                    Return 0
-                End If
-                Dim lo As Integer = CInt(Val(ps.ast.nodes(loNode).value))
-                Dim hi As Integer = CInt(Val(ps.ast.nodes(hiNode).value))
-                If hi < lo Or hi - lo > 1024 Then
-                    errText = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ") araligi gecersiz veya fazla buyuk"
-                    Return 0
-                End If
+                Dim indices(Any) As String
+                Dim context As String = "semantic: S-229: dizi alanli kayit (" & recType & "." & fieldName & ")"
+                If SemVcArrayIndices(ps, f, context, indices(), errText) = 0 Then Return 0
                 Dim arrayType As String = SemVcTypeRefOf(ps, f)
-                For ai As Integer = lo To hi
-                    Dim elemPath As String = path & "(" & LTrim(Str(ai)) & ")"
+                For ai As Integer = 0 To UBound(indices)
+                    Dim elemPath As String = path & "(" & indices(ai) & ")"
                     If SemVcFindRecord(ps, arrayType) >= 0 Then
                         If SemRpLeaves(ps, arrayType, elemPath, paths(), types(), count, depth + 1, errText) = 0 Then Return 0
                     Else
@@ -526,6 +529,11 @@ Private Function SemRpChain(ByRef ps As ParseState, ByVal origin As Integer, ByV
             callText &= fieldPart
             Dim ae As Integer = SemStaticNode(ps, origin, "CALL_EXPR", callText, ".")
             ASTSetLeft ps.ast, ae, cur
+            Dim sep As Integer = InStr(indexText, ",")
+            If sep Then
+                ASTAddChild ps.ast, ae, SemStaticNode(ps, ae, "NUMBER", Left(indexText, sep-1))
+                indexText = Mid(indexText, sep+1)
+            End If
             ASTAddChild ps.ast, ae, SemStaticNode(ps, ae, "NUMBER", indexText)
             cur = ae
         Else

@@ -15433,3 +15433,18 @@ Ana koşuda 1704 yürütme, 3642 ret ve 48 dosya karşılaştırması geçti.
 [Derleme bilgileri](../docs/analiz/R2_FULL_DURUM_20261219.md) iki farklı
 derleyiciye ait sonuçları ayırıyor. Matris DIM kayıt düzeltmesinden önceki
 derlemeye aittir.
+
+### KAPSAM-219 — Dizi alanlı TYPE dönüşü
+
+S-227 ve S-229 için dönüş parametreleri ile doğrudan kopyalar aynı
+indis sırasını kullanıyor. Erken tür çözümündeki geçici OBJECT sonucu
+alanın gerçek türünü örtmüyor. AST yorumlayıcısı çok boyutlu sabit
+indisleri, AST-x64 dönüşte doğru adrese geri yazmayı, MIR sıfırdan
+başlamayan iki boyutlu dizileri uyguluyor. WASM ilk yazma öncesinde de
+indis denetimini yapıyor. Geçerli boş sayısal alan sıfır veriyor.
+
+[Sonuçlar](../docs/analiz/R2_219_KAYIT.tsv) 90/90 yürütme, 24/24
+derleme reddi ve 6/6 çalışma zamanı reddi. Önceki 16 hata aynı çıktı
+beklentileriyle geçti. Test derlemesinde ilk DECORATOR çalışması da
+bulunuyor. [Kapsam](../tests/r2_record_return/README.md) sabit indisler
+ile sınırlı. İç içe dinamik indisler ve genel sahiplik açık.

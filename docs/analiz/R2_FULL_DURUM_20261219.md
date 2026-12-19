@@ -127,3 +127,8 @@ halen eşleşmedi. İki örnek [214 ölçümüne](R2_FULL_214.tsv) göre yeni e�
 90 yürütme ve 192 ret ile geçti. Düz TYPE için TOSTRING eklendi.
 DERIVE zaten örnekle eşleştiğinden bu ilerleme 490 satırın sayısını
 değiştirmedi. Ayrı S-227 koşusunda dizi alanı sorunları görüldü.
+
+### KAPSAM-219
+
+[Dizi alanlı kayıtlar](R2_219_KAYIT.tsv) için 120 kontrol geçti.
+KAPSAM-218 sonunda kalan 16 yürütme hatası giderildi.

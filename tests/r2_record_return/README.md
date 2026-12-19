@@ -17,3 +17,14 @@ ve farklı TYPE adına atama ayrı tanılarla reddedilmelidir.
 Dosya adı `negative_nested_array_field` olarak kalan eski örnek,
 önceki PowerShell testindeki gibi sıfırla başlatılmış alanın okunmasını
 sınar. Başarılı programlar arasındadır.
+
+Kopyalama ve dönüş parametrelerinde bir ya da iki sabit, negatif olmayan
+aralık açılır. Önceki tek boyut üst sınırı olan 1025 eleman, iki boyutta
+eleman sayılarının çarpımına uygulanır. Son indis en hızlı değişir.
+
+* `nested_offset` sıfırdan başlamayan aralıkları, kaydın ilk alanından
+  sonra gelen diziyi ve her elemandaki iki bağımsız alanı doğrular.
+* `negative_product` 33 × 33 eleman için açılımı reddeder.
+* `negative_member` içteki I32 alana STRING atanmasını reddeder.
+* `blank_bounds` hiçbir eleman yazılmadan önce alt sınırın dışına
+  erişimi dener. Altı motor da çalışma zamanında hata vermelidir.
