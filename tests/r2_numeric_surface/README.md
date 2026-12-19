@@ -14,6 +14,7 @@ python tests/r2_file_types/check_artifacts.py bin/uxb.exe build/r2-run/exports
 python tests/r2_numeric_surface/check_declare.py bin/uxb.exe build/r2-run/declare
 python tests/r2_numeric_surface/check_events.py bin/uxb.exe build/r2-run/events
 python tests/r2_numeric_surface/check_shell.py bin/uxb.exe build/r2-run/shell
+python tests/r2_numeric_surface/check_code_addresses.py bin/uxb.exe build/r2-run/addresses
 python tests/r2_numeric_surface/coverage.py build/r2-run
 python tests/r2_numeric_surface/check_coverage.py build/r2-run
 ```
@@ -548,3 +549,11 @@ sarmalayıcı kullanılıyorsa UXB_COMPILER_EXE gerçek uxb.exe yoludur.
 typed_native örneği kendi I32 değişkenini NATIVE ve VARPTR ile okur,
 yazar ve yeni değeri denetler. Web hedeflerinde bu erişim derleyicinin
 çözebildiği değişkenle sınırlıdır.
+
+### CODEPTR ve LPTR
+
+Bu iki satırda SAMPLE_PASS gerçek Windows x64 kodu üzerinden doğrulanan
+adres kimliği veya etiket adresi anlamına gelir. NATIVE_REQUIRED, gerçek
+kod adresi sağlayamayan hedefin bunu bildirdiğini ve hatalı argümanı
+ayrıca reddettiğini gösterir. Yorumlayıcıda x64 gereksinimi, web hedefinde
+üretim sırasında ilgili yüzeyin adı ve hedefe özgü tanı aranır.

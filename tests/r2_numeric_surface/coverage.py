@@ -101,6 +101,11 @@ def read_checks(directory):
         from check_shell import checks as shell_checks
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
         data["checks"].extend(shell_checks(shell.resolve(), main))
+    addresses = directory / "addresses"
+    if addresses.exists():
+        from check_code_addresses import checks as address_checks
+        main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf8"))
+        data["checks"].extend(address_checks(addresses.resolve(), main))
     roles = directory / "tool_roles"
     if roles.exists():
         main = json.loads((directory / "six_engines/results.json").read_text(encoding="utf-8"))
@@ -158,6 +163,10 @@ def write_coverage(directory):
     probes.update(dict.fromkeys(flow, "flow"))
     probes.update(dict.fromkeys(TYPES, "types"))
     probes.update({name: keys[0] for name, keys in SYNTAX.items()})
+    from check_code_addresses import PROGRAMS as address_programs, NATIVE
+    for name, program in address_programs.items():
+        if any(f"{program}/{engine}" in checks or f"{program}_bad/{engine}" in checks for engine in ENGINES):
+            probes[name] = program
     for role in ROLES:
         key = "tool_" + role[1:]
         if any(f"{key}/{engine}" in checks for engine in ENGINES):
@@ -176,7 +185,11 @@ def write_coverage(directory):
             statuses = []
             for engine in ENGINES:
                 status = "UNMAPPED"
-                if name in ROLES and stem:
+                if name in address_programs and stem:
+                    pair = [checks.get(f"{stem}{suffix}/{engine}") for suffix in ("", "_bad")]
+                    passed = "SAMPLE_PASS" if engine in NATIVE else "NATIVE_REQUIRED"
+                    status = "FAIL" if False in pair else passed if all(pair) else "INCOMPLETE"
+                elif name in ROLES and stem:
                     result = checks.get(f"{stem}/{engine}")
                     status = "INCOMPLETE" if result is None else ("TOOL_PASS" if result else "FAIL")
                 elif name in retired:

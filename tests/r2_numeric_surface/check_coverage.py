@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
+from check_code_addresses import PROGRAMS as ADDRESS_PROGRAMS, NATIVE
 from coverage import ROLES, ENGINES, export_checks, read_checks, write_coverage
 
 
@@ -68,6 +69,9 @@ def check(run):
     events = run / "events/six_engines/results.json"
     if events.exists():
         positives.extend(json.loads(events.read_text(encoding="utf-8"))["cases"])
+    addresses = run / "addresses/six_engines/results.json"
+    if addresses.exists():
+        positives.extend(json.loads(addresses.read_text(encoding="utf-8"))["cases"])
     shell = run / "shell/six_engines/results.json"
     if shell.exists():
         positives.extend(json.loads(shell.read_text(encoding="utf-8"))["cases"])
@@ -86,7 +90,8 @@ def check(run):
             status = "SAMPLE_PASS" if row["Test"] in programs else "REMOVED_PASS"
             if row["Öğe"] in ROLES:
                 status = "TOOL_PASS"
-            if any(row[engine] != status for engine in engines):
+            if any(row[engine] != ("NATIVE_REQUIRED" if row["Öğe"] in ADDRESS_PROGRAMS
+                                    and engine not in NATIVE else status) for engine in engines):
                 raise ValueError(f"Incomplete baseline for {row['Öğe']}")
         for engine in engines:
             for positive in (True, False):

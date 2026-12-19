@@ -14913,3 +14913,16 @@ ortak araç kanıtı ve her rotadaki ayrı reddi bildirir.
 
 Tarihsel 71 satırın 11'i örnek, 3'ü araç rolü ile eşleşti. 57 eşleşmemiş
 satır kaldı. Bunlar toplam 490 satırın yeniden çalıştırıldığı anlamına gelmez.
+
+#### KAPSAM-191 — CODEPTR ve LPTR için hedef yeteneği
+
+Önceki aday JS çalışırken genel bir işaretçi hatası, WASM üretiminde
+bağlanmamış çağrı hatası veriyordu. Artık gerçek MIR kod ve etiket adresi
+işlemleri web çıktısı yayımlanmadan tanınıyor. İki web hedefi de
+NATIVE_ONLY_UNSUPPORTED tanısında işlem adını veriyor. Veri adresi
+işlemleri ayrı tutuldu. NATIVE ve TYPE_ERROR 30/30 yeniden geçti.
+
+tests/r2_numeric_surface/check_code_addresses.py ile 24/24 doğrulandı.
+İki x64 üreticisinde aynı ve farklı yordamların adres kimliği ile etiket
+adresi 4/4, iki yorumlayıcı ve iki web hedefindeki yetenek tanısı 8/8,
+geçersiz argüman 12/12. NATIVE_REQUIRED çalıştırma başarısı sayılmıyor.
