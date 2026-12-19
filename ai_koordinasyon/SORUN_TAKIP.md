@@ -14864,3 +14864,37 @@ Bu örnekler içe aktarılan işlevi çağırmıyor. R2 .ASM ve .NASM açık.
   çalıştırıldı. R2-118 mevcut satırına ek test geldi, toplam değişmedi.
 - declare-4bb50685.zip SHA256 5aa8a45bef9ca0819475c099e1274a61ebe93693f0e01344ed45870cf89cc4a9.
   Küçük rapor paketi declare-reports.zip SHA256 81b819c4d873c80bc514207fc07ee9a730f2e0ddf33188ef5bd12dc86133dcdb.
+
+### R2-159 / F-024 • EXECS eşzamanlı metin sonucu giderildi
+
+- 4bb50685 ile doğrudan EXECS 0/6, SHELL OUTVAR kullanan aynı işlev
+  6/6 geçti. EXECS için yerleşik imza ve indirgeme yoktu. 74bbbb22
+  adayında erken tür çıkarımı cmdText ve görev parametresini bulamadı.
+  Aynı adlı diziye STRING sonucu verildi. İlk sınıf örneğinde hatalı
+  PUBLIC FUNCTION yazımı da ayrıştırıcı tarafından reddedildi.
+- Komut ifadesi bir kez değerlendirilerek ortak SHELL yordamına gider.
+  AST üzerindeki sayısal servis kimliğiyle komut türü simge bağlama
+  sonrasında denetlenir. Dizi ve yerel çağrılar yerleşik işlev çözümünden
+  ayrıldı. Açık BUILTIN seçimi, OF SHADOW, ad alanı, sınıf metodu ve
+  ANDALSO kısa devresi doğrulandı. Sınıf denemesinde PUBLIC ve METHOD
+  için kılavuzdaki ayrı satırlar kullanıldı.
+- Win64 0.2.7 SHA256 a49d9c78052a59e50bb5daec3e898411b46c8c38c8395cccc3c0d56c682a5a1c.
+  check_shell.py 48/48 gerçek çalıştırma ve 72/72 olumsuz tanı.
+  Sağlayıcısız JS/WASM ile dört yetki reddi, altı yerel çalışma geçti.
+  check_shell_coverage.py dokuz satırda 240 kanıt değişikliğini yakaladı.
+  Gözetici 11 süreç topladı, zombi tabanı 536 kaldı.
+- Yalnız R2-159 eklendi. Karma sürümlü tabloda 413 örnek, 15 doğrulanmış
+  ret, 62 eşleşmemiş madde var. Bu sürümde genel koşu yapılmadı.
+  execs-a49d9c78.zip SHA256 62c4993e334d7e4f46d7df1b908d889a25fbb944801a6becc53e15345089cd37.
+  Ara ikililerin yalnız özetleri manifest.json içinde tutuldu.
+
+### S-146 • Web görevlerinde STRING ve EXECS açık
+
+tests/r2_numeric_surface/shell_tasks altındaki üç program Windows
+yollarında 12/12 geçti. JS ve WASM 0/6. thread_identity ve thread_capture
+için UXB_TASK_SIGNATURE_UNSUPPORTED alındı. JS ve WASM üreticilerinde
+dönüş imzası yalnız I32, I64 veya boş olabiliyor. thread_numeric
+için iki motorda UXB_TASK_LANE_UNSUPPORTED alındı. isolated_task.fbs
+içindeki UXBTaskIsolated yalnız sayısal yerel değişken ve sınırlı işlem
+kümesini kabul ediyor. İşçiler arası metin taşıma ve izinli sağlayıcı
+çağrısı doğrulanmadan bu örnekler kapanmayacak.

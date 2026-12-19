@@ -488,7 +488,7 @@ süreçlerine `runtime/js/node/uxb_shell.cjs` sağlayıcısını yükleyerek iş
 sistemi komutlarına izin verir. JS ve WASM varsayılan olarak bu yetkiye
 sahip değildir. Sağlayıcı eşzamanlı çalışır, NOWAIT isteğini reddeder.
 Her çalıştırmada boş bir sonuç dizini kullanın. Altı motorun her birinde
-iki programın çıktısı ve sekiz ayrı derleyici tanısı denetlenir. TIMEOUT
+SHELL ve EXECS çıktıları ile hatalı çağrıların tanıları denetlenir. TIMEOUT
 örneği süre içinde tamamlanmayı kapsar. Süre aşımında süreç ağacının
 sonlandırılması bu örneğin kapsamı dışındadır.
 
@@ -498,3 +498,37 @@ sonlandırılması bu örneğin kapsamı dışındadır.
 sınar. `Calibrate` ve `PrintAlias` adlarının içindeki harfler bağlantı
 niteliği sayılmaz. Ayrıca JS ve WASM için gerçek LIB, ALIAS ve birlikte
 kullanıldıkları bildirimlerde DECLARE_EXTERNAL tanısı aranır.
+
+
+### EXECS
+
+`EXECS(komut)` tek bir metin alır ve komutun standart çıktısını STRING
+olarak döndürür. Standart hata akışı bu metne eklenmez. Çıkış kodu ve
+zaman sınırı için SHELL seçeneklerini kullanın. Komut işletim sisteminin
+kabuğuna iletildiği için güvenilmeyen girdileri komut olarak vermeyin.
+
+`check_shell.py` JS ve WASM çıktılarını sağlayıcı kaldırıldıktan sonra
+yeniden çalıştırır. Her ikisinde de UXB_SHELL_HOST_REQUIRED beklenir.
+Yeni raporlar Node sağlayıcısının SHA256 özetini de içerir.
+
+Bağımsız koşunun ardından aynı derleyici kurulu iken
+`python tests/r2_numeric_surface/check_shell_coverage.py build/r2-run/shell`
+komutu yalnızca ölçülen satırları `shell_delta.tsv` içine yazar. Her
+kanıt sırayla eksik ve başarısız kabul edilerek etkilenen satırlar
+kontrol edilir. Genel kapsam tablosu bu komutla değiştirilmez.
+
+`shell_tasks` açık S-146 sınırlarını ayrıca üretir. Güvenilen testlerle
+Node sağlayıcısı etkin durumdayken aşağıdaki komut kullanılabilir.
+
+```bash
+D=/workspace/scratch/uxbasic
+NODE_OPTIONS="--require=$PWD/runtime/js/node/uxb_shell.cjs" UXB_TASK_WORKERS=2 \
+  bash tools/cloud_win64.sh test python3 -B tests/support/run_six_engine_parity.py \
+  --compiler "$D/compiler" --suite tests/r2_numeric_surface/shell_tasks \
+  --out "$D/shell-tasks" --exact-lines --timeout 15
+```
+
+`thread_identity` komut çalıştırmadan STRING görev imzasını sınar.
+`thread_capture` aynı imzayla EXECS çağırır. `thread_numeric` tamsayı
+imzası kullanıp metin sonucunu görev içinde denetler. Bu üç örneğin
+web hedeflerindeki hataları başarı olarak kabul edilmez.
