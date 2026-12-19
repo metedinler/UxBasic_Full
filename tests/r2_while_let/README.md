@@ -26,7 +26,7 @@ kullanıcının tanımladığı Some işlevini korur.
 D30-20 için ilk kapsam I32 değerli OPTION ile sınırlıdır. Değer
 varsa alt sözcük 1, üst sözcük işaretli I32 değeridir. NONE için
 her iki sözcük sıfırdır. Yük taşımayan varsayılan OPTION davranışı
-korunur. Başka yük türleri, Ok ve Err, ELSE LET ve MATCH ile kurucu
+korunur. Başka yük türleri, Ok ve Err, ELSE LET ve RESULT ile kurucu
 eşleştirme ayrıca ele alınmalıdır.
 
 ```sh

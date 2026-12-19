@@ -15502,3 +15502,19 @@ rolü, 3 x64, 15 DLL ve 2 tarayıcı satırında doğrulama var. Eski
 yürütme ve 3642 beklenen ret geçti. Aynı derlemenin ek koşularında
 klavye 6/6, DLL 64 yürütme ve 128 beklenen ret, Canvas iki tarayıcı
 hedefiyle geçti. Bu tablo sonraki derlemelerin sonuçlarını içermez.
+
+### KAPSAM-223 — MATCH Some ve NONE
+
+D30-20 için [MATCH örnekleri](../tests/r2_match_option/README.md)
+OPTION OF I32 kaynağını bir kez okuyor. Bağlanan ad kendi kolunda ve
+WHEN koşulunda geçerli. Koşullu kollar tek başına tüm değerleri
+kapsamıyor. Eksik kol ve tür hataları derlemede reddediliyor.
+
+İlk koşuda MIR yorumlayıcısı Some(-17) için ikinci koşulu atladı.
+Eşleşme başarısız olduğunda kullanılan sayısal sıfır, mantıksal
+koşulun türünü OBJECT yapıyordu. FALSE ile iki dal da BOOLEAN oldu.
+[Son ölçüm](../docs/analiz/R2_223_MATCH.tsv) 54 yürütme ve 72 beklenen
+ret ile geçti. Eski MATCH ve OPTION örnekleri 24/24 geçti. İç içe
+WHILE LET ve koşullu MATCH için doğrudan AST denetimi de düzeltildi.
+19/19 ayrı AST dışa aktarımı geçti. Derlemede sonlu I32 akışları da
+var. RESULT, ifade biçimi ve erişilemeyen kol uyarısı açık.

@@ -166,3 +166,10 @@ kütüphanesindeki iki işlev altı motorda aynı grafemleri taşıdı.
 Sınamalar birleştirici işaret, bayrak, emoji, Hangul, Hint yazısı,
 CRLF, geçersiz dolgu ve I64 uzaklık sınırlarını içeriyor.
 Kütüphane ölçümü 490 satıra ek bir komut olarak sayılmadı.
+
+### KAPSAM-223
+
+[MATCH ve OPTION](R2_223_MATCH.tsv) için 126 kontrol geçti.
+MATCH önceden açık değer aralığıyla eşleştiği için yeni satır
+eklenmedi. Ayrı AST komutu için 10 WHILE LET ve OPTION, 9 MATCH
+örneği doğrulandı.

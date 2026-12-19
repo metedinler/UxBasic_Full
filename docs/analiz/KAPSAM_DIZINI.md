@@ -1,6 +1,6 @@
 # UXBasic kapsam dizini
 
-[Sorun takip dosyasında](../../ai_koordinasyon/SORUN_TAKIP.md) 222 farklı kapsam numarası geçiyor. Aynı numaradaki birden fazla başlık dosya sırasındadır. Başlık yoksa ilk kaydın başlangıcı gösterilir. Satır bağlantıları geçmiş kayıtlara gider. Bir başlıktaki durum, son sürümün doğrulama sonucu olarak yorumlanmamalıdır.
+[Sorun takip dosyasında](../../ai_koordinasyon/SORUN_TAKIP.md) 223 farklı kapsam numarası geçiyor. Aynı numaradaki birden fazla başlık dosya sırasındadır. Başlık yoksa ilk kaydın başlangıcı gösterilir. Satır bağlantıları geçmiş kayıtlara gider. Bir başlıktaki durum, son sürümün doğrulama sonucu olarak yorumlanmamalıdır.
 
 Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalıştırın.
 
@@ -228,3 +228,4 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-220 | CLASS DECORATOR | [15452](../../ai_koordinasyon/SORUN_TAKIP.md#L15452) |
 | KAPSAM-221 | WHILE LET ve OPTION OF I32 | [15466](../../ai_koordinasyon/SORUN_TAKIP.md#L15466) |
 | KAPSAM-222 | Metin parametreleri ve grafem kaydırma<br>toplu doğrulaması | [15477](../../ai_koordinasyon/SORUN_TAKIP.md#L15477) · [15481](../../ai_koordinasyon/SORUN_TAKIP.md#L15481) · [15495](../../ai_koordinasyon/SORUN_TAKIP.md#L15495) |
+| KAPSAM-223 | MATCH Some ve NONE | [15506](../../ai_koordinasyon/SORUN_TAKIP.md#L15506) |

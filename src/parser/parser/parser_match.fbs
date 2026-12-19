@@ -7,6 +7,24 @@ Private Function MatchBinaryNode(ByRef ps As ParseState, ByRef tk As Token, ByVa
     Return node
 End Function
 
+#include once "parser_option_pattern.fbs"
+
+' Reserve Some(name) as a pattern only if it is not a named routine or array.
+Private Function MatchIsSomePattern(ByRef ps As ParseState) As Integer
+    If UCase(CurToken(ps).lexeme) <> "SOME" OrElse TokenListAt(ps.lx.tokens, ps.cursorIndex + 1).lexeme <> "(" Then Return 0
+    For i As Integer = 0 To ps.ast.count-1
+        If UCase(ps.ast.nodes(i).value) <> "SOME" Then Continue For
+        Select Case ps.ast.nodes(i).kindId
+        Case UXB_AST_KIND_DIM_DECL, UXB_AST_KIND_PARAM_DECL, UXB_AST_KIND_FUNCTION_STMT, UXB_AST_KIND_DECLARE_FUNCTION_STMT
+            Return 0
+        End Select
+    Next
+    For i As Integer = ps.cursorIndex + 1 To ps.lx.tokens.count-2
+        If UCase(ps.lx.tokens.items(i).lexeme) = "FUNCTION" AndAlso UCase(ps.lx.tokens.items(i+1).lexeme) = "SOME" Then Return 0
+    Next
+    Return 1
+End Function
+
 Private Function ParseMatchStatement(ByRef ps As ParseState, ByRef tk As Token) As Integer
     Dim src As Integer = ParseExpression(ps)
     If src < 0 Then ps.lastError = "MATCH requires an expression": Return -1
@@ -32,16 +50,30 @@ Private Function ParseMatchStatement(ByRef ps As ParseState, ByRef tk As Token) 
     ASTAddChild ps.ast, wrapper, decl
     Dim matchChain As Integer = -1
     Dim fallback As Integer = 0
+    Dim sawScalar As Integer = 0, sawSome As Integer = 0, sawNone As Integer = 0
+    Dim coversSome As Integer = 0, coversNone As Integer = 0
+    Dim payload As String = PatternLocal(ps, "MATCH", src)
     SkipSeparators ps
     Do While CurToken(ps).tokKind <> TOK_EOF
         If IsKw(ps, "END") AndAlso UCase(TokenListAt(ps.lx.tokens, ps.cursorIndex + 1).lexeme) = "MATCH" Then
-            If fallback = 0 Then ps.lastError = "MATCH requires ELSE for an open domain": Return -1
+            If sawSome Then
+                If sawScalar Then ps.lastError = "UXB_MATCH_OPTION: expected Some or NONE": Return -1
+                If fallback = 0 AndAlso (coversSome = 0 OrElse coversNone = 0) Then ps.lastError = "UXB_MATCH_INCOMPLETE: cover Some and NONE": Return -1
+            ElseIf fallback = 0 Then
+                If sawNone AndAlso sawScalar = 0 Then ps.lastError = "UXB_MATCH_INCOMPLETE: cover Some and NONE": Return -1
+                ps.lastError = "MATCH requires ELSE for an open domain": Return -1
+            ElseIf sawNone AndAlso sawScalar = 0 Then
+                ps.ast.nodes(init).role = "MATCH_NONE_SOURCE"
+            End If
+            ASTAddChild ps.ast, wrapper, matchChain
             AdvanceTok ps
             AdvanceTok ps
             Return wrapper
         End If
         If fallback Then ps.lastError = "MATCH ELSE must be last": Return -1
         Dim branch As Integer
+        Dim binding As Token
+        Dim armStart As Integer = -1
         Dim branchToken As Token = CurToken(ps)
         Dim isCase As Integer = MatchKeyword(ps, "CASE")
         If MatchKeyword(ps, "ELSE") Then
@@ -52,19 +84,48 @@ Private Function ParseMatchStatement(ByRef ps As ParseState, ByRef tk As Token) 
             MatchKeyword ps, "THEN"
         Else
             If isCase = 0 Then ps.lastError = "MATCH requires CASE or ELSE": Return -1
-            Dim pattern As Integer = ParseExpression(ps)
-            If pattern < 0 Then ps.lastError = "MATCH CASE requires a pattern": Return -1
-            Dim probe As Integer = MakeNodeFromToken(ps, "IDENT", storage, "", branchToken)
             Dim predicate As Integer
-            If MatchKeyword(ps, "TO") Then
-                Dim upper As Integer = ParseExpression(ps)
-                If upper < 0 Then ps.lastError = "MATCH range requires an upper bound": Return -1
-                Dim probe2 As Integer = MakeNodeFromToken(ps, "IDENT", storage, "", branchToken)
-                Dim ge As Integer = MatchBinaryNode(ps, branchToken, ">=", probe, pattern)
-                Dim le As Integer = MatchBinaryNode(ps, branchToken, "<=", probe2, upper)
-                predicate = MatchBinaryNode(ps, branchToken, "AND", ge, le)
+            Dim isSome As Integer = MatchIsSomePattern(ps)
+            Dim isNone As Integer = 0
+            If isSome Then
+                AdvanceTok ps
+                AdvanceTok ps
+                binding = CurToken(ps)
+                If binding.tokKind <> TOK_IDENT OrElse ParserTokenIsReservedName(binding) Then ps.lastError = "UXB_MATCH_BINDING: expected identifier": Return -1
+                AdvanceTok ps
+                If MatchOp(ps, ")") = 0 Then ps.lastError = "UXB_MATCH_BINDING: expected one name": Return -1
+                If sawSome = 0 Then
+                    ps.ast.nodes(slot).role = "MATCH_OPTION_INPUT"
+                    ps.ast.nodes(typ).value = "OPTION"
+                    ASTAddRoleChild ps.ast, typ, MakeNodeFromToken(ps, "TYPE_REF", "I32", "", tk), "OPTION_VALUE_TYPE"
+                    ps.ast.nodes(init).role = "MATCH_OPTION_SOURCE"
+                    ' A guard can use the binding, but a miss must never read an inactive payload.
+                    Dim hasValue As Integer = MatchBinaryNode(ps, tk, "<>", MakeNodeFromToken(ps, "IDENT", storage, "", tk), MakeNodeFromToken(ps, "IDENT", "none", "", tk))
+                    Dim selected As Integer = MakeNodeFromToken(ps, "TERNARY_EXPR", "", "?:", tk)
+                    ASTSetLeft ps.ast, selected, hasValue
+                    ASTSetRight ps.ast, selected, MakeSyntheticNumber(ps, "0")
+                    ASTAddChild ps.ast, selected, OptionPayloadI32(ps, tk, storage)
+                    PatternDecl ps, binding, wrapper, payload, "I32", selected, "MATCH_OPTION_PAYLOAD"
+                    sawSome = 1
+                End If
+                predicate = MatchBinaryNode(ps, branchToken, "<>", MakeNodeFromToken(ps, "IDENT", storage, "", branchToken), MakeNodeFromToken(ps, "IDENT", "none", "", branchToken))
+                armStart = ps.ast.count
             Else
-                predicate = MatchBinaryNode(ps, branchToken, "=", probe, pattern)
+                Dim pattern As Integer = ParseExpression(ps)
+                If pattern < 0 Then ps.lastError = "MATCH CASE requires a pattern": Return -1
+                Dim probe As Integer = MakeNodeFromToken(ps, "IDENT", storage, "", branchToken)
+                If MatchKeyword(ps, "TO") Then
+                    Dim upper As Integer = ParseExpression(ps)
+                    If upper < 0 Then ps.lastError = "MATCH range requires an upper bound": Return -1
+                    Dim probe2 As Integer = MakeNodeFromToken(ps, "IDENT", storage, "", branchToken)
+                    Dim ge As Integer = MatchBinaryNode(ps, branchToken, ">=", probe, pattern)
+                    Dim le As Integer = MatchBinaryNode(ps, branchToken, "<=", probe2, upper)
+                    predicate = MatchBinaryNode(ps, branchToken, "AND", ge, le)
+                Else
+                    predicate = MatchBinaryNode(ps, branchToken, "=", probe, pattern)
+                End If
+                isNone = ps.ast.nodes(pattern).kindId = UXB_AST_KIND_IDENTIFIER AndAlso UCase(ps.ast.nodes(pattern).value) = "NONE" AndAlso ps.ast.nodes(predicate).op = "="
+                If isNone Then sawNone = 1 Else sawScalar = 1
             End If
             If UCase(CurToken(ps).lexeme) = "WHEN" Then
                 AdvanceTok ps
@@ -72,16 +133,18 @@ Private Function ParseMatchStatement(ByRef ps As ParseState, ByRef tk As Token) 
                 If guardExpr < 0 Then ps.lastError = "MATCH WHEN requires a condition": Return -1
                 Dim guarded As Integer = MakeNodeFromToken(ps, "TERNARY_EXPR", "", "?:", branchToken)
                 ps.ast.nodes(guarded).role = "MATCH_GUARD"
-                Dim noMatch As Integer = MakeSyntheticNumber(ps, "0")
+                Dim noMatch As Integer = MakeNodeFromToken(ps, "BOOLEAN", "FALSE", "", branchToken)
                 ASTSetLeft ps.ast, guarded, predicate
                 ASTSetRight ps.ast, guarded, noMatch
                 ASTAddChild ps.ast, guarded, guardExpr
                 predicate = guarded
+            Else
+                If isSome Then coversSome = 1
+                If isNone Then coversNone = 1
             End If
             If MatchKeyword(ps, "THEN") = 0 Then ps.lastError = "MATCH CASE requires THEN": Return -1
             If matchChain < 0 Then
                 matchChain = MakeNodeFromToken(ps, "IF_STMT", "", "", branchToken)
-                ASTAddChild ps.ast, wrapper, matchChain
                 branch = matchChain
             Else
                 branch = MakeNodeFromToken(ps, "ELSEIF_PART", "", "", branchToken)
@@ -97,6 +160,9 @@ Private Function ParseMatchStatement(ByRef ps As ParseState, ByRef tk As Token) 
             ASTAddChild ps.ast, branch, stmt
             SkipSeparators ps
         Loop
+        If armStart >= 0 Then
+            If PatternBindBody(ps, armStart, binding, payload, "UXB_MATCH_BINDING") = 0 Then Return -1
+        End If
     Loop
     ps.lastError = "missing END MATCH"
     Return -1
