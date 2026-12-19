@@ -570,3 +570,8 @@ Sonuç dizinindeki delta.tsv yalnız denetlenen satırları içerir.
 INLINE için iki x64 çıktısında çağrı, yordam gövdesi ve programın çıktısı
 denetlenir. Yorumlayıcılar ve web hedefleri gerçek bir yerel köprü olmadan
 bloğu çalıştırmaz. Eksik END INLINE tüm hedeflerde ayrıştırma hatasıdır.
+
+KAPSAM-193 ile aynı komut uxmath paketindeki RATIONAL sağlayıcısının
+manifestini de hazırlar. Kesirlerde dört işlem, karşılaştırma, sıralama,
+örtük dönüşüm ve iç içe ifade sınanır. MATH satırındaki bu örnekler
+uxmath.dll vektör ve matris API'lerini kapsamaz.

@@ -41,6 +41,7 @@ def main():
     fixture_root = Path(__file__).parent
     manifest = ROOT / "manifests/library_types/uxmath/rational.library_type.json"
     (positive / manifest.name).write_bytes(manifest.read_bytes())
+    (out / manifest.name).write_bytes(manifest.read_bytes())
     positives = ["radix", "radix_signed", "radix_wide", "unary", "edges", "text", "conversions", "special", "select", "flow", "types", "round", "each", "static_each", "cplen", "lengths", "bounds", "find", "val", "valn", "branches", "named", "routines", "void_call", "space", "tipn", "grapheme", "list", "dict", "set",
                  "typed_list", "typed_set", "typed_dict", "conditional", "steps", "labels", "inline",
                  "catch_full", "catch_short", "catch_range", "catch_fields", "catch_filters", "catch_scalar", "catch_nested",

@@ -792,3 +792,11 @@ REJECTIONS["native_missing_address"] = ("PRINT PEEKD(NATIVE, )", "expression exp
 REJECTIONS["native_bad_address"] = ("PRINT PEEKD(NATIVE, VARPTR(1))",
                                     "VARPTR expects an identifier or an array element argument")
 SYNTAX["NATIVE"] = ("typed_native", "native_missing_address", "native_bad_address")
+
+# R2-250 exercises the repository's uxmath rational LIBTYPE provider.
+MATH_CASES = ("lib_fraction", "lib_div", "lib_mul", "lib_sub", "lib_nested",
+              "lib_compare", "lib_order", "lib_implicit")
+for name in ("rational_empty", "rational_type"):
+    source, error = REJECTIONS[name]
+    REJECTIONS["math_" + name] = ('LIBTYPE "rational.library_type.json"\n' + source, error)
+SYNTAX["MATH"] = (*MATH_CASES, "math_rational_empty", "math_rational_type")

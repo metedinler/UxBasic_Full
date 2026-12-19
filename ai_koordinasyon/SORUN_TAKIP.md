@@ -14945,3 +14945,16 @@ eksikliği altı yolda reddedildi. Sınama Win64 NASM SUB biçimini kapsar.
 hedeflerin yetenek ayrımını gösterir. 54 satır bu ölçümün dışında.
 Aynı adayda REF 36/36 ve 72/72, kuşak denetimleri 66/66, SHELL ve EXECS
 120/120, sağlayıcısız 10/10, DECLARE 42/42 ve web sınırı 6/6 geçti.
+
+#### KAPSAM-193 — uxmath kesir sağlayıcısı
+
+tests/r2_numeric_surface/check_full_delta.py temiz bir dizinde baştan sona
+çalıştı. [18 satırlık gerçek koşu](../docs/analiz/R2_193.tsv) içinde
+MATH satırı manifests/library_types/uxmath/rational.library_type.json
+ve sekiz kesir örneğiyle sınandı. 48/48 yürütme ve 12/12 beklenen ret
+geçti. Bu sonuç MATH paketinin tüm API'lerini kapsamaz. Kalan 53 satır
+bu tabloda ölçülmedi.
+
+Aynı Win64 derlemesinde tests/host_policy/run_win64.sh çalıştı.
+KAPSAM-176–179 için 13 kontrol, KAPSAM-180–184 için arşiv, Zstandard,
+HTTP, QuickJS ve FFI yerel sınamaları geçti. Yeni Daybreak taraması yok.
