@@ -15112,3 +15112,18 @@ ve U64 değişkenlerle toplam UXB_NO_COMMON_INTEGER üretir.
 [Taşıma ve envanter notu](../tests/r2_v5/README.md).
 Değişken negatif üs, karışık genişliklerin tümü, karşılaştırma sınırları
 ve dar kaydırma sonuçları bu ölçümle kapanmadı.
+
+### KAPSAM-204 — Dar kaydırma ve tür raporları
+
+`U8(129) SHL 1` dört yolda 258 ve iki yolda 2 üretiyordu.
+Ortak katman 8 ve 16 bitlik kaydırmaların ara değerini sol türün
+genişliğine indirir. ISTYPE artık SHL, SHR, ROL ve ROR için sayacın
+türünü seçmez. LEN seçicisi, ROUND kipi ve ilk argümandan gelen dönüş
+türü var olan tabloda gösterilir.
+
+[Canlı kontrol](../tests/r2_numeric_surface/check_v5_width.py) altı motorda
+18/18 yürütme ve 6/6 hatalı sayaç reddi, ayrıca 6/6 CSV sözleşmesi verdi.
+v5 78/78, sayısal 30/30, koleksiyon 90/90, MIXIN 96/96, eski işlemler
+60/60 ve StringX 30/30 geçti. Win64 derleyici SHA-256
+`583266884d5d617b9aa76c5f186e723f576cd9ce9da66351e2d741e0018e7531`.
+Negatif ve genişliği aşan kaydırma sayacı politikası değiştirilmedi.

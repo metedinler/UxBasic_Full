@@ -27,3 +27,8 @@ python tests/r2_numeric_surface/check_v5_numeric.py bin/uxb.exe build/v5-numeric
 Her komut için yeni bir çıktı dizini kullanın. Altı motorun olumlu
 sonuçları tam satırlarla karşılaştırılır. Ret kontrollerinde sıfırdan
 farklı çıkış, beklenen tanı ve zaman aşımı olmaması birlikte aranır.
+
+KAPSAM-204 ile SHL ve SHR işlemleri 8 ve 16 bitlik tam sayı sonuçlarını
+sol terimin genişliğine geri getirir. ISTYPE kaydırma ve döndürmede sağdaki
+sayacın türünü kullanmaz. `python tests/r2_numeric_surface/check_v5_width.py bin/uxb.exe build/v5-width`
+ayrıca altı canlı tür raporundaki LEN, ROUND ve SQR imzalarını doğrular.
