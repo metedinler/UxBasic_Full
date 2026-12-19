@@ -14963,3 +14963,36 @@ Adlandırma ve sayısal IR denetimleri geçti. Genel görev kapsamı açık.
 R2 sayıları değişmedi. Başarısız ara ölçümleri de içeren kanıt paketi
 mixed-5e25cfde.zip SHA256
 b570ccb30eec4c9bc4d95fa3e95cb72287c3616b620f38175dbe392c73dc3b8c.
+
+### S-030 K5 / S-146 • Web işçisinde THROW ve okunmamış hata
+
+5e25cfde ile tests/task_model altındaki task_error_errortext,
+task_error_result_raises, task_group_join_error, task_unread_error
+örneklerinde 16/24 geçti. Sekiz web koşusunda UXB_TASK_LANE_UNSUPPORTED
+geldi. Semantik MIR, THROW için __mir_exc_value ve __mir_exc_active
+yazıyordu. İşçi seçiminde bu iki kayıt normal global yazma sayılıyordu.
+Ayrıca işçinin hata metni atılıyor ve normal çıkış okunmamış hataları
+denetlemiyordu.
+
+Bu dört örnekte sorun giderildi. Yalnız yalıtılmış web örneğinin
+iki istisna kaydına yerel kaynaklı STORE_VAR kabul ediliyor.
+İşçi hata metnini MessagePort üzerinden tamamlanma bildiriminden önce
+iletiyor. WAIT tek başına hatayı gözlenmiş saymıyor. STATUS, ERRORTEXT
+ve JOIN/RESULT hata durumunu okuyor. Normal kapanış görevleri bekliyor,
+okunmamış hataları bildiriyor. Ana program hata verirse kalan işçilere
+iptal gönderiliyor.
+
+Win64 0.2.7 SHA256 e2ad780fe2b376ce6f328e8d83a6cc13e123fc9b51cc354ceb9b512e842fd354.
+UXB_TASK_WORKERS=2 ile tests/r2_task_workers/check.py --errors 24/24.
+Altı motorda gözlenen hata sonrasında devam, RESULT ve grup JOIN
+hatası, okunmamış hata çıkışı sınandı. Hata veren üç örnekte once
+satırı tam bir kez yazıldı, sonra satırına ulaşılmadı. Tanı önekleri
+ve sıfır dışı çıkış kodları motora göre değişiyor. Görev adı ve
+hata içeriği denetlendi. İşçi kimlikleri ve argümanları doğrulandı.
+--mixed 30/30, --shell 30/30, temel 30/30, --wide 12/12, --many 12/12,
+--task-model 18/18 ve yalnız JS/WASM --node-cancellation 2/2.
+Ek olarak check_negative.py 66/66 ve sağlayıcısız ret 4/4 geçti.
+Gözetici 11 süreç topladı. Süreç sayacı 609 → 682 → 609, zombi 536.
+Önceki başarısızlıklar dahil errors-e2ad780f.zip SHA256
+cf1fa604507c11414052c79538eeddf06670e0572feeaef674cbd67694a030e0.
+Çoklu hatalarda birincil ve bastırılmış hata ayrımı açık. R2 değişmedi.

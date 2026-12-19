@@ -16,6 +16,7 @@ expected = {
     "task_shadow": [("SUM", [20, -25]), ("SUM", [39, 3])],
 }
 fixtures = suite
+extra = []
 if sys.argv[3:] == ["--task-model"]:
     fixtures = suite.parent / "task_model"
     expected = {
@@ -28,6 +29,15 @@ elif sys.argv[3:] in (["--node-cancellation"], ["--cancellation"]):
     if sys.argv[3] == "--node-cancellation":
         engines = ["JS", "WASM"]
     expected = {"running": [("SPIN", [1])]}
+elif sys.argv[3:] == ["--errors"]:
+    fixtures = suite.parent / "task_model"
+    extra = ["--runtime-errors", suite / "runtime_errors.json"]
+    expected = {
+        "task_error_errortext": [("BOOM", [1])],
+        "task_error_result_raises": [("BOOM", [1])],
+        "task_group_join_error": [("BOOM", [2]), ("WORKER", [1])],
+        "task_unread_error": [("BOOM", [1])],
+    }
 elif sys.argv[3:] == ["--mixed"]:
     fixtures = suite.parent / "task_model"
     expected = {
@@ -59,7 +69,7 @@ elif sys.argv[3:] == ["--shell"]:
         "thread_text_reuse": [("ECHOTEXT", [""]), ("ECHOTEXT", ["İzmir🙂"])],
     }
 elif sys.argv[3:]:
-    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --mixed | --shell]")
+    raise SystemExit("Expected COMPILER OUT [--task-model | --node-cancellation | --cancellation | --wide | --many | --errors | --mixed | --shell]")
 env = os.environ.copy()
 if sys.argv[3:] == ["--shell"]:
     # Only the trusted subprocesses in this explicit mode may invoke the OS.
@@ -69,11 +79,30 @@ if sys.argv[3:] == ["--shell"]:
 env["NODE_OPTIONS"] = env.get("NODE_OPTIONS", "") + f' --require="{(suite / "trace.cjs").as_posix()}"'
 subprocess.run([sys.executable, suite.parent / "support/run_six_engine_parity.py",
                 "--compiler", compiler, "--suite", fixtures, "--out", output, "--only", *expected,
-                "--exact-lines", "--response-artifacts", "--engines", *engines],
+                "--exact-lines", "--response-artifacts", "--engines", *engines, *extra],
                env=env, check=True)
 report = json.loads((output / "results.json").read_text(encoding="utf-8"))
 if report["passed"] != len(engines) * len(expected) or report["failed"]:
     raise ValueError("Incomplete worker matrix")
+if sys.argv[3:] == ["--errors"]:
+    for case in report["cases"]:
+        stem = Path(case["source"]).stem
+        if stem == "task_error_errortext":
+            continue
+        engine = case["engine"]
+        if engine in ("AST", "MIR"):
+            printed = (output / stem / engine / "program_stdout.txt").read_text(encoding="utf-8-sig")
+        else:
+            printed = case["stages"][-1]["stdout"]
+        lines = printed.splitlines()
+        if not lines or lines[0] != "once" or lines.count("once") != 1 or "sonra" in lines:
+            raise ValueError(f"Unexpected program output in {stem}/{engine}: {printed}")
+        message = case["actual"].lower()
+        unread = stem == "task_unread_error"
+        if ("gorev hatasi (boom)" not in message or "sonra" in message.splitlines()
+                or ("okunmamis gorev hatasi" in message) != unread
+                or (unread and "sessiz degil" not in message)):
+            raise ValueError(f"Incorrect task error delivery in {stem}/{case['engine']}: {message}")
 for stem, calls in expected.items():
     for engine in ["JS", "WASM"]:
         folder = output / stem / engine
