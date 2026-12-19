@@ -15203,3 +15203,19 @@ motorda aynı çıktıyı verdi. Eksik parantez ve eksik üs ayrı tanılarla
 12/12 reddedildi. [Tekrar üretim](../tests/r2_v5/README.md).
 Bu rapor yalnız belirtilen ifadeler için geçerlidir. Kayıtlı tüm
 işleçlerin veya tüm özel türlerin eşliğini kanıtlamaz.
+
+### KAPSAM-207 ek ölçüm — Tarayıcı dahil Windows Full R2
+
+[Durum ve açık maddeler](../docs/analiz/R2_FULL_DURUM_20261219.md) ve
+[490 satır](../docs/analiz/R2_FULL_207.tsv) ed64d874 ile yeniden üretildi.
+Ana koşu 1704 yürütme, 3642 tanı, toplam 5346/5346. 48 dosyanın bayt
+karşılaştırması geçti. Klavye grubunda 6/6 sonrası süreç kapatma uyarısı
+alındı. Ayrı tekrarda 6/6 ve temiz kapanış doğrulandı. KAPSAM-174 grubu
+66/66, yaşam süresi 36/36 ve 72/72. KAPSAM-176–184 için 13 derleyici
+kontrolü ve beş çalışma zamanı hedefi geçti. Yeni Daybreak taraması yok.
+
+424 ortak örnek, 15 kaldırılmış yazım reddi, 3 araç rolü, 3 x64, 15 DLL ve
+2 tarayıcı satırı ölçüldü. R2'de 28 satır eşleştirilmedi. WEBGPU ana makine
+deneyi bunların dışında ayrı tutuldu. Önceki 71 maddeden 43'ü bu ölçümde
+eşleşti. [Kapsam dizini](../docs/analiz/KAPSAM_DIZINI.md) kaynak satırlarını
+ve tarihsel işlem başlıklarını gösterir.
