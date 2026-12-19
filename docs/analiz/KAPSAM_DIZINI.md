@@ -212,6 +212,6 @@ Dizini güncellemek için depo kökünde `python tools/r2_scope_index.py` çalı
 | KAPSAM-204 | Dar kaydırma ve tür raporları | [15116](../../ai_koordinasyon/SORUN_TAKIP.md#L15116) · [15135](../../ai_koordinasyon/SORUN_TAKIP.md#L15135) · [15176](../../ai_koordinasyon/SORUN_TAKIP.md#L15176) |
 | KAPSAM-205 | Tipli liste üzerinde ROLL ve SHIFT | [15131](../../ai_koordinasyon/SORUN_TAKIP.md#L15131) |
 | KAPSAM-206 | Tarayıcı WebGPU sağlayıcısı | [15141](../../ai_koordinasyon/SORUN_TAKIP.md#L15141) |
-| KAPSAM-207 | R2-85 BROWSER ve R2-91 CANVAS<br>ek ölçüm — Tarayıcı dahil Windows Full R2 | [15179](../../ai_koordinasyon/SORUN_TAKIP.md#L15179) · [15198](../../ai_koordinasyon/SORUN_TAKIP.md#L15198) · [15207](../../ai_koordinasyon/SORUN_TAKIP.md#L15207) · [15238](../../ai_koordinasyon/SORUN_TAKIP.md#L15238) |
+| KAPSAM-207 | R2-85 BROWSER ve R2-91 CANVAS<br>ek ölçüm — Tarayıcı dahil Windows Full R2 | [15179](../../ai_koordinasyon/SORUN_TAKIP.md#L15179) · [15198](../../ai_koordinasyon/SORUN_TAKIP.md#L15198) · [15207](../../ai_koordinasyon/SORUN_TAKIP.md#L15207) · [15241](../../ai_koordinasyon/SORUN_TAKIP.md#L15241) |
 | KAPSAM-208 | R2 v5 kaynak, AST, tür ve MIR denetimi | [15196](../../ai_koordinasyon/SORUN_TAKIP.md#L15196) |
-| KAPSAM-209 | D-035, ROUND ve ISTYPE | [15223](../../ai_koordinasyon/SORUN_TAKIP.md#L15223) · [15239](../../ai_koordinasyon/SORUN_TAKIP.md#L15239) |
+| KAPSAM-209 | D-035, ROUND ve ISTYPE | [15223](../../ai_koordinasyon/SORUN_TAKIP.md#L15223) |

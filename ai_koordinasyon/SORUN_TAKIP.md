@@ -15235,5 +15235,15 @@ Altı motorlu hedefli koşu 366/366 geçti. Kaydırma ve seçiciler 42,
 eski D-035 12, v5 78, sayısal 30, koleksiyon 90, bağlanma 18, eski
 işlemler 66 ve Canvas ortak örnekleri 30 kontrol. Ayrıca altı CSV
 raporu, 204 AST ve 170 MIR karşılaştırması, iki Chromium çizim ölçümü
-ve 11 bozuk kanıt reddi geçti. 490 satırın son toplu koşusu KAPSAM-207
-derlemesidir. KAPSAM-209 için tam koşu olarak sunulmaz.
+ve 11 bozuk kanıt reddi geçti.
+
+**Toplu tekrar** c453156e ile tamamlandı. [490 satırlık ölçüm](../docs/analiz/R2_FULL_209.tsv)
+KAPSAM-207 ile aynı sınıflandırmayı verdi. 1704 yürütme, 3642 beklenen
+tanı ve 48 dosya karşılaştırması geçti. REF 36/36, 72/72 ve 66/66.
+16 DLL için 64 yürütme ve 128 tanı doğrulandı. 462 satıra ölçüm bağlı,
+28 satır açık. [Durum ve açık işler](../docs/analiz/R2_FULL_DURUM_20261219.md).
+
+**Açık koşucu sorunu** eşzamanlı gruplarla klavye testinde çıktılar
+6/6 iken 30 saniyelik süreç kapanış süresi aşıldı. Aynı derleyiciyle
+ayrı tekrarda 6/6 ve temiz çıkış alındı. İkinci kayıt raporda, her iki
+günlük de kanıt paketinde tutuldu.

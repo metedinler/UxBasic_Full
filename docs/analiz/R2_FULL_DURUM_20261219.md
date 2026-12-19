@@ -1,10 +1,10 @@
 # UXBasic Full Windows x64 doğrulama durumu
 
-[490 satırlık matris](R2_FULL_207.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
+[490 satırlık matris](R2_FULL_209.tsv) · [71 maddenin takibi](R2_71_TAKIP.tsv) · [Katman denetimi](R2_208_KATMAN.tsv) · [Kapsam dizini](KAPSAM_DIZINI.md) · [Sorun takibi](../../ai_koordinasyon/SORUN_TAKIP.md)
 
-## KAPSAM-207 ölçümü
+## KAPSAM-209 ölçümü
 
-[ed64d874](https://github.com/metedinler/UxBasic_Full/commit/ed64d874)
+[c453156e](https://github.com/metedinler/UxBasic_Full/commit/c453156e)
 derlemesinde altı motorun 1704 yürütme ve 3642 beklenen tanı kontrolü
 geçti. Aynı testlerde yazılan 48 dosyanın içeriği de doğrulandı.
 Win64 derleyici ve üretilen PE dosyaları Wine, web çıktıları Node,
@@ -32,7 +32,7 @@ test grubunda kullanılabildiğinden sonuçlar genel toplama eklenmedi.
 | Grup | Geçen kontroller |
 | --- | --- |
 | REF | 36 yerel kullanım, 72 beklenen ömür hatası, 66 kuşak kontrolü |
-| KAPSAM-176–184 | 13 derleyici ve paketleme kontrolü, arşiv, Zstandard, HTTP, QuickJS ve FFI testleri |
+| KAPSAM-176–184 | KAPSAM-207 derlemesinde 13 derleyici ve paketleme kontrolü, arşiv, Zstandard, HTTP, QuickJS ve FFI testleri |
 | Kütüphaneler | 16 DLL örneği için 64 yürütme ve 128 beklenen tanı |
 | Süreçler | EXEC ve RUN için 72 kontrol, 6 PID eşleştirmesi ve 12 sağlayıcısız deneme |
 | Bildirimler ve olaylar | DECLARE 48, EVENT ve SLOT 216 |
@@ -46,7 +46,7 @@ kapandı. Rapor ikinci koşunun kaydını kullanır.
 ```bash
 python tests/r2_numeric_surface/check_canvas.py COMPILER CANVAS
 python tests/r2_numeric_surface/check_canvas_integrity.py CANVAS
-python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_207.tsv
+python tests/r2_win64_providers/report.py --live --canvas CANVAS RUN PROVIDERS R2_FULL_209.tsv
 ```
 
 RUN ve PROVIDERS aynı derlemenin [ana koşu](../../tests/r2_numeric_surface/README.md)
@@ -85,9 +85,12 @@ R2'deki bir satır için tek örneğin çalışması o özelliğin tüm davranı
 * KAPSAM-176–184 için depo testleri bağımsız Daybreak tekrar taraması yerine geçmez.
   Genel sürüm yayımlanmadı.
 
-## Sonraki hedefli ölçüm
+## KAPSAM-209 ek ölçümü
 
 KAPSAM-209, ROUND sonucunun ISTYPE ile sorgulanmasını ve F32/CSNG tür
 bilgisini düzeltti. Bu derlemede 366 hedefli kontrol, altı canlı CSV
 raporu, 204 AST ve 170 MIR karşılaştırması ile iki Chromium çizimi
-başarılı oldu. Tablo KAPSAM-207 sürümünün tam ölçümünü korur.
+başarılı oldu. Toplu koşu KAPSAM-209 derlemesinde tekrarlandı.
+[Önceki rapor](R2_FULL_207.tsv) ile aynı 490 sınıflandırma elde edildi.
+Son Win64 derleyicinin SHA-256 özeti
+`3a3b91f57a7c51b14e57cc547f08781c4f7686913cf191a1b9284031fd984621`.
