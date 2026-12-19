@@ -15022,3 +15022,16 @@ aynı dosyada doğru ve yanlış sorguyu ayırdı. Model çıkarımı sınanmad�
 reddi geçti. [R2 dökümünde](../docs/analiz/R2_FULL_197.tsv) başlangıçtaki
 71 satırın 35'i artık bir testle eşleşiyor. 36 satır açık. DLL_PASS,
 tarayıcı uygulamasını kapsamaz.
+
+#### KAPSAM-198 — STRINGX ortak kaynak kitaplığı
+
+[ReplaceAll ve Split](../libsx/uxstringx/README.md) aynı uXBasic kodundan
+altı motorda çalıştı. 18/18 çalıştırma ve 12/12 yanlış argüman sayısı
+reddi geçti. Testler boş girdi, boş ayraç, baş ve son boş alan, art arda
+gelen ayraçlar, Türkçe metin ve çakışan aramayı içerir. Her test,
+çalıştırdığı kitaplığın depodaki dosyayla aynı olduğunu denetler.
+
+[490 satırlık dökümde](../docs/analiz/R2_FULL_198.tsv) 419 örnek, 15
+kaldırılmış biçim, 3 araç, 3 x64 ayrımı ve 15 DLL örneği bulunuyor.
+71 satırdan 36'sı eşleşti. 35 satır açık. Bu dökümde tarihsel temel
+ölçüm ile yeniden çalıştırılan örneklerin kaynağı ayrı gösterildi.

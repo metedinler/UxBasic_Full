@@ -801,6 +801,8 @@ for name in ("rational_empty", "rational_type"):
     REJECTIONS["math_" + name] = ('LIBTYPE "rational.library_type.json"\n' + source, error)
 SYNTAX["MATH"] = (*MATH_CASES, "math_rational_empty", "math_rational_type")
 
+SYNTAX["STRINGX"] = ("replace_all", "split_parts", "stringx_edges", "replace_missing", "split_extra")
+
 PROCESS_NAMES = ("local_process", "process_skip", "process_array", "process_member")
 SYNTAX["EXEC"] = ("exit_status", *PROCESS_NAMES, "exec_missing", "exec_extra", "exec_wrong")
 SYNTAX["RUN"] = ("run_pid", *PROCESS_NAMES, "run_missing", "run_extra", "run_wrong", "no_program")

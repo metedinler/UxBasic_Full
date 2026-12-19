@@ -75,7 +75,7 @@ def write(delta, run, dest):
             name = base["Öğe"]
             row = current.get(name, base)
             values = [row[engine] for engine in COMMANDS]
-            evidence = "KAPSAM-195" if name in current else "R2_20261217"
+            evidence = ("KAPSAM-198" if name == "STRINGX" else "KAPSAM-195") if name in current else "R2_20261217"
             stem = row["Test"]
             if name in programs and name not in current:
                 evidence = "KAPSAM-197"
