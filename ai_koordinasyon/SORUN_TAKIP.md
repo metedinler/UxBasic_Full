@@ -14958,3 +14958,26 @@ bu tabloda ölçülmedi.
 Aynı Win64 derlemesinde tests/host_policy/run_win64.sh çalıştı.
 KAPSAM-176–179 için 13 kontrol, KAPSAM-180–184 için arşiv, Zstandard,
 HTTP, QuickJS ve FFI yerel sınamaları geçti. Yeni Daybreak taraması yok.
+
+#### KAPSAM-194 — Win64 DLL sağlayıcılarının gerçek çalıştırılması
+
+İlk uxmath.dll denemesinde yorumlayıcılar uxffi.dll bulamadı, x64 yolları
+çözümleyici ve çağrı yordamları olmadan bağlanamadı. Deneme dizininde
+uxffi.dll derlendi. Altı motor betiği --ffi-artifacts verildiğinde aynı
+derleyiciden ffi çıktısını alıyor. Her iki Win64 yoluna ffi_resolver.c ve
+gerektiğinde NASM çağrı yordamları ekleniyor. Araç yapılandırması ve DLL
+politikası değiştirilmedi. Test ortamının varsayılan FFI politikası
+REPORT_ONLY idi. Sonuçlar zorunlu izin listesi denetimi kanıtı değildir.
+
+tests/r2_win64_providers ile 36/36 Win64 yürütmesi, 18/18 JS ve WASM
+yetenek reddi, 54/54 uyumsuz imza reddi alındı. Arşiv sayımı, bilinen
+SHA-256 çıktısı, curl sürümü ve durum metni, HTTP süre ayarı, JSON dizisi,
+Lua ayrıştırma, düzenli ifade eşleşmesi, bellek içi SQLite ve uxmath
+sürümü sınandı. Web üzerinde DLL sağlayıcısı çalıştırılmadı. Tüm kitaplık
+API'leri veya aynı işlevlerin tarayıcı uygulamaları tamamlanmış sayılmıyor.
+
+[Full 490 satırının kaynaklı dökümü](../docs/analiz/R2_FULL_194.tsv)
+419 tarihsel satır ile 26 yeni satırı birleştirir. 416 örnek, 15 kaldırılmış
+biçim için ret, 3 araç rolü, 3 x64 yetenek ayrımı, 8 DLL sağlayıcı örneği
+ve 45 eşleşmemiş satır var. MATH iki kez sayılmadı. [71 satırın
+takibi](../docs/analiz/R2_71_TAKIP.tsv) kalan işleri gösterir.

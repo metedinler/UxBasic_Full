@@ -133,6 +133,8 @@ def main():
     parser.add_argument('--compact', action='store_true',
                         help='Remove successful per-engine outputs after checking them. '
                              'Do not use for follow-up artifact checks.')
+    parser.add_argument('--ffi-artifacts', action='store_true',
+                        help='Link the generated Win64 resolver and optional MIR stubs for trusted DLL fixtures')
     parser.add_argument('--only', nargs='*')
     opts = parser.parse_args()
     compiler, suite, out = opts.compiler.resolve(), opts.suite.resolve(), opts.out.resolve()
@@ -266,20 +268,34 @@ def main():
                     execute = [node, folder / 'run_wasm.js']
                 stages.append(compile_stage(build, source, folder))
                 if cross and engine in ('MIR-x64', 'AST-x64'):
-                    for command in (
-                        [os.environ.get('NASM', 'nasm'), '-f', 'win64', 'program.asm', '-o', 'program.obj'],
-                        [os.environ.get('CCWIN', 'x86_64-w64-mingw32-gcc'), 'program.obj',
-                         implib, *numeric_libs, '-o', artifact],
-                    ):
+                    nasm = os.environ.get('NASM', 'nasm')
+                    cc = os.environ.get('CCWIN', 'x86_64-w64-mingw32-gcc')
+                    objects = ['program.obj']
+                    commands = [[nasm, '-f', 'win64', 'program.asm', '-o', 'program.obj']]
+                    if opts.ffi_artifacts and stages[-1]['exitCode'] == 0 and not stages[-1]['timedOut']:
+                        commands.append([compiler, 'ffi', source, '--out-root', 'plan'])
+                        plan = Path('plan/son/interop/son')
+                        commands.append([cc, '-c', plan / 'ffi_resolver.c', '-o', 'resolver.obj'])
+                        objects.append('resolver.obj')
+                        asm = (folder / 'program.asm').read_text(encoding='utf-8-sig')
+                        if 'extern __uxb_ffi_stub_' in asm and 'global __uxb_ffi_stub_' not in asm:
+                            commands.append([nasm, '-f', 'win64', plan / 'ffi_call_x64_stubs.asm',
+                                             '-o', 'stubs.obj'])
+                            objects.append('stubs.obj')
+                    commands.append([cc, *objects, implib, *numeric_libs, '-o', artifact])
+                    expected_stages = len(commands) + 2
+                    for command in commands:
                         if stages[-1]['exitCode'] or stages[-1]['timedOut']:
                             break
                         stages.append(run(command, folder, opts.timeout))
                     if artifact.is_file():
-                        for dll in runtime_dll.parent.glob('*.dll'):
+                        # Link only the snapshot prepared for this run.
+                        staging = runtime_cache if runtime_cache is not None else runtime_dll.parent
+                        for dll in staging.glob('*.dll'):
                             if runtime_cache is None:
                                 shutil.copyfile(dll, folder / dll.name)
                             else:
-                                os.link(runtime_cache / dll.name, folder / dll.name)
+                                os.link(dll, folder / dll.name)
                 elif engine in ('MIR-x64', 'AST-x64'):
                     match = re.search(r'build tamamlandi:\s*([^\r\n]+)', stages[-1]['stdout'])
                     if match:

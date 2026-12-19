@@ -1,0 +1,89 @@
+"""Combine measured Full rows with the historical baseline, preserving provenance."""
+import csv
+import json
+from pathlib import Path
+import sys
+
+from check_providers import HERE, PROVIDERS, COMMANDS, six
+
+LIBRARIES = {"archive_count": "ARCHIVE", "http_limits": "HTTP", "sqlite_memory": "SQLITE",
+             "math_version": "MATH", "curl_info": "CURL", "regex_match": "REGEX",
+             "json_array": "JSON", "lua_parse": "LUA", "crypto_digest": "CRYPTO"}
+DOCS = HERE.parents[1] / "docs/analiz"
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf8"))
+
+
+def rows(path):
+    with path.open(encoding="utf8") as stream:
+        return list(csv.DictReader(stream, delimiter="\t"))
+
+
+def write(delta, run, dest):
+    module = load(delta / "six_engines/results.json")
+    native = load(run / "native/results.json")
+    for field, key in (("compilerExecutable", "sha256"), ("nativeRuntime", "dllSha256"),
+                       ("nativeRuntime", "importLibrarySha256")):
+        if native[field][key] != module[field][key]:
+            raise ValueError(f"Different tools in {key}")
+    runtime = Path(native["nativeRuntime"]["directory"])
+    report = load(run / "diagnostics.json")
+    for dll in {*PROVIDERS.values(), "uxffi.dll"}:
+        if report["dlls"][dll] != six.digest(runtime / dll):
+            raise ValueError(f"Changed provider {dll}")
+    expected = {(name, engine) for name in PROVIDERS for engine in COMMANDS if engine not in ("JS", "WASM")}
+    for case in native["cases"]:
+        source, engine = Path(case["source"]), case["engine"]
+        expected.remove((source.stem, engine))
+        oracle = (HERE / "expected" / (source.stem + ".txt")).read_text(encoding="utf8")
+        if (not case["passed"] or case["actual"] != oracle or case["expected"] != oracle
+                or case["sourceSha256"] != six.digest(source)):
+            raise ValueError(f"Invalid provider execution {source}/{engine}")
+        if engine.endswith("x64"):
+            dll = PROVIDERS[source.stem]
+            if six.digest(run / "native" / source.stem / engine / dll) != report["dlls"][dll]:
+                raise ValueError(f"Different runtime for {source.stem}/{engine}")
+    if expected:
+        raise ValueError(expected)
+    diagnostics = {f"{name}_bad/{engine}" for name in PROVIDERS for engine in COMMANDS}
+    diagnostics.update(f"{name}/{engine}" for name in PROVIDERS for engine in ("JS", "WASM"))
+    for entry in report["checks"]:
+        diagnostics.remove(entry["name"])
+        stage = entry["stage"]
+        if (not entry["passed"] or stage["exitCode"] <= 0 or stage["timedOut"]
+                or entry["sourceSha256"] != six.digest(stage["args"][-3])):
+            raise ValueError(entry["name"])
+    if diagnostics:
+        raise ValueError(diagnostics)
+
+    # Revalidate the measured subset instead of trusting an editable TSV.
+    from check_full_delta import verify
+    verify(delta)
+    baseline = rows(DOCS / "R2_20261217.tsv")
+    current = {r["Öğe"]: r for r in rows(delta / "delta.tsv")}
+    if len(baseline) != 490 or len(current) != 18 or current.keys() & set(LIBRARIES.values()) != {"MATH"}:
+        raise ValueError("Unexpected coverage inputs")
+    programs = {name: stem for stem, name in LIBRARIES.items()}
+    with dest.open("w", encoding="utf8", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(["R2", "Öğe", "Tür", "Test", *COMMANDS, "Kaynak", "Win64 DLL testi"])
+        for base in baseline:
+            name = base["Öğe"]
+            row = current.get(name, base)
+            values = [row[engine] for engine in COMMANDS]
+            evidence = "KAPSAM-193" if name in current else "R2_20261217"
+            stem = row["Test"]
+            if name in programs and name not in current:
+                evidence = "KAPSAM-194"
+                stem = programs[name]
+                values = ["DLL_REQUIRED" if e in ("JS", "WASM") else "DLL_PASS" for e in COMMANDS]
+            if name in current or name in programs:
+                if base["AST"] != "UNMAPPED" or row["R2"] != base["R2"]:
+                    raise ValueError(f"Unexpected baseline for {name}")
+            writer.writerow([row["R2"], name, row["Tür"], stem, *values, evidence, programs.get(name, "-")])
+
+
+if __name__ == "__main__":
+    write(*(Path(arg).resolve() for arg in sys.argv[1:]))
