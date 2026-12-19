@@ -14735,3 +14735,24 @@ başarısız. Adım listesi boş ve günlük isteği 404 döndü.
   Daha önce PID 1'e bağlanan zombiler bu gözetici tarafından toplanamaz.
   İzleme kapsamı gözetici altında başlatılan komutlardır. Genel kaynak
   ve kesintiden devam çalışması açık.
+
+### Full 139 • R2 180/207 kesinti sonrası doğrulaması
+
+Kurtarma dalında bdf89c2d kaynaklarından kurulmuş 0.2.7 Win64 EXE
+(SHA256 828925723e78dfbebc0e893da492e4f4742ad2681d8fb09b1be26177ec410555)
+kullanıldı. Bu dosya erişilemeyen full139.exe ile karşılaştırılamadı.
+
+- GETKEY ve INKEY için eksik kuyruk kanıtı **tamamlandı**.
+  check_keyboard.sh ile AST, MIR, AST-x64, MIR-x64, JS ve WASM
+  aynı 65, 1, 66, 0, 0 satırlarını verdi (6/6). Win64 üzerinde
+  WriteConsoleInputW, web yollarında Node sağlayıcısı kullanıldı.
+  Fiziksel klavye ve özel tuşlar bu deneye dahil değil.
+- tests/r2_sqr/sqrvar.uxb gerçek yürütme 6/6. check_sqr_tokens.py
+  SQR ve sQr çağrılarını, SQRT ve sQrT için TIP-P6 tanısını doğruladı
+  (24/24). numeric_ir.bas Win64 testinde AST 218 ve MIR 762 geçti.
+- guard_linux.py altında resume_parity.py ile ilk programdan sonra
+  çıkış 75, sonraki çağrıda yalnız ikinci program, üçüncü çağrıda
+  sıfır yeni program gözlendi. Her iki program 6/6 geçti. Beklenen
+  çıktı değiştiğinde kayıtların yeniden kullanımına izin verilmedi.
+  Bu devam özelliği yalnız ayrı altı motor örnek koşucusuna ait.
+  490 satırın sınıflandırması değiştirilmedi.
