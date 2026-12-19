@@ -14995,3 +14995,17 @@ zamanı ve içe aktarma kitaplığı birlikte yeniden derlenmeli.
 [burada](../tests/r2_process/README.md). SHELL ve EXECS 120/120,
 ana makine olmadan 10/10 ve kanıt değiştirme testleri 240/240 geçti.
 JavaScript ve WASM ölçümlerinde açık izinli Node kullanıldı.
+
+#### KAPSAM-196 — OS, AUDIO, IMAGE ve GRAPHICS
+
+raylib 6.2 uyarlamasıyla 13 örnekte 52/52 Win64 yürütmesi, 26/26
+web yetenek reddi ve 78/78 hatalı imza reddi geçti. SDL3 sanal aygıtta
+440 Hz tonu ve geçersiz frekansı sınadı. Görüntü oluşturma, genişlik,
+bırakma, renk bileşimi ve Win64 mimarisi doğrulandı. Gerçek hoparlör
+ve pencere çıkışı ölçülmedi. FFI raporlama kipinde çalıştı.
+
+[490 satırlık döküm](../docs/analiz/R2_FULL_196.tsv) içinde 418 örnek,
+15 kaldırılmış biçim, 3 araç, 3 x64 yetenek ayrımı ve 12 DLL örneği
+var. Eşleştirme bekleyen 39 satır kaldı. Tarihsel satırlar korunuyor.
+KAPSAM-195 derlemesinde REF yaşam süresi 36/36, ret 72/72 ve KAPSAM-174
+regresyonu 66/66 geçti. Eşzamanlılık ve ayırma hataları açık.

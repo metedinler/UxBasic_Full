@@ -14,10 +14,12 @@ PROVIDERS = {"archive_count": "uxarchive.dll", "http_limits": "uxhttp.dll",
              "sqlite_memory": "uxsqlite.dll", "math_version": "uxmath.dll",
              "curl_info": "libcurl-4.dll", "regex_match": "uxregex.dll",
              "json_array": "uxjson.dll", "lua_parse": "lua54.dll",
-             "crypto_digest": "uxcrypto.dll"}
+             "crypto_digest": "uxcrypto.dll", "os_win": "uxsystem.dll",
+             "audio_tone": "uxsdl3.dll", "graphics_color": "uxraylib.dll", "image_size": "uxraylib.dll"}
 
 
 def run(compiler, out):
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
     suite = out / "positive"
     (suite / "expected").mkdir(parents=True)
     directory = Path(os.environ["UXB_NATIVE_RUNTIME_DIR"]).resolve()
@@ -47,7 +49,7 @@ def run(compiler, out):
         for engine, route in COMMANDS.items():
             cases = [(invalid, ["CALL(DLL): argument type-list count mismatch expected=1 actual=0"])]
             if engine in ("JS", "WASM"):
-                surface = "DLL" if stem in ("math_version", "curl_info", "archive_count", "crypto_digest") else "CALL_DLL_STMT"
+                surface = "CALL_DLL_STMT" if "\nCALL(DLL," in source.read_text(encoding="utf8") else "DLL"
                 cases.append((source, [f"NATIVE_ONLY_UNSUPPORTED_ON_{engine}", f'"surface":"{surface}"']))
             for fixture, diagnostics in cases:
                 folder = out / fixture.stem / engine

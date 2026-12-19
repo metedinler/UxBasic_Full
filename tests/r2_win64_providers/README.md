@@ -1,7 +1,7 @@
 ### Win64 DLL sağlayıcılarının örnek sınamaları
 
 Bağımlılıklar MinGW x64 ve Wine üzerinde çalışır. Test, güvenilen depodaki
-dokuz programı çalıştırır. Arşiv ve SQLite verileri test dizininde veya
+programları çalıştırır. Arşiv ve SQLite verileri test dizininde veya
 bellekte oluşur. HTTP ve curl örnekleri dış ağa istek göndermez.
 
 `UXB_NATIVE_RUNTIME_DIR` test için ayrılmış yeni bir dizindir. Win64
@@ -42,3 +42,20 @@ gösterir. Web için eşdeğer bir JavaScript veya WASM sağlayıcısı ölçül
 Her örnekte hatalı imza ayrıca altı yolda reddedilmelidir. MATH satırındaki
 kesir sonuçları altı motorlu LIBTYPE testine aittir. Ayrı DLL testi sürümü
 doğrular. Kaynak sütununda R2_20261217 yazan satırlar eski ölçümdür.
+
+KAPSAM-196 için MSYS2 UCRT64 raylib 6.2, GLFW ve SDL3 bağımlılıkları
+kullanıldı. SDL_AUDIO_DRIVER=dummy fiziksel ses aygıtı gerektirmez.
+Renk ve görüntü testleri pencere açmaz. Aşağıdaki ek adımlar sağlayıcı
+testlerinden önce çalıştırılır. UCRT, bu paketlerin kurulu olduğu önektir.
+
+```sh
+cp "$UCRT"/bin/{SDL3,glfw3,libraylib}.dll "$d/"
+"$cc" -std=c11 -shared -static-libgcc -O1 -I"$UCRT/include" -L"$UCRT/lib" \
+    runtime_ext/uxraylib/uxsdl3_adapter.c -lSDL3 -o "$d/uxsdl3.dll"
+"$cc" -std=c11 -shared -static-libgcc -O1 -I"$UCRT/include" -L"$UCRT/lib" \
+    runtime_ext/uxraylib/uxraylib_adapter.c -lraylib -o "$d/uxraylib.dll"
+fbc -target win64 -dll -r runtime_ext/uxsystem/uxsystem.bas -o "$d/uxsystem.c"
+"$cc" -O1 -shared -static -std=gnu11 -masm=intel -Wno-incompatible-pointer-types \
+    -Wno-implicit-function-declaration "$d/uxsystem.c" "$FB_WIN64_LIB/libfb.a" \
+    -lshell32 -ladvapi32 -lgdi32 -lole32 -lwinmm -luser32 -o "$d/uxsystem.dll"
+```

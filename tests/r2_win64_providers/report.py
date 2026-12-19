@@ -8,7 +8,8 @@ from check_providers import HERE, PROVIDERS, COMMANDS, six
 
 LIBRARIES = {"archive_count": "ARCHIVE", "http_limits": "HTTP", "sqlite_memory": "SQLITE",
              "math_version": "MATH", "curl_info": "CURL", "regex_match": "REGEX",
-             "json_array": "JSON", "lua_parse": "LUA", "crypto_digest": "CRYPTO"}
+             "json_array": "JSON", "lua_parse": "LUA", "crypto_digest": "CRYPTO",
+             "os_win": "OS", "audio_tone": "AUDIO", "graphics_color": "GRAPHICS", "image_size": "IMAGE"}
 DOCS = HERE.parents[1] / "docs/analiz"
 
 
@@ -59,11 +60,11 @@ def write(delta, run, dest):
         raise ValueError(diagnostics)
 
     # Revalidate the measured subset instead of trusting an editable TSV.
-    from check_full_delta import verify
+    from check_full_delta import SELECTED, verify
     verify(delta)
     baseline = rows(DOCS / "R2_20261217.tsv")
     current = {r["Öğe"]: r for r in rows(delta / "delta.tsv")}
-    if len(baseline) != 490 or len(current) != 18 or current.keys() & set(LIBRARIES.values()) != {"MATH"}:
+    if len(baseline) != 490 or len(current) != len(SELECTED) or current.keys() & set(LIBRARIES.values()) != {"MATH"}:
         raise ValueError("Unexpected coverage inputs")
     programs = {name: stem for stem, name in LIBRARIES.items()}
     with dest.open("w", encoding="utf8", newline="") as stream:
@@ -73,10 +74,10 @@ def write(delta, run, dest):
             name = base["Öğe"]
             row = current.get(name, base)
             values = [row[engine] for engine in COMMANDS]
-            evidence = "KAPSAM-193" if name in current else "R2_20261217"
+            evidence = "KAPSAM-195" if name in current else "R2_20261217"
             stem = row["Test"]
             if name in programs and name not in current:
-                evidence = "KAPSAM-194"
+                evidence = "KAPSAM-196"
                 stem = programs[name]
                 values = ["DLL_REQUIRED" if e in ("JS", "WASM") else "DLL_PASS" for e in COMMANDS]
             if name in current or name in programs:

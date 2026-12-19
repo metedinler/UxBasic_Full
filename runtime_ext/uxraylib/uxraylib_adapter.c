@@ -306,7 +306,12 @@ static unsigned int uxColorToRGBA(Color c)
 UX_EXPORT void uxraylib_draw_circle_gradient(double x, double y, double radius,
                                              unsigned int color1, unsigned int color2)
 {
+#if RAYLIB_VERSION_MAJOR > 6 || (RAYLIB_VERSION_MAJOR == 6 && RAYLIB_VERSION_MINOR >= 2)
+    Vector2 center = { (float)(int)x, (float)(int)y };
+    DrawCircleGradient(center, (float)radius, uxColorFromRGBA(color1), uxColorFromRGBA(color2));
+#else
     DrawCircleGradient((int)x, (int)y, (float)radius, uxColorFromRGBA(color1), uxColorFromRGBA(color2));
+#endif
 }
 UX_EXPORT void uxraylib_draw_ellipse(double x, double y, double radiusH, double radiusV,
                                      int r, int g, int b, int a)
