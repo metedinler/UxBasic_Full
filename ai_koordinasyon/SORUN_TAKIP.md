@@ -15151,3 +15151,27 @@ aralıklarını kopyalar. Anahtar tarayıcının test örneğine özeldir.
 
 Bu sağlayıcı testi R2-459 için kısmi kanıttır. BASIC dilinden bağlama,
 altı motor ve fiziksel GPU doğrulaması açık kalır.
+
+### KAPSAM-203 ek ölçüm — 490 satırın tek derlemeyle yeniden sınanması
+
+[490 satırlık tablo](../docs/analiz/R2_FULL_203.tsv) yalnız e3487af7
+derleyicisinin ölçümüdür. 284 örnek × 6 = 1704 yürütme, 607 hatalı
+kaynak × 6 = 3642 beklenen tanı. Ana koşu 5346/5346 geçti. 48 dosya
+içeriği de beklenen baytlarla eşleşti. Klavye denemesinde ilk 6/6
+sonrasında süreç kapatma uyarısı geldi. Tek işçiyle tekrarda 6/6 ve
+temiz kapanış doğrulandı.
+
+Ayrı denetimler arasında EVENT ve SLOT 216/216, DECLARE 48/48,
+MIXIN grubu 96/96, EXEC ve RUN 72/72, altı gerçek PID doğrulaması,
+16 Win64 DLL örneği 64/64 ve 128/128 tanı var. MATH iki grupta
+yer aldığından satır olarak bir kez sayılır. Rapor eksik veya
+başarısız kanıtla tekrar denetlendi. Komut:
+
+```text
+python tests/r2_win64_providers/report.py --live RUN PROVIDERS docs/analiz/R2_FULL_203.tsv
+```
+
+424 ortak örnek, 15 kaldırılmış yazımın doğrulanmış reddi, 3 araç rolü,
+3 x64 örneği ve 15 DLL satırı toplam 460 satır eder. 30 satır
+eşleşmedi. Bu tablo sonraki KAPSAM-204–207 derlemelerinin tam regresyon
+raporu olarak kullanılmamalıdır. AST uyumluluk sonuçları ayrı sütundadır.
